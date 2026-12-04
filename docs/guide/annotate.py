@@ -18,7 +18,7 @@ OUT = os.path.join(HERE, "annotated")
 SIZE = 480  # the screens are 480 x 480 (a 240 dp round watch at xhdpi)
 MARGIN = 70
 BEZEL = 12
-ACCENT = (140, 158, 255)  # indigo, the default theme's accent
+ACCENT = (217, 119, 87)  # clay orange, the default theme's accent
 
 # Each screen: the points (in the 480 px screen) the numbered markers point at, in order.
 CALLOUTS = {
@@ -31,6 +31,9 @@ CALLOUTS = {
     "threads": [(240, 240), (240, 334), (240, 448)],
     "chat-top": [(240, 30), (240, 146), (260, 270), (457, 300)],
     "chat-reply": [(240, 250), (240, 440)],
+    # Reply with voice mode off and on: no callouts.
+    "chat-voice-off": [],
+    "chat-voice-on": [],
     "chat-cards": [(240, 124), (240, 320), (240, 440)],
     "chat-tasks": [(240, 225), (240, 332), (250, 444)],
     "chat-tasks-jobs": [(240, 152), (240, 255), (240, 333), (250, 444)],
@@ -66,14 +69,15 @@ CALLOUTS = {
     "settings-10": [(240, 169)],
     "settings-11": [(240, 248), (240, 360)],
     "themes": [(240, 172), (240, 282), (240, 392)],
-    # The list scrolled to its end: Mint is the third of five, so the numbers go on from there.
-    "themes-2": [None, None, (240, 120), (330, 238), (240, 344)],
+    # The list scrolled to its end: Rose and Mono are the fifth and sixth, so the numbers go on from there.
+    "themes-2": [None, None, None, None, (240, 128), (330, 240)],
     # The same chat in each colour scheme: no callouts.
     "theme-indigo": [],
     "theme-amber": [],
     "theme-mint": [],
     "theme-rose": [],
     "theme-mono": [],
+    "theme-clay": [],
     "settings-12": [(240, 302)],
     "chat-question": [(240, 210), (240, 342), (240, 440)],
     "chat-plan": [(240, 300)],
@@ -141,7 +145,7 @@ def annotate(name, points):
         d.ellipse((tx - 6, ty - 6, tx + 6, ty + 6), fill=ACCENT + (255,), outline=(255, 255, 255, 255), width=2)
         r = 18
         d.ellipse((mx - r, my - r, mx + r, my + r), fill=ACCENT + (255,), outline=(255, 255, 255, 255), width=3)
-        d.text((mx, my + 1), str(n), fill=(13, 18, 53, 255), font=f, anchor="mm")
+        d.text((mx, my + 1), str(n), fill=(24, 10, 5, 255), font=f, anchor="mm")
     canvas.save(os.path.join(OUT, name + ".png"))
 
 

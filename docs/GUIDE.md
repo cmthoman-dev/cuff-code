@@ -58,7 +58,7 @@ scroll. A long press does something extra where this guide says so. In a chat, s
    project threads*, which opens as a plain list of threads, with no coordinator chat.
 3. **Weekly usage ring**: how much of your plan's weekly limit is used, clockwise from 12
    o'clock. It turns amber at 75% and red at 90% (rose and red in the Amber [theme](#theme), where amber is the
-   accent; gold and orange-red in Rose), with a dot every 5%. Here it is the account the
+   accent; gold and orange-red in Rose; gold and crimson in Clay), with a dot every 5%. Here it is the account the
    Claude app is signed in to; inside a chat it is that chat's own account
    ([Accounts](#accounts)).
 
@@ -181,9 +181,9 @@ chat's pages you are on.
 1. **Claude's reply**, laid out as Markdown: headings, lists, bold, code and quotes. Tables show
    one row at a time. In voice mode, long-press a message to hear the chat from there.
 2. **Reply** stays pinned at the bottom wherever you scroll. Tap it to answer by keyboard or
-   voice; long-press it to switch voice mode. The speaker beside it is filled while voice mode is
-   on. In a new Claude Code chat that has no session yet, the button reads **Message** until you
-   have sent the first one.
+   voice; long-press it to switch voice mode. The four small bars beside it (like the dictation
+   screen's level meter) are bright while voice mode is on and dim while it is off. In a new Claude
+   Code chat that has no session yet, the button reads **Message** until you have sent the first one.
 
 <img src="guide/annotated/chat-cards.png" width="340" alt="Cards under a reply">
 
@@ -480,7 +480,10 @@ the watch. How it works: [BRIDGE.md](BRIDGE.md#permission-prompts).
 ## Voice
 
 Voice mode reads replies aloud and opens the microphone for your answer. Switch it with a long
-press on **Reply**.
+press on **Reply**. The four small bars beside its label show whether it is on: dim when voice mode
+is off, full strength when it is on.
+
+<img src="guide/annotated/chat-voice-off.png" width="250" alt="Reply with voice mode off"> <img src="guide/annotated/chat-voice-on.png" width="250" alt="Reply with voice mode on">
 
 - The reply to what you send is read as it arrives, paragraph by paragraph, without code blocks,
   tables or Markdown marks.
@@ -715,23 +718,27 @@ A row that has choices steps to the next one when you tap it.
 
 <img src="guide/annotated/themes.png" width="340" alt="Theme picker"> <img src="guide/annotated/themes-2.png" width="340" alt="Theme picker, scrolled to the end">
 
-1. **Indigo**: soft indigo on deep navy. The one you start with.
-2. **Amber**: warm golden amber on charcoal. The usage rings warn in rose at 75% here, since amber is
+1. **Clay**: clay orange on dark warm brown. The one you start with. The usage rings warn in gold at
+   75% and turn crimson at 90% here, since the usual amber and red sit too near the orange.
+2. **Indigo**: soft indigo on deep navy.
+3. **Amber**: warm golden amber on charcoal. The usage rings warn in rose at 75% here, since amber is
    already the accent.
-3. **Mint**: fresh mint green on graphite.
-4. **Rose**: soft pink on deep plum. The usage rings warn in gold at 75% and turn orange-red at 90%
+4. **Mint**: fresh mint green on graphite.
+5. **Rose**: soft pink on deep plum. The usage rings warn in gold at 75% and turn orange-red at 90%
    here, since the usual amber and red sit too near the pink.
-5. **Mono**: off-white on graphite, in greys only. The usage rings keep their usual amber and red, which
+6. **Mono**: off-white on graphite, in greys only. The usage rings keep their usual amber and red, which
    stand out against it.
 
 The picker scrolls: the second picture is its end.
 
 A tap picks a scheme, and the whole app takes it at once: buttons, highlights, chat bubbles, the
 usage rings, the voice screens, and the [tile](#tile) (which redraws a moment later). The background
-stays black in all five, which saves power on an OLED watch, and the text on a coloured button is
+stays black in all six, which saves power on an OLED watch, and the text on a coloured button is
 dark, since the colours are light. The choice is kept on the watch. The same chat in each scheme:
 
-<img src="guide/annotated/theme-indigo.png" width="250" alt="A chat in Indigo"> <img src="guide/annotated/theme-amber.png" width="250" alt="A chat in Amber"> <img src="guide/annotated/theme-mint.png" width="250" alt="A chat in Mint"> <img src="guide/annotated/theme-rose.png" width="250" alt="A chat in Rose"> <img src="guide/annotated/theme-mono.png" width="250" alt="A chat in Mono">
+<img src="guide/annotated/theme-clay.png" width="250" alt="A chat in Clay"> <img src="guide/annotated/theme-indigo.png" width="250" alt="A chat in Indigo"> <img src="guide/annotated/theme-amber.png" width="250" alt="A chat in Amber">
+
+<img src="guide/annotated/theme-mint.png" width="250" alt="A chat in Mint"> <img src="guide/annotated/theme-rose.png" width="250" alt="A chat in Rose"> <img src="guide/annotated/theme-mono.png" width="250" alt="A chat in Mono">
 
 ### Dictation and Voice mode
 

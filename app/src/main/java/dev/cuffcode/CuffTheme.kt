@@ -42,7 +42,18 @@ class CuffScheme(
 
 /** The colour schemes to choose from in Settings, and the one in use. */
 object CuffThemes {
-    /** Soft indigo on deep navy. The default. */
+    /**
+     * Clay orange on dark warm brown. The default. The rings warn in gold and turn crimson at 90%, since the usual
+     * amber and red sit too near the orange.
+     */
+    val CLAY = CuffScheme(
+        id = "clay", name = "Clay",
+        accent = 0xFFD97757, accentDeep = 0xFFC96A4E, accentLight = 0xFFF2B49C,
+        onAccent = 0xFF180A05, surface = 0xFF2A201C,
+        warn = 0xFFFFD23F, alert = 0xFFFF2D6A,
+    )
+
+    /** Soft indigo on deep navy. */
     val INDIGO = CuffScheme(
         id = "indigo", name = "Indigo",
         accent = 0xFF8C9EFF, accentDeep = 0xFF6B7BE8, accentLight = 0xFFC0C8FF,
@@ -82,8 +93,8 @@ object CuffThemes {
         onAccent = 0xFF121212, surface = 0xFF262626,
     )
 
-    val all = listOf(INDIGO, AMBER, MINT, ROSE, MONO)
-    val default = INDIGO
+    val all = listOf(CLAY, INDIGO, AMBER, MINT, ROSE, MONO)
+    val default = CLAY
 
     /** The scheme with this [id], or the default for one that is not (or no longer) known. */
     fun byId(id: String?): CuffScheme = all.firstOrNull { it.id == id } ?: default
