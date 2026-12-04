@@ -16,12 +16,21 @@ fingertip drawn over it). Dictation needs a microphone, so it is shown with the 
 into `public/screens/` before each render.
 
 The narration is in `lines.js`, made into `public/voice/` by `voice.js` with the app's own read-aloud voice server, in the Natural voice
-(on the graphics card: set the voice to Natural in the app, run `node voice.js [ids]`, then set it back). Keith (conversational) tells
-the story until the voice tour on the Voices screen; there Nora (conversational) and Daniel (agentic) introduce themselves as
-they are tapped, and Daniel goes on. The dictated request is Hannah. Each line is made with two seeds and the briefer take is
-kept, with the silence at both ends cut off; the style controls are `rate` 3 and `pitch_range` 4, temperature 0.9.
-`src/durations.json` holds each line's length in seconds. The Voices screen's pick list is a stand-in in `android/DemoFrames.kt`,
-in front of the guide's pretend bridge.
+(on the graphics card: set the voice to Natural in the app, run `node voice.js [ids]`, then set it back). Casting: Keith (conversational)
+tells the story until the voice tour on the Voices screen; there Daniel (agentic) introduces himself first and Nora (conversational) is
+picked last, and Nora narrates the rest. Hannah is you, dictating and answering; William reads Claude's replies in the
+conversation-mode scene (a male voice used nowhere else; picked from the server's list by name and style, not by ear). The on-screen label says who is speaking: Narrator, You, Claude or Voice. Each line is made with two seeds and the briefer take is kept, with the silence at both ends cut off; the style
+controls are `rate` 3 and `pitch_range` 4, temperature 0.9. `src/durations.json` holds each line's length in seconds. The Voices
+screen's pick list is a stand-in in `android/DemoFrames.kt`, in front of the guide's pretend bridge.
+
+The closing line is `d4` ("Build conversationally, off the cuff, on the go."); `TAGLINE` in `src/layout.ts` switches to the shorter `d4b`
+("Build conversationally, off the cuff."). The end card prints whichever is spoken.
+
+Hannah's lines appear on the watch word by word: `words.js` finds when each word starts (the server gives no word times, so it spreads
+the words over the sound by their length and snaps each start to the nearest rise in loudness) and writes `src/words.json`. The
+dictation's listening screen is the guide's picture with its text covered and the words drawn in its place; the dimmed voice-mode
+conversation and the ring tour are drawn in `src/Demo.tsx` too, in the app's dimmed style (docs/GUIDE.md, Voice mode) and on the
+guide's picture of a chat. Everything else is footage of the real app.
 
 Music: "Loopster" by Kevin MacLeod, from [incompetech.com](https://incompetech.com) (funk, 108 BPM). It is not kept in git
 (`public/music/*.wav` is ignored): `node fetch-music.js` downloads it and levels it to -23 LUFS as `public/music/track-loopster.wav`

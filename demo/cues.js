@@ -19,7 +19,7 @@ const t = (f, srt) => {
   const m = Math.floor(ms / 60000), s = Math.floor(ms / 1000) % 60, r = ms % 1000;
   return srt ? `${p(Math.floor(ms / 3600000), 2)}:${p(m % 60, 2)}:${p(s, 2)},${p(r, 3)}` : `${p(m, 2)}:${p(s, 2)}.${Math.floor(r / 100)}`;
 };
-const name = (id) => { const v = LINES[id].voice.replace(/^samples\/|\.mp3$/g, ''); return v === 'Keith' || id !== 'u1' ? (L.speaker(id) || v) : v; };
+const name = (id) => `${L.role(id)}: ${L.speaker(id)}`;
 let md = '# Cuff Code demo: cues\n\nTimes are in the full video (mm:ss.f). `scene` and `line` match the ids in the review video.\n\n| start | end | scene | line | voice | narration | on screen |\n| --- | --- | --- | --- | --- | --- | --- |\n';
 let srt = '';
 lay.spans.forEach((sp, i) => {

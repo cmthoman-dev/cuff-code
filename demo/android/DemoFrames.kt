@@ -263,19 +263,18 @@ class DemoFrames {
         end()
     }
 
-    /** A tour of the voices: a style, another style on the way, then another voice (the stand-in bridge is on Natural). */
+    /** A tour of the voices: Daniel (agentic), then on down the list to Nora (conversational), as the stand-in bridge is on Natural. */
     @Test fun voice() {
         voices = listOf(
             Triple("arthur", "Arthur", "agentic"), Triple("clara", "Clara", "agentic"), Triple("daniel", "Daniel", "agentic"),
-            Triple("eleanor", "Eleanor", "agentic"), Triple("hannah", "Hannah", "conversational"), Triple("nora", "Nora", "agentic"))
-        voiceNow = "nora"; styleNow = "conversational"
+            Triple("eleanor", "Eleanor", "agentic"), Triple("hannah", "Hannah", "conversational"), Triple("nora", "Nora", "conversational"))
+        voiceNow = "arthur"; styleNow = "agentic"
         begin("voice", Screen.Home, Screen.Display, Screen.Voices, ready = "Natural")
         hold(37)
-        bringUp("Conversational"); hold(2)
-        tap("Conversational"); hold(84)                 // "Hi, I'm Nora, speaking in the conversational style." (3 s), then on
-        tap("Agentic"); hold(2)
         bringUp("Daniel", exact = true); hold(2)
-        tap("Daniel", exact = true); hold(24)           // "And I'm Daniel, in the agentic style..."
+        tap("Daniel", exact = true); hold(86)           // "Hi, I'm Daniel, in the agentic style." (3 s)
+        bringUp("Nora", exact = true); hold(2)
+        tap("Nora", exact = true); hold(24)             // "And I'm Nora, in the conversational style. What would you like to build?"
         end()
     }
 
@@ -297,6 +296,15 @@ class DemoFrames {
         hold(6)
         swipeSideways(); settle("Update the guide"); hold(8)
         bringUp("Review the download", centre = true); hold(90)
+        end()
+    }
+
+    /** Settings, down to Voice match and how strict it is. */
+    @Test fun match() {
+        begin("match", Screen.Home, Screen.Display, ready = "Weekly usage ring")
+        hold(6)
+        bringUp("Voice match"); hold(70)
+        bringUp("Match strictness"); hold(60)
         end()
     }
 
@@ -353,7 +361,7 @@ class DemoFrames {
             if (path == "/api/voices") {
                 if (head.startsWith("POST")) {
                     val pick = runCatching { JSONObject(String(body)) }.getOrDefault(JSONObject())
-                    if (pick.optString("voice").isNotEmpty()) voiceNow = pick.getString("voice")
+                    if (pick.optString("voice").isNotEmpty()) { voiceNow = pick.getString("voice"); voices.firstOrNull { it.first == voiceNow }?.let { styleNow = it.third } }
                     if (pick.optString("style").isNotEmpty()) styleNow = pick.getString("style")
                 }
                 val json = voicesJson().toString().toByteArray()

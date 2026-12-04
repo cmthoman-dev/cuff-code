@@ -1,9 +1,9 @@
 // Where everything lands: the scenes, their narration, and the timing. No React or Remotion in here, so cues.js can read it too.
 import durations from './durations.json';
+import words from './words.json';
 import browse from '../public/frames/browse.json';
 import newchat from '../public/frames/newchat.json';
 import working from '../public/frames/working.json';
-import tasks from '../public/frames/tasks.json';
 import plan from '../public/frames/plan.json';
 import model from '../public/frames/model.json';
 import settings from '../public/frames/settings.json';
@@ -12,6 +12,7 @@ import jobs from '../public/frames/jobs.json';
 import updates from '../public/frames/updates.json';
 import answer from '../public/frames/answer.json';
 import voice from '../public/frames/voice.json';
+import match from '../public/frames/match.json';
 import themes from '../public/frames/themes.json';
 
 export const FPS = 30;
@@ -22,30 +23,39 @@ export type Tap = { frame: number; x: number; y: number }; // x, y in the 480 px
 export type Footage = { frames: number; taps: Tap[] };
 // A narration line: at a frame of its scene; or from a footage tap (starting `lead` frames before it); or ending as a tap lands.
 // It waits for the line before it to finish.
-export type Line = { id: string; at?: number; tap?: number; lead?: number; endTap?: number };
+export type Line = { id: string; at?: number; tap?: number; lead?: number; endTap?: number; after?: number };
 export type Diagram = 'relay' | 'privacy' | 'plugin';
 
 // A scene is self-contained: its picture (footage of the real watch app; stills of the guide's pictures; a drawn diagram; or the end
 // card), a caption and its narration. `hold` frames of the first picture come before footage starts; `trim` cuts footage short.
 export type Scene = { caption: string; sub?: string[]; lines: Line[]; shows: string } & (
-  | { clip: string; footage: Footage; hold?: number; trim?: number }
-  | { stills: { screen: string; from: number }[]; taps: Tap[]; frames: number }
+  | { clip: string; footage: Footage; hold?: number; trim?: number; from?: number }
+  | { tour: 'rings'; frames: number }
+  | { stills: { screen: string; from: number }[]; taps: Tap[]; frames: number; listen?: { id: string; screen: string } }
+  | { dim: 'convo' | 'demo'; frames: number }
   | { diagram: Diagram; frames: number }
   | { end: true }
 );
 
 // Who reads each line: the voice chip follows it (u1 is you, dictating, so the chip stays as it was).
-const SPEAKER: Record<string, string> = { t1: 'Nora', t3: 'Daniel' };
-export const speaker = (id: string) => (id === 'u1' ? '' : SPEAKER[id] ?? (id[0] === 'g' ? 'Keith' : 'Daniel'));
+const SPEAKER: Record<string, string> = { t1: 'Daniel', t3: 'Nora', ca1: 'William', ca2: 'William', u1: 'Hannah', u2: 'Hannah' };
+export const speaker = (id: string) => SPEAKER[id] ?? (id[0] === 'g' ? 'Keith' : 'Nora');
+/** What the on-screen label says of who is speaking: you (Hannah), Claude (its read-aloud voice), the voice tour, or the narrator. */
+export const role = (id: string) => (id[0] === 'u' ? 'You' : id.startsWith('ca') ? 'Claude' : id[0] === 't' ? 'Voice' : 'Narrator');
+/** When each word of a dictated line starts, in frames from the line's start. */
+export const wordFrames = (id: string) => (words as Record<string, number[]>)[id].map((t) => Math.round(t * FPS));
 
 export const dur = (id: string) => Math.ceil((durations as Record<string, number>)[id] * FPS);
 
+// The closing line: 'd4' (Build conversationally, off the cuff, on the go.) or the shorter 'd4b' (Build conversationally, off the cuff.).
+export const TAGLINE: 'd4' | 'd4b' = 'd4';
 export const INTRO = 36; // a beat of picture and title before the first word
 
-// Dictation, cut to the words: it starts, you speak (u1, a voice that isn't the narrator's), the review comes up, send.
+// Dictation, cut to the words: it starts, you speak (u1, a voice that isn't the narrator's) and the words appear as they are said,
+// the review comes up, send.
 const D_SAY = 2 + dur('g3') + GAP;
-const D_REVIEW = D_SAY + dur('u1') + 4;
-const D_SEND = D_REVIEW + 24;
+const D_REVIEW = D_SAY + dur('u1') + 14;
+const D_SEND = D_REVIEW + 26;
 
 export const SCENE_DEFS: Record<string, Scene> = {
   browse: {
@@ -57,28 +67,32 @@ export const SCENE_DEFS: Record<string, Scene> = {
     shows: 'New chat, then Claude Code, then a folder and its threads',
   },
   dictation: {
-    stills: [{ screen: 'dictation-starting', from: 0 }, { screen: 'dictation-countdown', from: 5 }, { screen: 'dictation-review', from: D_REVIEW }],
+    stills: [{ screen: 'dictation-starting', from: 0 }, { screen: 'dictation-listening', from: 5 }, { screen: 'dictation-review', from: D_REVIEW }], listen: { id: 'u1', screen: 'dictation-listening' },
     taps: [{ frame: D_SEND, x: 240, y: 254 }], frames: D_SEND + 8,
     caption: 'Talk the change through', lines: [{ id: 'g3', at: 2 }, { id: 'u1', at: D_SAY }, { id: 'g4', at: D_REVIEW + 2 }],
-    shows: 'Dictation: starting, listening, the review screen, then Send',
+    shows: 'Dictation: starting, listening (the words appear as Hannah says them), the review screen, then Send',
   },
   working: { clip: 'working', footage: working, caption: 'Claude keeps working on your computer', lines: [{ id: 'g5', at: 0 }], shows: 'A chat marked as working' },
-  tasks: { clip: 'tasks', footage: tasks, caption: 'Follow along on the tasks page', lines: [{ id: 'g6', at: 0 }], shows: 'Swipe to the tasks page and scroll its list' },
+  tasks: {
+    clip: 'jobs', footage: jobs, trim: 150, caption: 'Follow along on the tasks page', sub: ['Every step, in order', 'Helpers and commands running in the background'],
+    lines: [{ id: 'g6', at: 4 }, { id: 'gj1', at: 46 }], shows: 'Swipe to the tasks page, then scroll to Background jobs: a helper agent and a command, running',
+  },
   plan: { clip: 'plan', footage: plan, caption: 'Plans and files, as cards', lines: [{ id: 'g7', at: 0 }], shows: 'A plan card in a chat, scrolled up' },
+  ringtour: {
+    tour: 'rings', frames: 60, caption: 'Your usage, at a glance', sub: ['Weekly usage', 'Context', 'Some Claude Code plans: 5-hour limit'],
+    lines: [{ id: 'g8', at: 4 }, { id: 'g8w' }, { id: 'g8c' }, { id: 'g8f' }],
+    shows: 'A chat on the watch; the outer weekly ring, the dashed context ring and the five-hour bar under the badge are highlighted in turn',
+  },
   usage: {
-    clip: 'model', footage: model, hold: 50, caption: 'Your usage, at a glance', sub: ['Weekly ring', 'Context ring', 'Five-hour limit'],
-    lines: [{ id: 'g8', at: 40 }, { id: 'g8b' }, { id: 'g9', tap: 0 }, { id: 'g9b' }],
-    shows: 'Chat scrolls up under the rings; tap the badge; model and effort lists; an effort is picked',
+    clip: 'model', footage: model, from: 224, caption: 'The numbers, the model, the effort', sub: ['Tap the badge', 'Model and effort'],
+    lines: [{ id: 'g9', tap: 0 }, { id: 'g9b' }],
+    shows: 'Tap the badge; the numbers; the model and effort lists; an effort is picked',
   },
   rings: { clip: 'settings', footage: settings, caption: 'Rings and tile, your way', lines: [{ id: 'g10', at: 0 }], shows: 'Display settings: which rings and tile to show' },
   workers: {
     clip: 'workers', footage: workers, caption: 'Background helpers', sub: ['Side jobs Claude hands off', 'Limits you set', 'Read what each one did'],
     lines: [{ id: 'gw1', at: 8 }, { id: 'gw3' }, { id: 'gw2', tap: 0, lead: 8 }],
     shows: 'Model menu scrolls to Background workers (Helpers, At once, Strongest model, Highest effort); Helpers is tapped and listed',
-  },
-  jobs: {
-    clip: 'jobs', footage: jobs, trim: 150, caption: 'Running in the background', sub: ['Helper agents and commands', 'The model each helper used'],
-    lines: [{ id: 'gj1', at: 40 }], shows: 'Tasks page scrolls to Background jobs: a helper agent and a command, running',
   },
   updates: { clip: 'updates', footage: updates, caption: 'See what needs you', lines: [{ id: 'g11', at: 0 }], shows: 'Swipe to Updates; tap the chat that is waiting' },
   answer: {
@@ -87,8 +101,21 @@ export const SCENE_DEFS: Record<string, Scene> = {
   },
   voice: {
     clip: 'voice', footage: voice, caption: 'Hear replies in any voice',
-    lines: [{ id: 'g13', endTap: 0 }, { id: 't1', tap: 0, lead: -2 }, { id: 't3', tap: 2, lead: -2 }],
-    shows: 'Voices screen: tap Conversational (Nora), tap Agentic, pick Daniel',
+    lines: [{ id: 'g13', endTap: 0 }, { id: 't1', tap: 0, lead: -2 }, { id: 't3', tap: 1, lead: -2 }],
+    shows: 'Voices screen: pick Daniel (agentic), then Nora (conversational)',
+  },
+  converse: {
+    dim: 'convo', frames: 60, caption: 'Conversation mode', sub: ["Claude's reply is read aloud", 'The microphone opens by itself', 'Just talk back, hands free', 'Plain words on black save battery'],
+    lines: [{ id: 'b1', at: 6 }, { id: 'ca1' }, { id: 'bm', after: 8 }, { id: 'u2', after: 6 }, { id: 'ca2', after: 56 }, { id: 'b2', after: 12 }],
+    shows: 'The watch dimmed in conversation mode: Your turn, Reading (Claude, William), the microphone opens by itself (Listening), Hannah answers (words as said), Sending, Claude is working, Reading, Your turn',
+  },
+  match: {
+    clip: 'match', footage: match, trim: 235, caption: 'Voice match', sub: ['Only your voice counts', 'Strictness is yours to set'],
+    lines: [{ id: 'm1', at: 56 }, { id: 'm4', at: 176 }], shows: 'Settings scrolls to Voice match, then Match strictness',
+  },
+  enrol: {
+    stills: [{ screen: 'dictation-enroll', from: 0 }], taps: [], frames: 60, caption: 'Record your voice once', sub: ['Read the passage aloud', 'The voiceprint stays on your computer'],
+    lines: [{ id: 'm2', at: 4 }, { id: 'm3' }], shows: 'The recording screen: the passage to read, Cancel and Send',
   },
   plugin: {
     diagram: 'plugin', frames: 60, caption: 'Your terminal sessions, too', sub: ['Permission prompts: allow or deny', "Claude's questions", 'Session start'],
@@ -105,14 +132,19 @@ export const SCENE_DEFS: Record<string, Scene> = {
     lines: [{ id: 'd2a', at: 4 }, { id: 'd2b' }, { id: 'd2c' }], shows: 'Diagram: what runs on your computer; Anthropic; no Cuff Code server, no telemetry',
   },
   themes: { clip: 'themes', footage: themes, caption: 'Six colour themes', lines: [{ id: 'd3', at: 0 }], shows: 'Theme picker: Indigo, then Mint' },
-  end: { end: true, caption: '', lines: [{ id: 'd4', at: 2 }], shows: 'End card: name, tagline, repository, small print' },
+  creative: {
+    dim: 'demo', frames: 60, caption: 'Not just for code', sub: ['Creative work, too', 'This video was made in a conversation'],
+    lines: [{ id: 'n1', at: 6 }], shows: 'A dimmed chat titled Demo video, Claude is working',
+  },
+  end: { end: true, caption: '', lines: [{ id: TAGLINE, at: 2 }], shows: 'End card: name, tagline, repository, small print' },
 };
 
-export const FULL = ['browse', 'newchat', 'dictation', 'working', 'tasks', 'plan', 'usage', 'rings', 'workers', 'jobs', 'updates', 'answer', 'voice', 'plugin', 'relay', 'privacy', 'themes', 'end'];
+export const FULL = ['browse', 'newchat', 'dictation', 'working', 'tasks', 'plan', 'ringtour', 'usage', 'rings', 'workers', 'updates', 'answer', 'voice', 'converse', 'match', 'enrol', 'plugin', 'relay', 'privacy', 'themes', 'creative', 'end'];
 
 export const holdOf = (s: Scene) => ('clip' in s ? s.hold ?? 0 : 0);
-export const framesOf = (s: Scene) => ('clip' in s ? Math.min(s.footage.frames, s.trim ?? 1e9) + holdOf(s) : 'end' in s ? 0 : s.frames);
-export const tapsOf = (s: Scene): Tap[] => ('clip' in s ? s.footage.taps.map((t) => ({ ...t, frame: t.frame + holdOf(s) })) : 'taps' in s ? s.taps : []);
+export const fromOf = (s: Scene) => ('clip' in s ? s.from ?? 0 : 0);
+export const framesOf = (s: Scene) => ('clip' in s ? Math.min(s.footage.frames - fromOf(s), s.trim ?? 1e9) + holdOf(s) : 'end' in s ? 0 : s.frames);
+export const tapsOf = (s: Scene): Tap[] => ('clip' in s ? s.footage.taps.map((t) => ({ ...t, frame: t.frame + holdOf(s) - fromOf(s) })) : 'taps' in s ? s.taps : []);
 
 /** Where everything lands for a list of scene ids. Each scene lasts as long as its footage, or until most of its last line is said
  *  (a line may run on into the next scene: the next feature starts while it lands); lines never overlap, so a line waits for the one before it. */
@@ -121,7 +153,7 @@ export const layout = (ids: string[]) => {
   const starts: number[] = [];
   const placed: { id: string; at: number }[][] = [];
   const lens: number[] = [];
-  const talk: { at: number; name: string }[] = [];
+  const talk: { at: number; role: string; name: string }[] = [];
   const spans: { id: string; scene: string; from: number; to: number }[] = [];
   let at = 0;
   let spoken = -GAP;
@@ -134,16 +166,17 @@ export const layout = (ids: string[]) => {
       if (l.at !== undefined) want = l.at;
       else if (l.tap !== undefined) want = taps[l.tap].frame - (l.lead ?? 0);
       else if (l.endTap !== undefined) want = taps[l.endTap].frame - dur(l.id) + 2;
-      const when = Math.max(want, spoken + GAP - at, 0);
+      else want = 0;
+      const when = Math.max(want, spoken + GAP + (l.after ?? 0) - at, 0);
       here.push({ id: l.id, at: when });
-      if (speaker(l.id)) talk.push({ at: at + when, name: speaker(l.id) });
+      talk.push({ at: at + when, role: role(l.id), name: speaker(l.id) });
       spans.push({ id: l.id, scene: ids[i], from: at + when, to: at + when + dur(l.id) });
       spoken = at + when + dur(l.id);
     }
     placed.push(here);
     const last = here[here.length - 1];
     const len = 'end' in s ? last.at + dur(last.id) + 22
-      : Math.max(framesOf(s), last.at + Math.round(dur(last.id) * 0.6) + 6, 'diagram' in s ? last.at + dur(last.id) + 10 : 0);
+      : Math.max(framesOf(s), last.at + Math.round(dur(last.id) * 0.6) + 6, ('diagram' in s || 'dim' in s || 'tour' in s) ? last.at + dur(last.id) + 10 : 0);
     lens.push(len);
     at += len - CUT;
   });

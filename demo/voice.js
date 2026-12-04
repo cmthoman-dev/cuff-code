@@ -30,7 +30,7 @@ function trim(wav) {
 async function take(id, seed) {
   const body = {
     text: LINES[id].text, format: 'wav', language: 'english', voice_path: LINES[id].voice, tag: LINES[id].tag, seed,
-    temperature: Number(opt.temperature || 0.9), controls: { pitch_range: 4, rate: 3 },
+    temperature: Number(opt.temperature || 0.9), controls: { pitch_range: 4, rate: LINES[id].rate ?? 3 },
   };
   const res = await fetch('http://127.0.0.1:8478/predict', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
   if (!res.ok) throw new Error(id + ': ' + res.status + ' ' + (await res.text()).slice(0, 300));

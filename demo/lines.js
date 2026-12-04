@@ -1,7 +1,8 @@
-// The narration (read by voice.js, and by cues.js for the review notes), all in Natural (the graphics card). g* is the first narrator (Keith), d* the second (Daniel) (after the voice tour), u1 the
-// person dictating, t1 and t3 the voices introducing themselves as they are tapped (the second narrator is the last of them).
+// The narration (read by voice.js, and by cues.js for the review notes), all in Natural (the graphics card). g* is the first narrator (Keith), the rest Nora (after the voice tour) except ca* (Claude's replies, Arthur), u1 the
+// person dictating, t1 and t3 the voices introducing themselves as they are tapped (Daniel first, then Nora, who narrates the rest).
 const G = { voice: 'samples/Keith.mp3', tag: 'conversational' };
-const D = { voice: 'samples/Daniel.mp3', tag: 'agentic' };
+const N = { voice: 'samples/Nora.mp3', tag: 'conversational', rate: 2 }; // the second narrator, after the voice tour
+const A = { voice: 'samples/William.mp3', tag: 'conversational', rate: 2 }; // Claude's read-aloud replies in the conversation: a male voice used nowhere else in the video
 const LINES = {
   g1: { text: "Away from your desk? Claude Code is right on your wrist.", ...G },
   g2a: { text: "Start a chat.", ...G },
@@ -13,29 +14,43 @@ const LINES = {
   g6: { text: "Follow every step on the tasks page.", ...G },
   g7: { text: "Plans and files come back as cards, easy to read at a glance.", ...G },
   g8: { text: "Rings around the edge show your usage.", ...G },
-  g8b: { text: "They track your week and your context. Some Claude Code plans come with a five-hour limit.", ...G },
+  g8w: { text: "The outer ring is your week.", ...G },
+  g8c: { text: "The dashed ring shows how full this chat's context is.", ...G },
+  g8f: { text: "Some Claude Code plans come with a five-hour limit.", ...G },
   g9: { text: "Tap the badge for the numbers.", ...G },
   g9b: { text: "Then choose a model and an effort.", ...G },
   g10: { text: "Choose what the rings show. The tile on your watch face follows.", ...G },
-  gw1: { text: "Claude can hand side jobs to background helpers.", ...G },
+  gw1: { text: "Claude hands side jobs to background helpers. Their limits live in the model menu.", ...G },
   gw3: { text: "You decide how many run at once, and how strong they can be. That keeps costs in check.", ...G },
   gw2: { text: "Open Helpers to read what each one did.", ...G },
-  gj1: { text: "Helpers and commands that are running show up on the tasks page.", ...G },
+  gj1: { text: "Keep scrolling for commands and helpers running in the background.", ...G },
   g11: { text: "When another chat needs you, it waits on Updates.", ...G },
   gq: { text: "Sometimes Claude needs a decision from you.", ...G },
   g12: { text: "Answer with a tap, and Claude carries on.", ...G },
   g13: { text: "Then hear the reply in any voice you like.", ...G },
-  t1: { text: "Hi, I'm Nora, speaking in the conversational style.", voice: 'samples/Nora.mp3', tag: 'conversational' },
-  t3: { text: "And I'm Daniel, in the agentic style. What would you like to build?", ...D },
-  p1: { text: "Already use Claude Code at your computer? The Cuff Code plugin brings those sessions to your watch too.", ...D },
-  p2: { text: "Its hooks send permission prompts to your watch. Allow or deny with a tap, or answer at the computer.", ...D },
-  p3: { text: "They pass on Claude's questions, and start the bridge when a session begins.", ...D },
-  d1a: { text: "Out and about? Your watch talks to your phone.", ...D },
-  d1b: { text: "Your phone reaches your own computer, over home Wi-Fi or a private network.", ...D },
-  d2a: { text: "It's private, too. The bridge, dictation and the voices all run on your computer.", ...D },
-  d2b: { text: "Only Claude Code talks to Anthropic, with your own Claude account.", ...D },
-  d2c: { text: "There's no Cuff Code server, and no telemetry.", ...D },
-  d3: { text: "And make it yours, in six colours.", ...D },
-  d4: { text: "Cuff Code. Build conversationally, on the go.", ...D },
+  t1: { text: "Hi, I'm Daniel, in the agentic style.", voice: 'samples/Daniel.mp3', tag: 'agentic' },
+  t3: { text: "And I'm Nora, in the conversational style. What would you like to build?", ...N },
+  b1: { text: "Conversation mode is hands free. The watch stays dim while you talk.", ...N },
+  ca1: { text: "Pushed. Offline maps are on the main branch. Want me to open a pull request?", ...A },
+  bm: { text: "When a reply asks you something, the microphone opens by itself.", ...N },
+  u2: { text: "Yes, open one, and add the storage figure to Settings.", voice: 'samples/Hannah.mp3', tag: 'conversational' },
+  ca2: { text: "Pull request opened. I'm adding the storage figure now.", ...A },
+  b2: { text: "The dimmed screen is just plain words on black. It redraws only when something changes, which saves battery.", ...N },
+  m1: { text: "Out and about, other people talk nearby. Voice match keeps only your own voice.", ...N },
+  m4: { text: "You can set how strict it is.", ...N },
+  m2: { text: "You record a short sample once, about fifteen seconds.", ...N },
+  m3: { text: "The voiceprint stays on your computer, and the sample itself isn't saved.", ...N },
+  p1: { text: "Already use Claude Code at your computer? The Cuff Code plugin brings those sessions to your watch too.", ...N },
+  p2: { text: "Its hooks send permission prompts to your watch. Allow or deny with a tap, or answer at the computer.", ...N },
+  p3: { text: "They pass on Claude's questions, and start the bridge when a session begins.", ...N },
+  d1a: { text: "And you can keep talking on the go. Your watch talks to your phone.", ...N },
+  d1b: { text: "Your phone reaches your own computer, over home Wi-Fi or a private network.", ...N },
+  d2a: { text: "It's private, too. The bridge, dictation and the voices all run on your computer.", ...N },
+  d2b: { text: "Only Claude Code talks to Anthropic, with your own Claude account.", ...N },
+  d2c: { text: "There's no Cuff Code server, and no telemetry.", ...N },
+  n1: { text: "It's not just for code. This video was made the same way: a conversation with Claude Code, from a watch.", ...N },
+  d3: { text: "Choose between six built-in themes.", ...N },
+  d4: { text: "Cuff Code. Build conversationally, off the cuff, on the go.", ...N },
+  d4b: { text: "Cuff Code. Build conversationally, off the cuff.", ...N }, // the shorter tagline: set TAGLINE in src/layout.ts to use it
 };
 module.exports = { LINES };
