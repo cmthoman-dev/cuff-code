@@ -719,7 +719,7 @@ class GuideScreens {
             if (path == "/api/speech") speech.await(30, java.util.concurrent.TimeUnit.SECONDS)
             val query = target.substringAfter('?', "")
             served.incrementAndGet()
-            val body = (if (method == "POST") post(path, String(sent)) else answer(path, query)).toString().toByteArray()
+            val body = (if (method == "POST") post(path) else answer(path, query)).toString().toByteArray()
             val out = socket.getOutputStream()
             // (No pushes here: the watch asks for each thing itself. An "ok" would tell it that what it holds is current.)
             val status = if (path.startsWith("/api/sync")) "500 No pushes" else "200 OK"
@@ -747,27 +747,7 @@ class GuideScreens {
 
         private val usage get() = obj("weekly" to 42, "resets" to now + 3 * 86_400_000L, "at" to now)
 
-        // The computer voice the pretend bridge offers. A pick changes it (the demo video taps through voices).
-        @Volatile var voiceList = listOf(Triple("nora", "Nora", "conversational"), Triple("arthur", "Arthur", "agentic"), Triple("clara", "Clara", "agentic"))
-        @Volatile var voiceCurrent = "nora"
-        @Volatile var voiceStyle = "conversational"
-
-        private fun voicesJson() = obj(
-            "voices" to JSONArray().also { a -> voiceList.forEach { (id, name, style) -> a.put(obj("id" to id, "name" to name, "style" to style)) } },
-            "current" to voiceCurrent, "styles" to arr("conversational", "agentic", "audiobook"), "style" to voiceStyle,
-            "engines" to arr(obj("id" to "v1", "name" to "Natural", "note" to "GPU, all voices"),
-                obj("id" to "cpu", "name" to "Natural (CPU)", "note" to "CPU, all voices, may pause"),
-                obj("id" to "flash", "name" to "Flash", "note" to "CPU, one voice")),
-            "engine" to "v1", "running" to "v1", "state" to "ready",
-        )
-
-        private fun post(path: String, sent: String = ""): JSONObject = when (path) {
-            "/api/voices" -> {
-                val pick = runCatching { JSONObject(sent) }.getOrDefault(JSONObject())
-                if (pick.optString("voice").isNotEmpty()) voiceCurrent = pick.getString("voice")
-                if (pick.optString("style").isNotEmpty()) voiceStyle = pick.getString("style")
-                voicesJson()
-            }
+        private fun post(path: String): JSONObject = when (path) {
             "/api/voicematch" -> voiceMatch
             else -> obj("ok" to true)
         }
@@ -936,7 +916,15 @@ class GuideScreens {
                 obj("id" to "s-trail", "title" to "Trail map offline mode", "updated" to ago(35), "project" to PROJECT),
             ))
             "/api/archived" -> obj("sessions" to arr(item("s-old", "Rename the icons folder", 4000)))
-            "/api/voices" -> voicesJson()
+            "/api/voices" -> obj(
+                "voices" to arr(obj("id" to "nora", "name" to "Nora", "style" to "conversational"), obj("id" to "arthur", "name" to "Arthur", "style" to "agentic"),
+                    obj("id" to "clara", "name" to "Clara", "style" to "agentic")),
+                "current" to "nora", "styles" to arr("conversational", "agentic", "audiobook"), "style" to "conversational",
+                "engines" to arr(obj("id" to "v1", "name" to "Natural", "note" to "GPU, all voices"),
+                    obj("id" to "cpu", "name" to "Natural (CPU)", "note" to "CPU, all voices, may pause"),
+                    obj("id" to "flash", "name" to "Flash", "note" to "CPU, one voice")),
+                "engine" to "v1", "running" to "v1", "state" to "ready",
+            )
             "/api/voicematch" -> voiceMatch
             "/api/usage" -> obj("weekly" to 42, "at" to now, "context" to 46, "fable" to 12).also { if (fiveHour >= 0) it.put("fiveHour", fiveHour) }
             "/api/settings" -> obj("workers" to obj("max" to 3, "model" to "sonnet", "effort" to "high"))

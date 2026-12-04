@@ -13,7 +13,7 @@ const C = { accent: '#D97757', light: '#F2B49C', surface: '#2A201C', bg: '#140E0
 const FONT = "'Segoe UI', 'Roboto', 'Helvetica Neue', Arial, sans-serif";
 
 export const FPS = 30;
-const CUT = 8; // frames two scenes overlap, fading one into the next
+const CUT = 6; // frames two scenes overlap, fading one into the next
 
 type Tap = { frame: number; x: number; y: number }; // x, y in the 480 px screen
 type Footage = { frames: number; taps: Tap[] };
@@ -28,32 +28,32 @@ type Scene = { caption: string; lines: Line[] } & (
 );
 
 const dur = (id: string) => Math.ceil((durations as Record<string, number>)[id] * FPS);
-const GAP = 5; // frames between one line and the next
+const GAP = 2; // frames between one line and the next
 
 // Dictation, cut to the words: it starts listening, you speak (u1, a voice that isn't the narrator's), the review comes up, send.
-const D_SAY = 4 + dur('a3') + GAP;
-const D_REVIEW = D_SAY + dur('u1') + 8;
-const D_SEND = D_REVIEW + 4 + dur('a4') + 10;
+const D_SAY = 2 + dur('g3') + GAP;
+const D_REVIEW = D_SAY + dur('u1') + 4;
+const D_SEND = D_REVIEW + 22;
 
-// a* lines are read in the Flash voice, the rest in Natural: the switch comes with the first voice picked (t1).
-// t1 to t3 are the voices introducing themselves as they are tapped; the narrator goes on in the last one (Daniel).
+// One story: talk to Claude, it works, it asks, you answer, hear the reply. The first narrator is Graham (g*); the voice tour
+// changes the voice: t1 is Nora and t3 Daniel, introducing themselves as they are tapped, and Daniel goes on (d*).
 const SCENES: Scene[] = [
-  { clip: 'browse', footage: browse, caption: 'Claude Code, on your wrist.', lines: [{ id: 'a1', at: 6 }] },
-  { clip: 'chat', footage: chat, caption: 'Catch up on any session', lines: [{ id: 'a2', at: 6 }] },
+  { clip: 'browse', footage: browse, caption: 'Claude Code, on your wrist.', lines: [{ id: 'g1', at: 3 }] },
+  { clip: 'chat', footage: chat, caption: 'Catch up on any session', lines: [{ id: 'g2', at: 0 }] },
   {
-    stills: [{ screen: 'dictation-starting', from: 0 }, { screen: 'dictation-listening', from: 8 }, { screen: 'dictation-review', from: D_REVIEW }],
-    taps: [{ frame: D_SEND, x: 240, y: 254 }], frames: D_SEND + 8,
-    caption: 'Talk the change through', lines: [{ id: 'a3', at: 4 }, { id: 'u1', at: D_SAY }, { id: 'a4', at: D_REVIEW + 4 }],
+    stills: [{ screen: 'dictation-starting', from: 0 }, { screen: 'dictation-countdown', from: 5 }, { screen: 'dictation-review', from: D_REVIEW }],
+    taps: [{ frame: D_SEND, x: 240, y: 254 }], frames: D_SEND + 6,
+    caption: 'Talk the change through', lines: [{ id: 'g3', at: 2 }, { id: 'u1', at: D_SAY }, { id: 'g4', at: D_REVIEW + 2 }],
   },
-  { clip: 'working', footage: working, caption: 'Claude keeps working on your computer', lines: [{ id: 'a5', at: 6 }] },
+  { clip: 'working', footage: working, caption: 'Claude keeps working on your computer', lines: [{ id: 'g5', at: 0 }] },
+  { clip: 'answer', footage: answer, caption: 'Answer its questions with a tap', lines: [{ id: 'g6', at: 0 }] },
   {
-    clip: 'voice', footage: voice, caption: 'Pick a voice and a style',
-    lines: [{ id: 'a6', at: 6 }, { id: 't1', tap: 0 }, { id: 't2', tap: 1 }, { id: 't3', tap: 2 }],
+    clip: 'voice', footage: voice, caption: 'Hear replies in any voice',
+    lines: [{ id: 'g7', at: 0 }, { id: 't1', tap: 0 }, { id: 't3', tap: 2 }],
   },
-  { clip: 'answer', footage: answer, caption: 'Answer its questions with a tap', lines: [{ id: 'b2', at: 6 }] },
-  { clip: 'themes', footage: themes, caption: 'Six colour themes', lines: [{ id: 'b3', at: 6 }] },
+  { clip: 'themes', footage: themes, caption: 'Six colour themes', lines: [{ id: 'd1', at: 0 }] },
 ];
-const END_LINE = 'b4';
+const END_LINE = 'd2';
 
 const own = (s: Scene) => ('clip' in s ? s.footage.frames : s.frames);
 
@@ -75,13 +75,15 @@ for (const s of SCENES) {
     spoken = at + when + dur(l.id);
   }
   placed.push(here);
-  const len = Math.max(own(s), ...here.map((l) => l.at + dur(l.id) + 10));
+  // A line can run on into the next scene: the next feature starts while it lands.
+  const last = here[here.length - 1];
+  const len = Math.max(own(s), last.at + Math.round(dur(last.id) * 0.55) + 4);
   lens.push(len);
   at += len - CUT;
 }
 const END_START = Math.max(at, spoken + GAP);
-const END_LINE_AT = 6;
-const END_LEN = END_LINE_AT + dur(END_LINE) + 24;
+const END_LINE_AT = 2;
+const END_LEN = END_LINE_AT + dur(END_LINE) + 20;
 export const totalFrames = END_START + END_LEN;
 
 const WATCH = 640; // screen diameter on the canvas
@@ -152,24 +154,27 @@ const Caption: React.FC<{ text: string; len: number }> = ({ text, len }) => {
   );
 };
 
-const switchAt = (() => {
-  const i = SCENES.findIndex((s) => s.lines.some((l) => l.id === 't1'));
-  return starts[i] + placed[i].find((l) => l.id === 't1')!.at;
-})();
+const lineAt = (id: string) => {
+  const i = SCENES.findIndex((s) => s.lines.some((l) => l.id === id));
+  return starts[i] + placed[i].find((l) => l.id === id)!.at;
+};
+const nora = lineAt('t1');
+const daniel = lineAt('t3');
 
 const VoiceChip: React.FC = () => {
-  // Which voice is reading, so the switch is seen as well as heard.
+  // Whose voice is reading, so the change is seen as well as heard.
   const f = useCurrentFrame();
   if (f >= END_START) return null;
-  const natural = f >= switchAt;
-  const pop = natural ? spring({ frame: f - switchAt, fps: FPS, config: { damping: 12 } }) : 1;
+  const switchAt = f >= daniel ? daniel : f >= nora ? nora : 0;
+  const name = f >= daniel ? 'Daniel' : f >= nora ? 'Nora' : 'Graham';
+  const pop = switchAt ? spring({ frame: f - switchAt, fps: FPS, config: { damping: 12 } }) : 1;
   return (
     <div style={{
       position: 'absolute', right: 80, top: 60, padding: '12px 26px', borderRadius: 40, fontSize: 26,
-      color: C.text, background: C.surface, border: `2px solid ${natural ? C.accent : '#4a3c35'}`,
+      color: C.text, background: C.surface, border: `2px solid ${switchAt ? C.accent : '#4a3c35'}`,
       transform: `scale(${0.9 + 0.1 * pop})`, fontFamily: FONT,
     }}>
-      <span style={{ color: C.dim }}>Voice · </span>{natural ? 'Natural' : 'Flash'}
+      <span style={{ color: C.dim }}>Voice · </span>{name}
     </div>
   );
 };

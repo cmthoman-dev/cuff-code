@@ -51,7 +51,7 @@ class DemoFrames {
         clip = name; frame = 0
         File(out, clip).apply { deleteRecursively(); mkdirs() }
         val settings = Settings(context).apply {
-            url = "http://127.0.0.1:${GuideScreens.server.localPort}"
+            url = "http://127.0.0.1:${standIn.localPort}"
             token = "guide"
             viaPhone = false
         }
@@ -154,68 +154,121 @@ class DemoFrames {
 
     @Test fun browse() {
         begin("browse", Screen.Home, ready = "Trailhead")
-        hold(10)
-        bringUp("Trailhead"); hold(6)
-        tap("Trailhead"); settle("release notes"); hold(30)
+        hold(4)
+        bringUp("Trailhead"); hold(2)
+        tap("Trailhead"); settle("release notes"); hold(10)
         end()
     }
 
     @Test fun chat() {
         begin("chat", Screen.Home, Screen.Chat(GuideScreens.PROJECT, "s-trail", "Trail map offline mode", helpers = 2), ready = "Next step")
-        hold(10)
-        scroll(-1.6f, 64); hold(24)
+        hold(3)
+        scroll(-1.6f, 48); hold(6)
         end()
     }
 
     @Test fun answer() {
         begin("answer", Screen.Home, Screen.Chat(GuideScreens.PROJECT, "s-answer", "Trail page"), ready = "Which layout?")
-        hold(8)
-        bringUp("Roomy", exact = true); hold(12)
-        tap("Roomy", exact = true); hold(8)
-        settle("Which extras?"); hold(10)
-        bringUp("Map", exact = true); hold(10)
-        tap("Map", exact = true); hold(10)
-        bringUp("Send answer"); hold(10)
+        hold(3)
+        bringUp("Roomy", exact = true); hold(2)
+        tap("Roomy", exact = true); hold(2)
+        settle("Which extras?"); hold(2)
+        bringUp("Map", exact = true); hold(2)
+        tap("Map", exact = true); hold(2)
+        bringUp("Send answer"); hold(2)
         tap("Send answer"); hold(4)
-        settle("Answer sent"); hold(22)
+        settle("Answer sent"); hold(12)
         end()
     }
 
     @Test fun working() {
         begin("working", Screen.Home, Screen.Chat(GuideScreens.PROJECT, "s-busy", "Fix the sync test"), ready = "working")
-        hold(75)
+        hold(50)
         end()
     }
 
-    /** A tour of the voices: a style, then another, then another voice (the bridge pretends to be on Natural). */
+    /** A tour of the voices: a style, another style on the way, then another voice (the stand-in bridge is on Natural). */
     @Test fun voice() {
-        GuideScreens.voiceList = listOf(
+        voices = listOf(
             Triple("arthur", "Arthur", "agentic"), Triple("clara", "Clara", "agentic"), Triple("daniel", "Daniel", "agentic"),
             Triple("eleanor", "Eleanor", "agentic"), Triple("hannah", "Hannah", "conversational"), Triple("nora", "Nora", "agentic"))
-        GuideScreens.voiceCurrent = "nora"; GuideScreens.voiceStyle = "conversational"
+        voiceNow = "nora"; styleNow = "conversational"
         begin("voice", Screen.Home, Screen.Display, Screen.Voices, ready = "Natural")
-        hold(46)
-        bringUp("Conversational"); hold(4)
-        tap("Conversational"); hold(96)   // "Hi, I'm Nora, speaking in the conversational style."
-        tap("Agentic"); hold(8)
-        bringUp("Daniel", exact = true); hold(6)        // (the scroll runs while the line before finishes)
-        tap("Daniel", exact = true); hold(30)           // "Or there's me: Daniel, in the agentic style..."
+        hold(22)
+        bringUp("Conversational"); hold(2)
+        tap("Conversational"); hold(34)                 // "Hi, I'm Nora, speaking in the conversational style."
+        tap("Agentic"); hold(2)
+        bringUp("Daniel", exact = true); hold(2)
+        tap("Daniel", exact = true); hold(24)           // "And I'm Daniel, in the agentic style..."
         end()
-        GuideScreens.voiceList = listOf(Triple("nora", "Nora", "conversational"), Triple("arthur", "Arthur", "agentic"), Triple("clara", "Clara", "agentic"))
     }
 
     @Test fun themes() {
         begin("themes", Screen.Home, Screen.Display, ready = "Theme")
-        hold(10)
-        tap("Theme"); settle("Amber"); hold(10)
-        tap("Indigo", exact = true); hold(22)
-        bringUp("Mint", exact = true); hold(6)
-        tap("Mint", exact = true); hold(26)
+        hold(3)
+        tap("Theme"); settle("Amber"); hold(3)
+        tap("Indigo", exact = true); hold(14)
+        bringUp("Mint", exact = true); hold(2)
+        tap("Mint", exact = true); hold(18)
         end()
     }
 
     companion object {
-        @BeforeClass @JvmStatic fun start() = GuideScreens.start()
-        @AfterClass @JvmStatic fun stop() = GuideScreens.stop()
+        // The computer voices the stand-in bridge offers; a pick changes them (the voice tour taps through).
+        @Volatile var voices = listOf(Triple("nora", "Nora", "conversational"))
+        @Volatile var voiceNow = "nora"
+        @Volatile var styleNow = "conversational"
+
+        /** The guide's pretend bridge, behind a small stand-in that answers /api/voices itself and passes the rest on. */
+        lateinit var standIn: java.net.ServerSocket
+
+        @BeforeClass @JvmStatic fun start() {
+            GuideScreens.start()
+            standIn = java.net.ServerSocket(0)
+            Thread { while (!standIn.isClosed) { val c = try { standIn.accept() } catch (e: Exception) { break }; Thread { c.use { relay(it) } }.start() } }.apply { isDaemon = true }.start()
+        }
+
+        @AfterClass @JvmStatic fun stop() { standIn.close(); GuideScreens.stop() }
+
+        private fun voicesJson() = JSONObject()
+            .put("voices", JSONArray().also { a -> voices.forEach { (id, name, style) -> a.put(JSONObject().put("id", id).put("name", name).put("style", style)) } })
+            .put("current", voiceNow).put("styles", JSONArray(listOf("conversational", "agentic", "audiobook"))).put("style", styleNow)
+            .put("engines", JSONArray().put(JSONObject().put("id", "v1").put("name", "Natural").put("note", "GPU, all voices"))
+                .put(JSONObject().put("id", "cpu").put("name", "Natural (CPU)").put("note", "CPU, all voices, may pause"))
+                .put(JSONObject().put("id", "flash").put("name", "Flash").put("note", "CPU, one voice")))
+            .put("engine", "v1").put("running", "v1").put("state", "ready")
+
+        /** One request: read it whole; answer /api/voices here, and send anything else to the guide's bridge. */
+        private fun relay(client: java.net.Socket) {
+            val input = client.getInputStream()
+            val raw = java.io.ByteArrayOutputStream()
+            var end = -1
+            while (end < 0) {
+                val b = input.read(); if (b < 0) return
+                raw.write(b)
+                val n = raw.size(); val a = raw.toByteArray()
+                if (n >= 4 && a[n - 4] == 13.toByte() && a[n - 3] == 10.toByte() && a[n - 2] == 13.toByte() && a[n - 1] == 10.toByte()) end = n
+            }
+            val head = String(raw.toByteArray(), Charsets.ISO_8859_1)
+            val length = Regex("Content-Length:\\s*(\\d+)", RegexOption.IGNORE_CASE).find(head)?.groupValues?.get(1)?.toInt() ?: 0
+            val body = ByteArray(length).also { var got = 0; while (got < length) { val n = input.read(it, got, length - got); if (n < 0) break; got += n } }
+            val path = head.substringBefore("\r\n").split(' ')[1].substringBefore('?')
+            if (path == "/api/voices") {
+                if (head.startsWith("POST")) {
+                    val pick = runCatching { JSONObject(String(body)) }.getOrDefault(JSONObject())
+                    if (pick.optString("voice").isNotEmpty()) voiceNow = pick.getString("voice")
+                    if (pick.optString("style").isNotEmpty()) styleNow = pick.getString("style")
+                }
+                val json = voicesJson().toString().toByteArray()
+                client.getOutputStream().apply {
+                    write("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: ${json.size}\r\nConnection: close\r\n\r\n".toByteArray()); write(json); flush()
+                }
+            } else {
+                java.net.Socket("127.0.0.1", GuideScreens.server.localPort).use { guide ->
+                    guide.getOutputStream().apply { write(raw.toByteArray()); write(body); flush() }
+                    guide.getInputStream().copyTo(client.getOutputStream())
+                }
+            }
+        }
     }
 }
