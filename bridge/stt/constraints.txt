@@ -1,0 +1,47 @@
+# Exact versions of everything requirements.txt installs, direct and transitive (Python 3.12, Windows),
+# and the nvidia-* lines, the optional GPU packages of requirements-gpu.txt (they add nothing unless installed).
+# Use it as a constraints file, not a requirements file: it limits versions and adds no packages.
+#   python -m pip install -r requirements.txt -c constraints.txt
+# Taken from `pip freeze` of the tested environment. To refresh: install from requirements.txt alone
+# into a new venv, check the speech server still works, then `pip freeze` and keep the same layout.
+# requirements-lock.txt (the hash-locked set the installer uses) is built from this file: refresh it with this one.
+# nvidia-cublas-cu12 12.9.3.13 exists but has no Windows wheel yet, so 12.9.2.10 is the newest that installs here.
+anyio==4.16.0
+av==19.0.2
+click==8.5.1
+colorama==0.4.6 ; sys_platform == "win32"
+ctranslate2==4.9.1
+faster-whisper==1.2.1
+filelock==4.3.2
+flatbuffers==25.12.19
+fsspec==2026.9.0
+h11==0.16.0
+hf-xet==1.8.0
+httpcore2==2.16.2
+httpx2==2.16.2
+huggingface_hub==2.5.0
+idna==3.20
+Jinja2==3.1.6
+MarkupSafe==3.0.4
+mpmath==1.3.0
+networkx==3.7
+numpy==2.5.5
+nvidia-cublas-cu12==12.9.2.10
+nvidia-cuda-nvrtc-cu12==12.9.86
+nvidia-cudnn-cu12==9.28.1.4
+omegaconf==2.4.0
+onnxruntime==1.32.0
+packaging==26.4
+protobuf==7.36.2
+punctuators==0.0.7
+PyYAML==6.0.4
+sentencepiece==0.2.3
+setuptools==84.2.1
+sherpa-onnx-core==2.0.3
+sherpa_onnx==2.0.3
+sympy==1.14.0
+tokenizers==0.23.3
+torch==2.15.0
+tqdm==4.70.1
+truststore==0.10.5
+typing_extensions==4.16.0

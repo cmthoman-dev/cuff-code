@@ -1,0 +1,105 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+
+    <uses-permission android:name="android.permission.VIBRATE" />
+    <uses-permission android:name="android.permission.INTERNET" />
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+    <!-- Voice mode: keeps the Wi-Fi radio awake while dictating (see WifiHold), and the mic log says what it is on. -->
+    <uses-permission android:name="android.permission.ACCESS_WIFI_STATE" />
+    <!-- Reply notifications (off until turned on in Settings). -->
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <!-- Voice mode: a reply wakes the watch back into the chat you were waiting in. -->
+    <uses-permission android:name="android.permission.USE_FULL_SCREEN_INTENT" />
+    <!-- ...and ambient mode (the app stays in front, dimmed) and listening with the screen dim need it. -->
+    <uses-permission android:name="android.permission.WAKE_LOCK" />
+    <uses-permission android:name="android.permission.TURN_SCREEN_ON" />
+    <!-- Voice messages: recorded here and turned into text by the phone app (Whisper). -->
+    <uses-permission android:name="android.permission.RECORD_AUDIO" />
+    <uses-feature android:name="android.hardware.type.watch" />
+
+    <!-- Voice mode reads replies aloud with the watch's speech engine. -->
+    <queries>
+        <intent>
+            <action android:name="android.intent.action.TTS_SERVICE" />
+        </intent>
+    </queries>
+
+    <!-- usesCleartextTraffic lets the watch reach a plain-http bridge on your LAN. -->
+    <application
+        android:allowBackup="false"
+        android:icon="@drawable/ic_launcher"
+        android:label="@string/app_name"
+        android:theme="@style/AppTheme"
+        android:usesCleartextTraffic="true">
+
+        <!-- Standalone: talks to the bridge over the watch's own Wi-Fi/LTE, no phone app. -->
+        <meta-data
+            android:name="com.google.android.wearable.standalone"
+            android:value="true" />
+
+        <!-- Ambient mode (androidx.wear AmbientLifecycleObserver) needs the watch's shared library. -->
+        <uses-library
+            android:name="com.google.android.wearable"
+            android:required="false" />
+
+        <activity
+            android:name=".MainActivity"
+            android:exported="true"
+            android:launchMode="singleTask">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity>
+
+        <activity
+            android:name=".VoiceActivity"
+            android:exported="false"
+            android:theme="@style/AppTheme" />
+
+        <!-- The phone app says a turn you started has ended: shows the reply notification. -->
+        <service
+            android:name=".DoneListener"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="com.google.android.gms.wearable.MESSAGE_RECEIVED" />
+                <data
+                    android:host="*"
+                    android:pathPrefix="/cuff-code/done"
+                    android:scheme="wear" />
+                <!-- A session on the computer asks for permission: Allow / Deny (PermissionNotice). -->
+                <data
+                    android:host="*"
+                    android:pathPrefix="/cuff-code/permission"
+                    android:scheme="wear" />
+            </intent-filter>
+            <!-- The phone app pairs the watch with the bridge, without adb (DoneListener.onRequest). -->
+            <intent-filter>
+                <action android:name="com.google.android.gms.wearable.REQUEST_RECEIVED" />
+                <data
+                    android:host="*"
+                    android:pathPrefix="/cuff-code/pair"
+                    android:scheme="wear" />
+            </intent-filter>
+        </service>
+
+        <receiver
+            android:name=".PermissionAnswer"
+            android:exported="false" />
+
+        <!-- The Claude tile: recent sessions and coordinators, and a New chat button. -->
+        <service
+            android:name=".SessionsTileService"
+            android:exported="true"
+            android:icon="@drawable/ic_launcher"
+            android:label="@string/tile_label"
+            android:permission="com.google.android.wearable.permission.BIND_TILE_PROVIDER">
+            <intent-filter>
+                <action android:name="androidx.wear.tiles.action.BIND_TILE_PROVIDER" />
+            </intent-filter>
+            <meta-data
+                android:name="androidx.wear.tiles.PREVIEW"
+                android:resource="@drawable/ic_launcher" />
+        </service>
+    </application>
+</manifest>

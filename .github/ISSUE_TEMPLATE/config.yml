@@ -1,0 +1,8 @@
+blank_issues_enabled: true
+contact_links:
+  - name: Report a security vulnerability (private)
+    url: https://github.com/cmthoman-dev/cuff-code/security/advisories/new
+    about: Please do not file vulnerabilities as public issues.
+  - name: Troubleshooting guide
+    url: https://github.com/cmthoman-dev/cuff-code/blob/main/docs/SETUP.md#when-something-is-wrong
+    about: What to check for each message the watch can show.

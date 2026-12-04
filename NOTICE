@@ -1,0 +1,21 @@
+Cuff Code
+Copyright 2026 The Cuff Code contributors
+
+This product is licensed under the Apache License, Version 2.0 (see LICENSE).
+
+This repository contains software developed by others:
+
+  Gradle wrapper (gradlew, gradlew.bat, gradle/wrapper/gradle-wrapper.jar
+  and gradle/wrapper/gradle-wrapper.properties)
+    Copyright 2015 the original authors (Gradle, Inc. and contributors).
+    Licensed under the Apache License, Version 2.0.
+    https://github.com/gradle/gradle
+
+  bridge/qr.js (the setup page's pairing code)
+    Derived from the QR Code generator library by Project Nayuki
+    (https://www.nayuki.io/page/qr-code-generator-library), MIT licence.
+    The MIT notice is kept in the header of that file.
+
+Components that are not in this repository but are downloaded by you when you
+build or set up the project are listed, with their licences, in
+THIRD_PARTY_LICENSES.md.

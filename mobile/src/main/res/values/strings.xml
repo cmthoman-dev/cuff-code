@@ -1,0 +1,4 @@
+<resources>
+    <string name="app_name">Cuff Code</string>
+    <string name="listener_label">Keeps Cuff Code connected (reads nothing)</string>
+</resources>

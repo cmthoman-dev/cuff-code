@@ -1,0 +1,10 @@
+# OPTIONAL: NVIDIA GPU support for the speech server. Not needed, and not installed by default.
+# Without these the server finds no GPU and runs on the CPU (see server.py: "no GPU ... using the CPU").
+# They are large (about 2 GB installed). Install them on top of the normal set, if you want the card used:
+#   python -m pip install -r requirements.txt -c constraints.txt
+#   python -m pip install -r requirements-gpu.txt -c constraints.txt
+# CUDA libraries for the graphics card (CUDA 12, cuDNN 9). cuDNN brings cuBLAS, and cuBLAS the NVRTC library
+# (nvidia-cuda-nvrtc-cu12, pinned in constraints.txt).
+# These are not hash-locked: requirements-lock.txt, which install.ps1 uses, deliberately holds none of them.
+nvidia-cublas-cu12==12.9.2.10
+nvidia-cudnn-cu12==9.28.1.4

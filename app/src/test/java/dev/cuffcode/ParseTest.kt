@@ -1,0 +1,89 @@
+package dev.cuffcode
+
+import org.json.JSONObject
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Assert.fail
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+
+/**
+ * What the bridge sends is read field by field. A reply that is not in the shape the watch expects
+ * (a missing id, a number where a list should be, an array of strings) is the ordinary error a
+ * screen shows with its Retry: a [BadReply], never some other exception that nothing catches.
+ */
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [34])
+class ParseTest {
+    private fun json(text: String) = JSONObject(text)
+
+    private fun <T> assertBad(what: String, read: () -> T) {
+        try {
+            read()
+            fail("$what: read without complaint")
+        } catch (e: BadReply) {
+            assertTrue(e.message.orEmpty().isNotEmpty())
+        }
+    }
+
+    private val session = """{"project":"p","id":"s1","title":"Fix it","updated":5}"""
+
+    @Test fun aWellFormedHomeListIsRead() {
+        val home = Parse.home(json("""{"sessions":[$session],"quickId":"q","quick":2,"projects":[{"id":"chan_1","name":"Trailhead"}]}"""))
+        assertEquals("s1", home.sessions.single().id)
+        assertEquals("chan_1", home.projects.single().id)
+        assertEquals("q", home.quickId)
+    }
+
+    @Test fun aHomeListMissingWhatItNeedsIsABadReply() {
+        assertBad("no sessions") { Parse.home(json("""{"quickId":"q"}""")) }
+        assertBad("no quickId") { Parse.home(json("""{"sessions":[]}""")) }
+        assertBad("session without an id") { Parse.home(json("""{"sessions":[{"project":"p","title":"t","updated":1}],"quickId":"q"}""")) }
+        assertBad("session without a time") { Parse.home(json("""{"sessions":[{"project":"p","id":"s","title":"t"}],"quickId":"q"}""")) }
+        assertBad("a time that is not a number") { Parse.home(json("""{"sessions":[{"project":"p","id":"s","title":"t","updated":"soon"}],"quickId":"q"}""")) }
+        assertBad("sessions not a list") { Parse.home(json("""{"sessions":"none","quickId":"q"}""")) }
+        assertBad("sessions are not objects") { Parse.home(json("""{"sessions":["a","b"],"quickId":"q"}""")) }
+        assertBad("project without a name") { Parse.home(json("""{"sessions":[],"quickId":"q","projects":[{"id":"x"}]}""")) }
+        assertBad("account without an id") { Parse.home(json("""{"sessions":[],"quickId":"q","accounts":[{"name":"x"}]}""")) }
+    }
+
+    @Test fun aProjectMissingWhatItNeedsIsABadReply() {
+        assertBad("empty") { Parse.projectDetail(json("{}")) }
+        assertBad("no threads") { Parse.projectDetail(json("""{"id":"p","name":"n","feed":[]}""")) }
+        assertBad("feed entry without a time") {
+            Parse.projectDetail(json("""{"id":"p","name":"n","threadList":[],"feed":[{"kind":"sent","text":"hi"}]}"""))
+        }
+        assertBad("a card without an id") {
+            Parse.projectDetail(json("""{"id":"p","name":"n","threadList":[],"feed":[],"cards":[{"question":"?","options":[{"label":"a"}]}]}"""))
+        }
+        val ok = Parse.projectDetail(json("""{"id":"p","name":"n","threadList":[$session],"feed":[{"kind":"reply","time":3,"text":"hi"}]}"""))
+        assertEquals("p", ok.project.id)
+        assertEquals(1, ok.feed.size)
+    }
+
+    @Test fun otherListsAreCheckedToo() {
+        assertBad("helpers") { Parse.helpers(json("""{"sessions":[]}""")) }
+        assertBad("helper without a title") { Parse.helpers(json("""{"sessions":[],"agents":[{"agent":"a"}]}""")) }
+        assertBad("projects") { Parse.projects(json("""{"projects":[{"id":"p","name":"n"}]}""")) }
+        assertBad("sessions") { Parse.sessions(json("""{"sessions":[{"id":"s"}]}""")) }
+        assertBad("sessions as a number") { Parse.sessions(json("""{"sessions":7}""")) }
+        assertBad("cards of strings") { Parse.cards(json("""{"c":["a"]}""").getJSONArray("c")) }
+        assertBad("voices of strings") { Parse.voices(json("""{"voices":["a"]}""")) }
+        assertBad("models of strings") { Parse.model(json("""{"models":["a"]}""")) }
+        assertBad("tasks of strings") { TaskParse.info(json("""{"tasks":["a"]}""")) }
+        assertBad("updates") { Updates.parse(json("""{"recent":[{"title":"x"}]}""")) }
+        assertEquals(1, Parse.sessions(json("""{"sessions":[{"id":"s","title":"t","updated":1}]}""")).size)
+    }
+
+    @Test fun anOldBridgeWithoutTheFieldsAScreenAsksForStillWorks() {
+        // The optional parts have always been optional: absent, they are empty.
+        val voices = Parse.voices(json("{}"))
+        assertTrue(voices.voices.isEmpty())
+        assertEquals("", Parse.model(json("{}")).model)
+        assertTrue(Parse.cards(null).isEmpty())
+        assertTrue(Parse.decisionCards(null).isEmpty())
+        assertTrue(TaskParse.info(json("{}")).tasks.isEmpty())
+    }
+}

@@ -1,0 +1,10 @@
+{
+  "name": "cuff-code",
+  "version": "2.0.0",
+  "description": "Claude Code on your wrist (unofficial, not affiliated with Anthropic). Starts the Cuff Code bridge with each Claude session, sends permission prompts and questions to the watch, holds every session's background workers to the watch's limits, and notes worktree moves so chats stay found.",
+  "license": "Apache-2.0",
+  "repository": "https://github.com/cmthoman-dev/cuff-code",
+  "author": {
+    "name": "cmthoman-dev"
+  }
+}

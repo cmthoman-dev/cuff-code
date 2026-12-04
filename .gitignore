@@ -1,0 +1,41 @@
+.gradle/
+build/
+local.properties
+.idea/
+*.iml
+
+# Signing keys and passwords never go in the repository
+*.jks
+*.keystore
+*.p12
+*.pfx
+keystore.properties
+.kotlin/
+
+# Local tool state
+.claude/worktrees/
+.claude/settings.local.json
+
+# Python and Node
+__pycache__/
+*.pyc
+.venv/
+venv/
+node_modules/
+
+# Logs and environment files
+*.log
+.env
+.env.*
+
+# OS and editors
+.DS_Store
+Thumbs.db
+.vscode/
+
+# Build output and keys
+*.apk
+*.aab
+*.pem
+.cxx/
+.externalNativeBuild/

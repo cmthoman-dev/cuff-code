@@ -1,0 +1,46 @@
+name: Bug report
+description: Something does not work as the docs say
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks. First look at [When something is wrong](https://github.com/cmthoman-dev/cuff-code/blob/main/docs/SETUP.md#when-something-is-wrong).
+        **Security problems: do not file them here**, see SECURITY.md.
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened, and what did you expect?
+      description: Include what you tapped or ran, and any message the watch or phone showed.
+    validations:
+      required: true
+  - type: input
+    id: versions
+    attributes:
+      label: Versions
+      description: The release (or commit) of the apps and the bridge, and the plugin version if you use it (`claude plugin list`).
+    validations:
+      required: true
+  - type: input
+    id: devices
+    attributes:
+      label: Devices
+      description: Watch model and Wear OS version, phone model and Android version, and the computer's system and Node.js version (`node --version`).
+    validations:
+      required: true
+  - type: textarea
+    id: doctor
+    attributes:
+      label: Output of `node bridge/start.js --doctor`
+      description: |
+        Please paste all of it. **Remove anything personal first**: your user name, computer name, addresses,
+        and above all any token or pairing link. The doctor does not print the token, but check.
+      render: text
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: Anything from the logs (optional)
+      description: The last lines of `bridge.log` in the state folder (`~/.cuffcode`), with personal details removed.
+      render: text

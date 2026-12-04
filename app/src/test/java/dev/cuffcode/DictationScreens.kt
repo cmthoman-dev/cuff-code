@@ -1,0 +1,250 @@
+package dev.cuffcode
+
+import android.Manifest
+import android.app.Application
+import android.content.Context
+import android.content.Intent
+import android.os.Looper
+import androidx.test.core.app.ApplicationProvider
+import com.github.takahirom.roborazzi.captureRoboImage
+import com.google.android.gms.tasks.Tasks
+import com.google.android.gms.wearable.ChannelClient
+import com.google.android.gms.wearable.MessageClient
+import com.google.android.gms.wearable.Node
+import com.google.android.gms.wearable.NodeClient
+import java.io.ByteArrayOutputStream
+import java.io.OutputStream
+import java.io.PipedInputStream
+import java.io.PipedOutputStream
+import java.time.Duration
+import java.util.zip.GZIPOutputStream
+import org.junit.After
+import org.junit.Before
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.mockito.Mockito.any
+import org.mockito.Mockito.anyString
+import org.mockito.Mockito.mock
+import org.mockito.Mockito.`when`
+import org.robolectric.Robolectric
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.Shadows.shadowOf
+import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
+import org.robolectric.shadows.ShadowAudioRecord
+import org.robolectric.shadows.ShadowChoreographer
+
+/**
+ * The dictation screen for the user guide, drawn on the PC as the app has it. The phone (which
+ * carries the audio to the bridge over the Wear data layer) and the microphone are played by the
+ * test: the "phone" answers with the words as they are heard, the "microphone" gives a tone while
+ * you speak and silence after. Run with the other pictures: ./gradlew :app:recordRoborazziDebug
+ */
+@RunWith(RobolectricTestRunner::class)
+@GraphicsMode(GraphicsMode.Mode.NATIVE)
+@Config(sdk = [34], qualifiers = "w240dp-h240dp-round-watch-xhdpi", shadows = [ShadowWearable::class])
+class DictationScreens {
+    private val context get() = ApplicationProvider.getApplicationContext<Context>()
+
+    /** True while "you" speak: the microphone gives a tone, else silence. */
+    @Volatile private var speaking = true
+
+    /** After this many silent reads (100 ms each) the microphone stops giving sound, which stops time
+     *  for the screen: its countdown holds still for the picture. 0: never. */
+    @Volatile private var holdAfterQuiet = 0
+    @Volatile private var held = false
+    private var quietReads = 0
+
+    /** What the bridge says of its speech server (the phone relays the watch's asking): ready, or starting. */
+    @Volatile private var serverState = "ready"
+
+    /** What the phone sends back to the watch, a JSON line at a time. */
+    private lateinit var toWatch: PipedOutputStream
+
+    @Before
+    fun setUp() {
+        // Frames only as the test moves the clock on: the level meter and spinner animate for ever.
+        ShadowChoreographer.setPaused(true)
+        ShadowChoreographer.setFrameDelay(Duration.ofMillis(16))
+        shadowOf(context as Application).grantPermissions(Manifest.permission.RECORD_AUDIO)
+        // Animations off (the system setting): the Send button's pulse would otherwise spin for ever
+        // on the test's clock. Pictures are stills anyway.
+        android.provider.Settings.Global.putFloat(context.contentResolver, android.provider.Settings.Global.ANIMATOR_DURATION_SCALE, 0f)
+        Settings(context).apply {
+            url = "http://127.0.0.1:1"
+            token = "guide"
+            voiceAutoSend = 5
+        }
+        // The microphone, at the pace of a real one: 100 ms a read.
+        var phase = 0.0
+        ShadowAudioRecord.setSource(object : ShadowAudioRecord.AudioRecordSource {
+            override fun readInShortArray(audioData: ShortArray, offsetInShorts: Int, sizeInShorts: Int, isBlocking: Boolean): Int {
+                java.lang.Thread.sleep(sizeInShorts * 1000L / 16_000)
+                if (speaking) quietReads = 0 else quietReads++
+                if (holdAfterQuiet > 0 && quietReads >= holdAfterQuiet) {
+                    held = true
+                    while (holdAfterQuiet > 0) java.lang.Thread.sleep(20)
+                }
+                for (i in 0 until sizeInShorts) {
+                    phase += 2 * Math.PI * 220 / 16_000
+                    // a voice-like level that rises and falls
+                    val swell = 0.55 + 0.45 * Math.sin(phase / 60)
+                    audioData[offsetInShorts + i] = if (speaking) (Math.sin(phase) * 5200 * swell).toInt().toShort() else 0
+                }
+                return sizeInShorts
+            }
+        })
+        // The phone: ready, then a channel that takes the audio and answers with what it heard.
+        val back = PipedInputStream(1 shl 16)
+        toWatch = PipedOutputStream(back)
+        val phone = mock(Node::class.java).also {
+            `when`(it.id).thenReturn("phone")
+            `when`(it.isNearby).thenReturn(true)
+        }
+        val ready = gzipped("""{"ready":true}""")
+        ShadowWearable.nodes = mock(NodeClient::class.java).also { `when`(it.connectedNodes).thenReturn(Tasks.forResult(listOf(phone))) }
+        ShadowWearable.messages = mock(MessageClient::class.java).also {
+            `when`(it.sendRequest(anyString(), anyString(), any())).thenReturn(Tasks.forResult(ready))
+            // The watch asks the bridge about its speech server (through the phone): an HTTP answer.
+            val server = { gzipped(org.json.JSONObject().put("code", 200).put("body",
+                org.json.JSONObject().put("ready", serverState == "ready").put("state", serverState).toString()).toString()) }
+            `when`(it.sendRequest(anyString(), org.mockito.ArgumentMatchers.eq("/cuff-code/http"), any())).thenAnswer { Tasks.forResult(server()) }
+        }
+        val channel = mock(ChannelClient.Channel::class.java)
+        val audioIn: OutputStream = object : OutputStream() { override fun write(b: Int) {} }
+        ShadowWearable.channels = mock(ChannelClient::class.java).also {
+            `when`(it.openChannel(anyString(), anyString())).thenReturn(Tasks.forResult(channel))
+            `when`(it.getOutputStream(channel)).thenReturn(Tasks.forResult(audioIn))
+            `when`(it.getInputStream(channel)).thenReturn(Tasks.forResult(back))
+        }
+    }
+
+    private fun gzipped(json: String) = ByteArrayOutputStream().also { b -> GZIPOutputStream(b).use { it.write(json.toByteArray()) } }.toByteArray()
+
+    private var controller: org.robolectric.android.controller.ActivityController<VoiceActivity>? = null
+
+    @After
+    fun tearDown() {
+        // Close the screen, which stops its microphone, so the next picture starts clean.
+        speaking = false
+        holdAfterQuiet = 0
+        try { controller?.pause()?.stop()?.destroy() } catch (e: Exception) {}
+        pass(300)
+        ShadowAudioRecord.clearSource()
+        try { toWatch.close() } catch (e: Exception) {}
+    }
+
+    private fun say(words: String) {
+        toWatch.write(("""{"partial":${org.json.JSONObject.quote(words)}}""" + "\n").toByteArray())
+        toWatch.flush()
+    }
+
+    /** Runs [tasks] of the screen's queued work one at a time, moving its clock on a frame every few,
+     *  so an animation (the countdown's) can't keep the screen busy for ever as [pass] would. */
+    private fun crank(tasks: Int) {
+        val looper = shadowOf(Looper.getMainLooper())
+        repeat(tasks) { i ->
+            if (i % 8 == 0) { org.robolectric.shadows.ShadowSystemClock.advanceBy(Duration.ofMillis(16)); java.lang.Thread.sleep(10) }
+            androidx.compose.runtime.snapshots.Snapshot.sendApplyNotifications()
+            if (!looper.isIdle) looper.runOneTask()
+        }
+    }
+
+    /** Lets [ms] pass, in real time (the microphone) and on the app's clock. */
+    private fun pass(ms: Long) {
+        val until = System.currentTimeMillis() + ms
+        while (System.currentTimeMillis() < until) {
+            // The microphone and the phone change the screen's state from their own threads: hand those changes on.
+            androidx.compose.runtime.snapshots.Snapshot.sendApplyNotifications()
+            shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(50))
+            java.lang.Thread.sleep(40)
+        }
+    }
+
+    private fun open(enroll: Boolean = false): VoiceActivity =
+        Robolectric.buildActivity(VoiceActivity::class.java, Intent(context, VoiceActivity::class.java).putExtra(VoiceActivity.EXTRA_ENROLL, enroll))
+            .also { controller = it }.setup().get()
+            .also { ShadowChoreographer.setPaused(false) } // open: frames as usual from here (pass() moves the clock)
+
+    private fun VoiceActivity.shot(name: String) = window.decorView.captureRoboImage("../docs/guide/screens/$name.png")
+
+    @Test
+    fun listening() {
+        val screen = open()
+        pass(600)
+        say("Add the storage")
+        pass(700)
+        say("Add the storage figure to the")
+        pass(700)
+        say("Add the storage figure to the settings screen,")
+        pass(900)
+        screen.shot("dictation-listening")
+    }
+
+    @Test
+    fun countdown() {
+        val screen = open()
+        pass(600)
+        say("Yes, go ahead and commit it.")
+        holdAfterQuiet = 28
+        pass(900)
+        speaking = false
+        // Send after a pause is 5 s; the last 3 s count down on Send. The microphone holds after 2.8 s
+        // of quiet, so the picture shows about two seconds to go.
+        val until = System.currentTimeMillis() + 20_000
+        while (!held && System.currentTimeMillis() < until) crank(20)
+        crank(150)
+        screen.shot("dictation-countdown")
+    }
+
+    @Test
+    fun serverStarting() {
+        serverState = "starting" // the speech server on the computer is still loading
+        speaking = false
+        val screen = open()
+        pass(2500)
+        screen.shot("dictation-starting")
+    }
+
+    @Test
+    fun enroll() {
+        val screen = open(enroll = true)
+        pass(2000)
+        screen.shot("dictation-enroll")
+    }
+
+    @Test
+    fun failed() {
+        val screen = open()
+        pass(600)
+        // Nothing was heard, and Stop and edit was tapped: the screen says so and offers Again and Watch.
+        fun flag(name: String, on: Boolean) = VoiceActivity::class.java.getDeclaredField(name).apply { isAccessible = true }.setBoolean(screen, on)
+        flag("sendWhenDone", false)
+        flag("stopAsked", true)
+        speaking = false
+        pass(400)
+        toWatch.write(("""{"text":""}""" + "\n").toByteArray())
+        toWatch.flush()
+        pass(1500)
+        screen.shot("dictation-failed")
+    }
+
+    @Test
+    fun review() {
+        val screen = open()
+        pass(600)
+        say("Yes, go ahead and commit it, then push")
+        pass(1200)
+        // What the Stop and edit button (✎) does: stop listening, don't send.
+        fun flag(name: String, on: Boolean) = VoiceActivity::class.java.getDeclaredField(name).apply { isAccessible = true }.setBoolean(screen, on)
+        flag("sendWhenDone", false)
+        flag("stopAsked", true)
+        speaking = false
+        pass(400)
+        // The phone's last word: the whole message, re-read with care.
+        toWatch.write(("""{"text":"Yes, go ahead and commit it, then push."}""" + "\n").toByteArray())
+        toWatch.flush()
+        pass(1500)
+        screen.shot("dictation-review")
+    }
+}

@@ -1,0 +1,476 @@
+# Shared by install.ps1, uninstall.ps1 and doctor.ps1 (dot-sourced; this file only defines functions).
+# Plain ASCII on purpose: Windows PowerShell 5.1 reads a script without a byte-order mark in the
+# computer's old code page. Works in Windows PowerShell 5.1 and PowerShell 7.
+
+$script:CW = @{ Yes = $false; WhatIf = $false; Changed = 0; Would = 0; Skipped = New-Object System.Collections.ArrayList; ForYou = New-Object System.Collections.ArrayList }
+
+# ---- links to the publishers' own download pages (a missing prerequisite is never installed for you) ----
+$script:Links = @{
+    Node   = 'https://nodejs.org/en/download'
+    Claude = 'https://claude.com/claude-code'
+    Git    = 'https://git-scm.com/downloads'
+    Python = 'https://www.python.org/downloads/'
+    Wsl    = 'https://learn.microsoft.com/windows/wsl/install'
+}
+
+# ---- asking before each step ------------------------------------------------------------------------
+
+function Initialize-Steps {
+    param([bool]$Yes, [bool]$WhatIf)
+    $script:CW.Yes = $Yes
+    $script:CW.WhatIf = $WhatIf
+    $script:CW.Changed = 0
+    $script:CW.Would = 0
+    $script:CW.Skipped.Clear()
+    $script:CW.ForYou.Clear()
+}
+
+function Write-Done([string]$Text) { Write-Host ('[ok]   ' + $Text) }
+function Write-Problem([string]$Text) { Write-Host ('[!!]   ' + $Text) -ForegroundColor Yellow }
+
+# Says what a step does, in plain words, and asks. Returns $true when the step should run.
+# -WhatIf: says what it would do and returns $false. -Yes: no question. No console to ask on: no.
+function Confirm-Step {
+    param([Parameter(Mandatory)][string]$Title, [Parameter(Mandatory)][string]$Why, [string]$Command = '')
+    Write-Host ''
+    Write-Host ('== ' + $Title)
+    foreach ($line in ($Why -split "`n")) { Write-Host ('   ' + $line.TrimEnd()) }
+    if ($Command) { Write-Host ('   Command: ' + $Command) }
+    if ($script:CW.WhatIf) {
+        Write-Host '   [WhatIf] This is what would happen; nothing was changed.'
+        $script:CW.Would++
+        return $false
+    }
+    if ($script:CW.Yes) { return $true }
+    try { $answer = Read-Host '   Do this? [y/N]' } catch { $answer = '' }
+    if ($answer -match '^\s*(y|yes)\s*$') { return $true }
+    Write-Host '   Skipped.'
+    [void]$script:CW.Skipped.Add($Title)
+    return $false
+}
+
+function Complete-Step { $script:CW.Changed++ }
+
+# ---- where things are -------------------------------------------------------------------------------
+
+function Get-StateDir {
+    param([string]$Override = '')
+    if ($Override) { return [IO.Path]::GetFullPath($Override) }
+    if ($env:CUFF_STATE_DIR) { return [IO.Path]::GetFullPath($env:CUFF_STATE_DIR) }
+    return [IO.Path]::GetFullPath((Join-Path $HOME '.cuffcode'))
+}
+
+# An install from before the rename (Claude Watch) keeps its files in ~/.claude-watch. Status:
+#   none      no old folder
+#   pending   only the old folder, a real one: the migration has not run
+#   linked    the old name is a link (the migration left it)
+#   conflict  both are real folders
+function Get-LegacyState {
+    param([string]$HomeDir = $HOME)
+    $old = Join-Path $HomeDir '.claude-watch'
+    $new = Join-Path $HomeDir '.cuffcode'
+    $item = Get-Item -LiteralPath $old -Force -ErrorAction SilentlyContinue
+    $status = 'none'
+    if ($item) {
+        if ($item.Attributes -band [IO.FileAttributes]::ReparsePoint) { $status = 'linked' }
+        elseif (-not $item.PSIsContainer) { $status = 'none' }
+        elseif (Test-Path -LiteralPath $new -PathType Container) { $status = 'conflict' }
+        else { $status = 'pending' }
+    }
+    return [pscustomobject]@{ Old = $old; New = $new; Status = $status }
+}
+
+# What to say when the settings are still in the old folder, or $null (also when the person chose a folder
+# of their own with -StateDir or CUFF_STATE_DIR).
+function Get-LegacyNotice {
+    param([string]$StateOverride = '', [string]$HomeDir = $HOME)
+    if ($StateOverride -or $env:CUFF_STATE_DIR) { return $null }
+    $s = Get-LegacyState -HomeDir $HomeDir
+    if ($s.Status -ne 'pending') { return $null }
+    return ('Your settings and logins are still in ' + $s.Old + ' (Claude Watch, the name before Cuff Code). Cuff Code keeps them in ' + $s.New + ' and will not start a fresh install next to the old one. With the bridge and Claude''s background services stopped, run: node bridge\migrate-from-claude-watch.js   (or: node bridge\restart-sessions.js --migrate, which stops and restarts them for you). See docs\SETUP.md, "Upgrading from Claude Watch".')
+}
+
+function Test-IsAdmin {
+    try {
+        $p = New-Object Security.Principal.WindowsPrincipal([Security.Principal.WindowsIdentity]::GetCurrent())
+        return $p.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
+    } catch { return $false }
+}
+
+function Get-CurrentSid { return [Security.Principal.WindowsIdentity]::GetCurrent().User.Value }
+
+# ---- the settings file ------------------------------------------------------------------------------
+
+# { Exists; Valid; Data } for config.json in [StateDir]. A file that is not valid JSON is Valid = $false and is never written to.
+function Read-ConfigFile {
+    param([Parameter(Mandatory)][string]$StateDir)
+    $file = Join-Path $StateDir 'config.json'
+    if (-not (Test-Path -LiteralPath $file)) { return [pscustomobject]@{ Exists = $false; Valid = $true; Data = (New-Object psobject); File = $file } }
+    try {
+        $raw = [IO.File]::ReadAllText($file).TrimStart([char]0xFEFF)
+        $data = if ($raw.Trim()) { $raw | ConvertFrom-Json } else { New-Object psobject }
+        if ($null -eq $data -or $data -isnot [psobject]) { throw 'not a JSON object' }
+        return [pscustomobject]@{ Exists = $true; Valid = $true; Data = $data; File = $file }
+    } catch {
+        return [pscustomobject]@{ Exists = $true; Valid = $false; Data = $null; File = $file }
+    }
+}
+
+# The keys of [Wanted] that config.json does not have yet. Nothing that is there is looked at or changed.
+function Get-MissingSettings {
+    param([Parameter(Mandatory)]$Config, [Parameter(Mandatory)][hashtable]$Wanted)
+    $missing = [ordered]@{}
+    foreach ($k in $Wanted.Keys) {
+        if ($Config.Data.PSObject.Properties.Name -notcontains $k) { $missing[$k] = $Wanted[$k] }
+    }
+    return $missing
+}
+
+# Adds [Missing] to config.json (created if absent), keeping every existing key and value as it is.
+function Add-MissingSettings {
+    param([Parameter(Mandatory)]$Config, [Parameter(Mandatory)]$Missing)
+    if (-not $Config.Valid) { throw ($Config.File + ' is not valid JSON; fix it first. Nothing was written.') }
+    $data = $Config.Data
+    foreach ($k in $Missing.Keys) { Add-Member -InputObject $data -NotePropertyName $k -NotePropertyValue $Missing[$k] }
+    $json = ($data | ConvertTo-Json -Depth 6) + "`n"
+    $tmp = $Config.File + '.tmp'
+    [IO.File]::WriteAllText($tmp, $json, (New-Object Text.UTF8Encoding $false))
+    Move-Item -LiteralPath $tmp -Destination $Config.File -Force
+}
+
+# ---- who can open a folder (by SID, so it works in any language) -----------------------------------------
+
+function Get-AclOthers {
+    param([Parameter(Mandatory)][string]$Path)
+    $me = Get-CurrentSid
+    $allowed = @($me, 'S-1-5-18', 'S-1-5-32-544', 'S-1-3-0')
+    $names = @{ 'S-1-1-0' = 'Everyone'; 'S-1-5-11' = 'Authenticated Users'; 'S-1-5-32-545' = 'Users'; 'S-1-5-4' = 'Interactive' }
+    $others = New-Object System.Collections.ArrayList
+    foreach ($rule in (Get-Acl -LiteralPath $Path).Access) {
+        if ($rule.AccessControlType -ne 'Allow') { continue }
+        try { $sid = $rule.IdentityReference.Translate([Security.Principal.SecurityIdentifier]).Value } catch { $sid = [string]$rule.IdentityReference }
+        if ($allowed -contains $sid) { continue }
+        $label = if ($names.ContainsKey($sid)) { $names[$sid] } else { $sid }
+        if (-not $others.Contains($label)) { [void]$others.Add($label) }
+    }
+    return $others.ToArray()
+}
+
+# True when the folder does not take its access from its parent and nobody but you and the system is let in.
+function Test-OwnerOnlyAcl {
+    param([Parameter(Mandatory)][string]$Path)
+    if (-not (Test-Path -LiteralPath $Path)) { return $false }
+    $acl = Get-Acl -LiteralPath $Path
+    if (-not $acl.AreAccessRulesProtected) { return $false }
+    return (@(Get-AclOthers -Path $Path).Count -eq 0)
+}
+
+# The icacls command line (as text) that limits [Path] to the current user and the system, passed on to files made in it later.
+function Get-OwnerOnlyAclArguments {
+    param([Parameter(Mandatory)][string]$Path)
+    $sid = Get-CurrentSid
+    return @($Path, '/inheritance:r', '/grant:r', ('*' + $sid + ':(OI)(CI)F'), '/grant:r', '*S-1-5-18:(OI)(CI)F')
+}
+
+# Limits [Path] to you and the system, then proves this account can still use the folder (the bridge runs as you).
+# If it cannot, the access is put back to what the parent gives and an error is thrown.
+function Set-OwnerOnlyAcl {
+    param([Parameter(Mandatory)][string]$Path)
+    # First back to what the parent gives (this drops entries someone added to the folder itself), then cut the tie to the
+    # parent and grant only you and the system. Files made in the folder later follow the folder's access.
+    $out = & icacls.exe $Path /reset 2>&1
+    if ($LASTEXITCODE -ne 0) { throw ('icacls failed: ' + ($out -join ' ')) }
+    $args1 = Get-OwnerOnlyAclArguments -Path $Path
+    $out = & icacls.exe @args1 2>&1
+    if ($LASTEXITCODE -ne 0) { & icacls.exe $Path /reset | Out-Null; throw ('icacls failed: ' + ($out -join ' ')) }
+    try {
+        if (Test-Path -LiteralPath $Path -PathType Container) {
+            $probe = Join-Path $Path ('.access-test-' + [guid]::NewGuid().ToString('N'))
+            [IO.File]::WriteAllText($probe, 'x')
+            [void][IO.File]::ReadAllText($probe)
+            Remove-Item -LiteralPath $probe -Force
+            $token = Join-Path $Path 'token'
+            if (Test-Path -LiteralPath $token) { [void][IO.File]::ReadAllText($token) }  # read, never shown
+        } else {
+            [void][IO.File]::ReadAllText($Path)
+        }
+    } catch {
+        & icacls.exe $Path /reset | Out-Null
+        throw ('After limiting the folder this account could not use it (' + $_.Exception.Message + '); the access was put back as it was inherited.')
+    }
+}
+
+# ---- the firewall rule (only for -Lan) ------------------------------------------------------------------
+
+$script:FirewallRuleName = 'Cuff Code bridge (LAN)'
+# The names before the rename (Claude Watch): the uninstaller removes a rule or task under these too.
+$script:OldFirewallRuleName = 'Claude Watch bridge (LAN)'
+$script:TaskName = 'Cuff Code bridge'
+$script:OldTaskName = 'Claude Watch bridge'
+
+function Get-FirewallSpec {
+    param([Parameter(Mandatory)][int]$Port, [Parameter(Mandatory)][string]$Node)
+    return [ordered]@{
+        DisplayName   = $script:FirewallRuleName
+        Direction     = 'Inbound'
+        Action        = 'Allow'
+        Profile       = 'Private'
+        Protocol      = 'TCP'
+        LocalPort     = $Port
+        Program       = $Node
+        RemoteAddress = 'LocalSubnet'
+    }
+}
+
+# The same command as text, for the person to run themselves (in an elevated PowerShell) when this one is not.
+function Format-FirewallCommand {
+    param([Parameter(Mandatory)]$Spec)
+    $parts = foreach ($k in $Spec.Keys) {
+        $v = [string]$Spec[$k]
+        if ($v -match '^[A-Za-z0-9]+$') { '-' + $k + ' ' + $v } else { '-' + $k + ' ''' + $v.Replace('''', '''''') + '''' }
+    }
+    return 'New-NetFirewallRule ' + ($parts -join ' ')
+}
+
+# The existing rule(s) of this name, as { Rule; Program; Protocol; LocalPort; RemoteAddress }, or nothing.
+function Get-ExistingFirewallRules {
+    param([string]$Name = $script:FirewallRuleName)
+    $found = @(Get-NetFirewallRule -DisplayName $Name -ErrorAction SilentlyContinue)
+    foreach ($r in $found) {
+        $app = $r | Get-NetFirewallApplicationFilter
+        $port = $r | Get-NetFirewallPortFilter
+        $addr = $r | Get-NetFirewallAddressFilter
+        [pscustomobject]@{ Rule = $r; Program = [string]$app.Program; Protocol = [string]$port.Protocol; LocalPort = (@($port.LocalPort) -join ','); RemoteAddress = (@($addr.RemoteAddress) -join ',') }
+    }
+}
+
+# Whether one existing rule is exactly [Spec]: enabled, Private only, that program, that port, LocalSubnet only.
+function Test-FirewallRuleMatches {
+    param([Parameter(Mandatory)]$Existing, [Parameter(Mandatory)]$Spec)
+    $r = $Existing.Rule
+    return ([string]$r.Enabled -eq 'True' -and [string]$r.Direction -eq 'Inbound' -and [string]$r.Action -eq 'Allow' -and [string]$r.Profile -eq 'Private' `
+        -and $Existing.Protocol -eq 'TCP' -and $Existing.LocalPort -eq [string]$Spec.LocalPort -and $Existing.RemoteAddress -eq 'LocalSubnet' `
+        -and $Existing.Program -ieq [string]$Spec.Program)
+}
+
+# ---- this computer's home-network address (-Lan) -----------------------------------------------------------
+
+# Whether [Address] is a private IPv4 address (10/8, 172.16/12, 192.168/16).
+function Test-PrivateIPv4 {
+    param([string]$Address)
+    $m = [regex]::Match([string]$Address, '^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$')
+    if (-not $m.Success) { return $false }
+    $o = 1..4 | ForEach-Object { [int]$m.Groups[$_].Value }
+    if (($o | Where-Object { $_ -gt 255 }).Count -gt 0) { return $false }
+    return ($o[0] -eq 10) -or ($o[0] -eq 172 -and $o[1] -ge 16 -and $o[1] -le 31) -or ($o[0] -eq 192 -and $o[1] -eq 168)
+}
+
+# The one address the bridge could listen on instead of every interface, or $null when there is not exactly
+# one. [Candidates]: { Address; Category; HasGateway } for each IPv4 address of this computer. Exactly one
+# distinct private IPv4 address must be on an adapter whose network Windows calls Private and which has a
+# default gateway (that leaves out WSL's and Hyper-V's virtual switches, which have none). Two connected
+# networks (Wi-Fi and a cable), or none, mean no choice is made for you.
+function Select-LanAddress {
+    param($Candidates)
+    $good = @($Candidates | Where-Object { $_ -and (Test-PrivateIPv4 $_.Address) -and [string]$_.Category -eq 'Private' -and $_.HasGateway })
+    $addresses = @($good | ForEach-Object { [string]$_.Address } | Sort-Object -Unique)
+    if ($addresses.Count -eq 1) { return $addresses[0] }
+    return $null
+}
+
+# What this computer's adapters say (read only): { Address; Alias; Category; HasGateway } per IPv4 address.
+function Get-LanCandidates {
+    try {
+        $profiles = @{}
+        foreach ($p in @(Get-NetConnectionProfile -ErrorAction Stop)) { $profiles[[int]$p.InterfaceIndex] = [string]$p.NetworkCategory }
+        $gateways = @{}
+        foreach ($c in @(Get-NetIPConfiguration -ErrorAction Stop)) { if ($c.IPv4DefaultGateway) { $gateways[[int]$c.InterfaceIndex] = $true } }
+        foreach ($a in @(Get-NetIPAddress -AddressFamily IPv4 -ErrorAction Stop)) {
+            if ([string]$a.AddressState -ne 'Preferred') { continue }
+            [pscustomobject]@{ Address = [string]$a.IPAddress; Alias = [string]$a.InterfaceAlias; Category = [string]$profiles[[int]$a.InterfaceIndex]; HasGateway = [bool]$gateways[[int]$a.InterfaceIndex] }
+        }
+    } catch { }
+}
+
+# ---- deleting only what is ours --------------------------------------------------------------------------
+
+function Get-ProtectedFolders {
+    $list = @($HOME, $env:USERPROFILE, $env:SystemRoot, $env:ProgramFiles, ${env:ProgramFiles(x86)}, $env:APPDATA, $env:LOCALAPPDATA, $env:ProgramData, $env:SystemDrive, $env:TEMP, (Split-Path $HOME -Parent))
+    return @($list | Where-Object { $_ } | ForEach-Object { [IO.Path]::GetFullPath($_).TrimEnd('\') })
+}
+
+# Links (junctions, symbolic links) at or under [Path], not followed into. Account folders hold a junction to
+# your Claude projects folder, which must never be deleted through.
+function Find-Links {
+    param([Parameter(Mandatory)][string]$Path)
+    $links = New-Object System.Collections.ArrayList
+    $stack = New-Object System.Collections.Stack
+    $stack.Push($Path)
+    while ($stack.Count -gt 0) {
+        $dir = [string]$stack.Pop()
+        foreach ($d in [IO.Directory]::GetDirectories($dir)) {
+            if ([IO.File]::GetAttributes($d) -band [IO.FileAttributes]::ReparsePoint) { [void]$links.Add($d) } else { $stack.Push($d) }
+        }
+        foreach ($f in [IO.Directory]::GetFiles($dir)) {
+            if ([IO.File]::GetAttributes($f) -band [IO.FileAttributes]::ReparsePoint) { [void]$links.Add($f) }
+        }
+    }
+    return $links.ToArray()
+}
+
+# Decides whether [Path] may be deleted as the folder we expect: { Ok; Reason }. [Expected] is where it must be.
+# Real paths are compared (full path, no .. , no link anywhere on the way down to it), never patterns.
+function Test-SafeDeletePath {
+    param([string]$Path = '', [string]$Expected = '', [string]$MustContain = '')
+    $no = { param($why) [pscustomobject]@{ Ok = $false; Reason = $why } }
+    if ([string]::IsNullOrWhiteSpace($Path) -or [string]::IsNullOrWhiteSpace($Expected)) { return (& $no 'no path') }
+    if ($Path -match '[\*\?]' -or $Expected -match '[\*\?]') { return (& $no 'a path with wildcards') }
+    try { $full = [IO.Path]::GetFullPath($Path).TrimEnd('\'); $exp = [IO.Path]::GetFullPath($Expected).TrimEnd('\') } catch { return (& $no 'not a valid path') }
+    if ($full -ine $exp) { return (& $no ('"' + $full + '" is not the expected folder "' + $exp + '"')) }
+    $root = [IO.Path]::GetPathRoot($full).TrimEnd('\')
+    if ($full -ieq $root) { return (& $no 'a drive root') }
+    foreach ($p in (Get-ProtectedFolders)) { if ($full -ieq $p) { return (& $no ('"' + $full + '" is a system or personal folder, not ours')) } }
+    # Every step of the way down from the drive root must be a real folder, not a link to somewhere else.
+    $walk = $root
+    foreach ($part in ($full.Substring($root.Length).Trim('\') -split '\\')) {
+        if (-not $part) { continue }
+        $walk = Join-Path $walk $part
+        if (Test-Path -LiteralPath $walk) {
+            if ([IO.File]::GetAttributes($walk) -band [IO.FileAttributes]::ReparsePoint) { return (& $no ('"' + $walk + '" is a link, not a real folder: delete it yourself if you mean to')) }
+        }
+    }
+    if (-not (Test-Path -LiteralPath $full)) { return [pscustomobject]@{ Ok = $true; Reason = 'does not exist' } }
+    if (-not [IO.Directory]::Exists($full)) { return (& $no 'not a folder') }
+    if ($MustContain -and -not (Test-Path -LiteralPath (Join-Path $full $MustContain))) { return (& $no ('it has no "' + $MustContain + '" in it, so it does not look like ours')) }
+    return [pscustomobject]@{ Ok = $true; Reason = 'ok' }
+}
+
+# Deletes the folder [Path] after Test-SafeDeletePath said yes. Links inside are removed as links (what they
+# point to is never touched), then the rest. Returns what was removed as text lines.
+function Remove-OwnedFolder {
+    param([Parameter(Mandatory)][string]$Path, [Parameter(Mandatory)][string]$Expected, [string]$MustContain = '')
+    $check = Test-SafeDeletePath -Path $Path -Expected $Expected -MustContain $MustContain
+    if (-not $check.Ok) { throw ('Refusing to delete: ' + $check.Reason) }
+    if (-not (Test-Path -LiteralPath $Path)) { return @() }
+    $full = [IO.Path]::GetFullPath($Path).TrimEnd('\')
+    $said = New-Object System.Collections.ArrayList
+    foreach ($l in (Find-Links -Path $full)) {
+        if ([IO.Directory]::Exists($l)) { [IO.Directory]::Delete($l) } else { [IO.File]::Delete($l) }
+        [void]$said.Add('removed the link ' + $l + ' (what it points to was not touched)')
+    }
+    Remove-Item -LiteralPath $full -Recurse -Force -Confirm:$false
+    return $said.ToArray()
+}
+
+# ---- Python packages ---------------------------------------------------------------------------------------
+
+# name == version lines of a requirements file.
+function Get-PinnedPackages {
+    param([Parameter(Mandatory)][string]$File)
+    $pins = [ordered]@{}
+    foreach ($line in [IO.File]::ReadAllLines($File)) {
+        if ($line -match '^\s*([A-Za-z0-9][A-Za-z0-9._-]*)\s*==\s*([^\s;#\\]+)') { $pins[$Matches[1]] = $Matches[2] }
+    }
+    return $pins
+}
+
+# Whether every pinned package is installed at that version in the environment of [Python]. Isolated (-I): nothing of the current folder or PYTHON* settings is used.
+function Test-PinnedPackages {
+    param([Parameter(Mandatory)][string]$Python, [Parameter(Mandatory)][string]$File)
+    if (-not (Test-Path -LiteralPath $Python)) { return $false }
+    $pins = Get-PinnedPackages -File $File
+    if ($pins.Count -eq 0) { return $false }
+    $code = "import sys, importlib.metadata as m`nfor n in sys.argv[1:]:`n    try: print(n + '==' + m.version(n))`n    except Exception: print(n + '==missing')"
+    $got = & $Python -I -c $code @($pins.Keys) 2>$null
+    if ($LASTEXITCODE -ne 0) { return $false }
+    $have = @{}
+    foreach ($l in $got) { if ($l -match '^(.+)==(.+)$') { $have[$Matches[1].ToLower().Replace('_', '-')] = $Matches[2] } }
+    foreach ($k in $pins.Keys) {
+        $key = $k.ToLower().Replace('_', '-')
+        if (-not $have.ContainsKey($key) -or $have[$key] -ne $pins[$k]) { return $false }
+    }
+    return $true
+}
+
+# The requirements file to install from: a hash-locked one if the repository has one, otherwise requirements.txt.
+# { File; Hashes }
+function Get-RequirementsFile {
+    param([Parameter(Mandatory)][string]$SttDir)
+    $locked = @(Get-ChildItem -LiteralPath $SttDir -Filter 'requirements*.txt' -File -ErrorAction SilentlyContinue |
+        Where-Object { $_.Name -ne 'requirements.txt' } |
+        Where-Object { (Select-String -LiteralPath $_.FullName -Pattern '--hash=' -Quiet) } | Sort-Object Name)
+    if ($locked.Count -gt 0) { return [pscustomobject]@{ File = $locked[0].FullName; Hashes = $true } }
+    $plain = Join-Path $SttDir 'requirements.txt'
+    if (Select-String -LiteralPath $plain -Pattern '--hash=' -Quiet) { return [pscustomobject]@{ File = $plain; Hashes = $true } }
+    return [pscustomobject]@{ File = $plain; Hashes = $false }
+}
+
+# pip's arguments: PyPI only (no extra index, no find-links, nothing from the person's pip settings or environment), binary packages only
+# (so no package's build script runs), and every hash checked when the file has them.
+function Get-PipArguments {
+    param([Parameter(Mandatory)][string]$File, [bool]$Hashes)
+    $a = @('-I', '-m', 'pip', 'install', '--isolated', '--no-input', '--disable-pip-version-check', '--only-binary=:all:', '--index-url', 'https://pypi.org/simple')
+    if ($Hashes) { $a += '--require-hashes' }
+    $a += @('-r', $File)
+    return $a
+}
+
+# ---- WSL -----------------------------------------------------------------------------------------------------
+
+# Names of the installed WSL distros (wsl.exe writes UTF-16, so the console encoding is switched for the call).
+function Get-WslDistros {
+    $old = [Console]::OutputEncoding
+    try {
+        [Console]::OutputEncoding = [Text.Encoding]::Unicode
+        $out = & wsl.exe --list --quiet 2>$null
+        if ($LASTEXITCODE -ne 0) { return @() }
+        return @($out | ForEach-Object { ([string]$_).Replace([string][char]0, '').Trim() } | Where-Object { $_ })
+    } catch { return @() } finally { [Console]::OutputEncoding = $old }
+}
+
+function Test-DistroName { param([string]$Name) return ($Name -match '^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$') }
+
+# ---- the node program -----------------------------------------------------------------------------------------
+
+# Finds node.exe: the one asked for, the one in config.json ("node"), or the one on PATH. Returns { Path; Version; OnPath } or $null.
+function Find-Node {
+    param([string]$Hint = '', $Config = $null)
+    $candidates = New-Object System.Collections.ArrayList
+    if ($Hint) { [void]$candidates.Add($Hint) }
+    if ($Config -and $Config.Valid -and $Config.Data.PSObject.Properties.Name -contains 'node') { [void]$candidates.Add([string]$Config.Data.node) }
+    $onPath = Get-Command node -ErrorAction SilentlyContinue | Select-Object -First 1
+    if ($onPath) { [void]$candidates.Add($onPath.Source) }
+    foreach ($c in $candidates) {
+        if ($c -and (Test-Path -LiteralPath $c -PathType Leaf)) {
+            $v = (& $c --version 2>$null) -join ''
+            if ($v -match '^v(\d+)\.') {
+                $full = (Resolve-Path -LiteralPath $c).Path
+                $same = $onPath -and ($onPath.Source -ieq $full)
+                return [pscustomobject]@{ Path = $full; Version = $v; Major = [int]$Matches[1]; OnPath = [bool]$same }
+            }
+        }
+    }
+    return $null
+}
+
+# Waits for something to listen on 127.0.0.1:[Port] (or to stop, with -Gone).
+function Wait-Port {
+    param([int]$Port, [int]$Seconds = 15, [switch]$Gone)
+    $end = (Get-Date).AddSeconds($Seconds)
+    while ((Get-Date) -lt $end) {
+        $up = Test-Port -Port $Port
+        if ($up -ne [bool]$Gone) { return $true }
+        Start-Sleep -Milliseconds 300
+    }
+    return $false
+}
+
+function Test-Port {
+    param([int]$Port)
+    $c = New-Object Net.Sockets.TcpClient
+    try {
+        $iar = $c.BeginConnect('127.0.0.1', $Port, $null, $null)
+        if ($iar.AsyncWaitHandle.WaitOne(1000) -and $c.Connected) { return $true }
+        return $false
+    } catch { return $false } finally { $c.Close() }
+}

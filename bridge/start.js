@@ -1,0 +1,126 @@
+#!/usr/bin/env node
+// Starts the Cuff Code bridge in the background if it isn't already running: the same job as
+// start.ps1, for macOS and Linux (it also runs on Windows). Safe to run any number of times.
+//
+//   node bridge/start.js            start it, unless it is running
+//   node bridge/start.js --stop     stop the running bridge
+//   node bridge/start.js --restart  stop it, then start it again (after an update)
+//   node bridge/start.js --here     start this copy even from a git worktree (CUFF_HERE=1 does the same)
+//   node bridge/start.js --setup    open the setup page in your browser (the link holds a one-time key)
+//   node bridge/start.js --doctor   check this installation, one line per check (only reads; --fast, --json)
+//
+// Run from a linked git worktree (.claude/worktrees/<name>), it starts the bridge from the main
+// checkout instead: the speech servers' setup folders only exist there. --here starts the worktree's
+// own bridge, for testing a change to it.
+//
+// Settings come from ~/.cuffcode/config.json (see docs/BRIDGE.md). Output goes to
+// ~/.cuffcode/bridge.log and bridge.err.log (the access token is not written there).
+'use strict';
+const fs = require('fs');
+const net = require('net');
+const os = require('os');
+const path = require('path');
+const { spawn } = require('child_process');
+const { resolveBridge } = require('./main-checkout');
+const { portOwners } = require('./port-owner');
+
+const { stateDir, pendingNotice } = require('./legacy-state.js');
+// Until the migration has run, the old folder: --stop and --doctor still find a bridge running there.
+const state = stateDir();
+let config = {};
+try { config = JSON.parse(fs.readFileSync(path.join(state, 'config.json'), 'utf8').replace(/^﻿/, '')); } catch {}
+const port = Number(process.env.CUFF_PORT || config.CUFF_PORT || 8477);
+const pidFile = path.join(state, 'bridge.pid');
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+function listening() {
+  return new Promise((resolve) => {
+    const s = net.connect(port, '127.0.0.1');
+    s.setTimeout(1000);
+    s.once('connect', () => { s.destroy(); resolve(true); });
+    s.once('error', () => resolve(false));
+    s.once('timeout', () => { s.destroy(); resolve(false); });
+  });
+}
+async function waitFor(up, seconds) {
+  for (let i = 0; i < seconds * 4; i++) {
+    if ((await listening()) === up) return true;
+    await sleep(250);
+  }
+  return false;
+}
+
+// Ends the bridge, but only the process the bridge itself noted in bridge.pid, and only while that
+// process is what holds the port (the same rule as start.ps1 -Stop). Another program on the port, or
+// a number left behind by a bridge that crashed and that another program has since been given, is
+// left alone and the script says so. Returns true when the bridge is down (or was not running).
+async function stop() {
+  if (!(await listening())) { console.log('The bridge was not running.'); return true; }
+  let pid = 0;
+  try { pid = Number(fs.readFileSync(pidFile, 'utf8').trim()); } catch {}
+  if (!Number.isInteger(pid) || pid <= 0) {
+    console.log('Something is listening on port ' + port + ', but the bridge did not leave its process number (' + pidFile + '): stop it yourself.');
+    return false;
+  }
+  const owners = await portOwners(port);
+  if (owners === null) {
+    console.log('Something is listening on port ' + port + ', but this computer has no way to tell which process (no netstat, lsof or ss), so it is left alone: stop it yourself.');
+    return false;
+  }
+  if (!owners.includes(pid)) {
+    console.log('Port ' + port + ' is held by ' + (owners.length ? 'process ' + owners.join(', ') : 'a process that could not be identified') + ', but ' + pidFile + ' names process ' + pid + ': that is not the bridge, so it is left alone. Stop it yourself.');
+    return false;
+  }
+  try { process.kill(pid); } catch (e) { console.log('Could not stop process ' + pid + ': ' + e.message); return false; }
+  const gone = await waitFor(false, 8);
+  if (gone) { try { fs.unlinkSync(pidFile); } catch {} console.log('Stopped the bridge (process ' + pid + ').'); }
+  else console.log('Process ' + pid + ' is still listening on port ' + port + '.');
+  return gone;
+}
+
+async function start() {
+  const pending = pendingNotice();
+  if (pending) { console.log(pending); process.exitCode = 1; return; }
+  if (await listening()) { console.log('The bridge is already running on port ' + port + '.'); return; }
+  const node = config.node || process.execPath;
+  if (!fs.existsSync(node)) { console.log('Node.js not found at "' + node + '": fix "node" in ' + path.join(state, 'config.json') + '.'); return; }
+  fs.mkdirSync(state, { recursive: true });
+  const log = path.join(state, 'bridge.log');
+  const out = fs.openSync(log, 'w');
+  const err = fs.openSync(path.join(state, 'bridge.err.log'), 'w');
+  const here = process.argv.includes('--here') || /^(1|true|yes)$/i.test(process.env.CUFF_HERE || '');
+  const { bridge, main } = resolveBridge(__dirname, { here });
+  if (main) console.log('Run from a git worktree: starting the bridge from the main checkout (' + main + ') so speech to text and text to speech work. --here starts this copy instead.');
+  const child = spawn(node, [bridge], { cwd: state, detached: true, stdio: ['ignore', out, err], windowsHide: true });
+  child.on('error', (e) => console.log('Could not start the bridge: ' + e.message));
+  child.unref();
+  if (await waitFor(true, 10)) console.log('Started the bridge on port ' + port + '. Log: ' + log);
+  else console.log('Started the bridge, but port ' + port + ' is not answering yet: see ' + log + ' and bridge.err.log.');
+}
+
+// The setup page opens from a link with a one-time key that the bridge keeps in a file of its own
+// (only you can read it), so a program that merely runs on this computer can't open the page.
+function setup() {
+  let key = '';
+  try { key = fs.readFileSync(path.join(state, 'setup-key'), 'utf8').trim(); } catch {}
+  if (!/^[0-9a-f]{20,}$/.test(key)) { console.log('No setup key in ' + state + ': is the bridge running? Start it first (node bridge/start.js).'); return; }
+  const url = 'http://localhost:' + port + '/setup?key=' + key;
+  const opener = process.platform === 'win32' ? ['cmd.exe', ['/c', 'start', '""', url]] : process.platform === 'darwin' ? ['open', [url]] : ['xdg-open', [url]];
+  const child = spawn(opener[0], opener[1], { stdio: 'ignore', detached: true, windowsHide: true, windowsVerbatimArguments: true });
+  child.on('error', () => console.log('Could not open a browser. Open this link (it works once): ' + url));
+  child.unref();
+  console.log('Opening the setup page in your browser. If it does not open, use this link (it works once): ' + url);
+}
+
+(async () => {
+  const args = process.argv.slice(2).filter((a) => a !== '--here');
+  const arg = args[0] || '';
+  if (arg === '--setup') { setup(); return; }
+  // Only reads: Node and Claude versions, bind address, port and identity, firewall, permissions, models.
+  if (arg === '--doctor') { process.exitCode = await require('./doctor.js').main(args.slice(1)); return; }
+  if (arg === '--stop' || arg === '--restart') {
+    const ok = await stop();
+    if (arg === '--stop' || !ok) return;
+  }
+  await start();
+})();

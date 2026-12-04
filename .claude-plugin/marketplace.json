@@ -1,0 +1,12 @@
+{
+  "name": "cuff-code",
+  "description": "The bridge for Cuff Code, an unofficial Wear OS app for Claude Code (not affiliated with Anthropic).",
+  "owner": { "name": "cmthoman-dev" },
+  "plugins": [
+    {
+      "name": "cuff-code",
+      "source": "./",
+      "description": "Starts the Cuff Code bridge in the background whenever a Claude session starts."
+    }
+  ]
+}

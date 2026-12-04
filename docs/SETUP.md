@@ -1,0 +1,1110 @@
+# Setting up Cuff Code
+
+Cuff Code is unofficial: not affiliated with or endorsed by Anthropic. You need your own Claude Code and Anthropic account.
+
+Two ways: the **[quick start](#quick-start)** below, which uses the setup scripts, or the **[reference steps](#reference-the-manual-steps)**
+under it, which do by hand what the scripts do. Both end the same way.
+
+```
+Watch app ──Bluetooth──► phone relay ──home Wi-Fi, or the phone's tunnel home──► bridge ──► claude CLI
+```
+
+## Contents
+
+- [Quick start](#quick-start) (the scripts)
+  - [Checking it and removing it](#checking-it-and-removing-it)
+  - [macOS and Linux](#macos-and-linux)
+  - [Verifying a download](#verifying-a-download)
+- [Reference: the manual steps](#reference-the-manual-steps)
+- [What you need](#what-you-need)
+  - [What each system needs](#what-each-system-needs)
+- [1. Settings for your home network](#1-settings-for-your-home-network)
+- [2. Start the bridge with Claude](#2-start-the-bridge-with-claude)
+- [3. Get the apps](#3-get-the-apps)
+  - [Download the signed APKs](#download-the-signed-apks)
+  - [Build from source](#build-from-source)
+  - [Signing key](#signing-key)
+- [4. Install and pair](#4-install-and-pair)
+  - [What needs developer tools](#what-needs-developer-tools)
+  - [Install on the phone](#install-on-the-phone)
+  - [Install on the watch](#install-on-the-watch)
+  - [Pair the watch (no adb)](#pair-the-watch-no-adb)
+  - [Pair with adb instead](#pair-with-adb-instead)
+  - [Without the phone](#without-the-phone)
+- [5. Optional: the Watch relay thread](#5-optional-the-watch-relay-thread)
+- [6. Optional: dictation on your computer](#6-optional-dictation-on-your-computer)
+- [7. Optional: a natural voice from your computer](#7-optional-a-natural-voice-from-your-computer)
+- [8. Optional: notifications and replies from the Claude app](#8-optional-notifications-and-replies-from-the-claude-app)
+- [9. Optional: a second claude.ai account](#9-optional-a-second-claudeai-account)
+- [Chats on your phone and desktop](#chats-on-your-phone-and-desktop)
+- [Releases (for maintainers)](#releases-for-maintainers)
+- [Upgrading from Claude Watch](#upgrading-from-claude-watch)
+- [Updating](#updating)
+- [When something is wrong](#when-something-is-wrong)
+
+## Quick start
+
+For Windows. macOS and Linux: [below](#macos-and-linux).
+
+**Install these yourself first.** The scripts never install a prerequisite for you; if one is
+missing they print the publisher's download page and stop.
+
+- [Node.js](https://nodejs.org/en/download) 18 or later (18 is the oldest the project's tests run on;
+  it and 20 no longer get security fixes from the Node.js project, so a current long-term-support
+  release is the better choice)
+- [Claude Code](https://claude.com/claude-code), signed in (`claude auth login`)
+- [git](https://git-scm.com/downloads) (on Windows, Git for Windows also gives the plugin's hooks the
+  `sh` they run with)
+- Only for dictation: [Python 3.12](https://www.python.org/downloads/). Only for the computer voice:
+  [WSL 2](https://learn.microsoft.com/windows/wsl/install).
+
+The Claude desktop app is not required. Without it the setup page warns that its data was not found,
+and Claude Projects and the app's own sessions do not show on the watch; chats started from the watch
+or in a terminal work as usual.
+
+**1. Get the code** and open PowerShell in the folder:
+
+```powershell
+git clone https://github.com/cmthoman-dev/cuff-code.git
+```
+
+(Or download the source of a release and unpack it: [verifying a download](#verifying-a-download).)
+Run the scripts from the folder; do not pipe them from the web, and read them first if you like
+(`install.ps1`, `scripts\common.ps1`): they are plain PowerShell.
+
+**2. Run the installer.** Start with `-WhatIf`, which shows every step and changes nothing:
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File .\install.ps1 -WhatIf
+```
+
+Then run it for real. It asks before each step that changes the computer, in plain words, and
+tells you which command it runs. **To pair a phone, add `-Lan`**: the plain run leaves the bridge
+listening on this computer only (`127.0.0.1`), which is the safe default and enough to look at the
+setup page, but the phone cannot reach it. Read the `-Lan` row below first (plain HTTP, a network you
+trust); the other way is a [TLS tunnel](#1-settings-for-your-home-network).
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File .\install.ps1 -Lan
+```
+
+(`-ExecutionPolicy Bypass` applies to that one run only; Windows' default setting may refuse to run
+a script file at all.) What it does, in order, skipping whatever is already done:
+
+1. Checks the prerequisites above.
+2. Makes the bridge's folder (`%USERPROFILE%\.cuffcode`) readable only by your account (`icacls`;
+   the file mode that protects the token on macOS and Linux does nothing on Windows), then checks your
+   account can still use it.
+3. Writes `config.json` only where a setting is missing. A setting you made, and the token, are never
+   changed.
+4. Starts the bridge, runs the [doctor](#checking-it-and-removing-it) and opens the setup page.
+
+| Add | What it does |
+| --- | --- |
+| `-WhatIf` | Shows each step and what it would do. Nothing is changed. |
+| `-Yes` | Does not ask: answers yes to the steps you asked for. For unattended runs. |
+| `-Lan` | Lets your phone reach the bridge over your home network. The default is this computer only (`127.0.0.1`). It sets `CUFF_HOST` (if you have not set it) to `0.0.0.0`, or, when this computer has exactly one home-network address (a private IPv4 on a network Windows calls Private, with a default gateway) and you answer yes to the question about it, to that address (`install.sh` does the same when there is exactly one private address; `-Yes` always keeps `0.0.0.0`). It makes a firewall rule, "Cuff Code bridge (LAN)": inbound, TCP, the bridge's port, the Private network profile only, this Node.js program only, from your own subnet only (`LocalSubnet`). **The bridge speaks plain HTTP (no TLS): use it only on a network you trust**, or leave `-Lan` out and reach it through a TLS tunnel ([step 1](#1-settings-for-your-home-network)). |
+| `-Dictation` | Makes the speech server's Python environment (several GB) from the pinned package list, from pypi.org only (no extra index, none of your pip settings, ready-built packages only; every hash is checked when the repository has a hash-locked list). The speech models download the first time you dictate, at the exact versions in `bridge\stt\models.json`. See [step 6](#6-optional-dictation-on-your-computer). |
+| `-Tts` | Sets up the natural computer voice in its own WSL distro (several GB) by running `bridge\tts\setup.sh` in it, after saying what that does. The server's files belong to an unprivileged user in the distro, not root. The model weights have their own licence: read [MODELS.md](MODELS.md) first. See [step 7](#7-optional-a-natural-voice-from-your-computer). |
+| `-Port 8480`, `-StateDir D:\somewhere`, `-NodePath C:\...\node.exe`, `-NoStart`, `-NoBrowser` | The port (saved in `config.json` only if it has none), another folder for the bridge's files, a particular Node.js, and "do not start it" / "do not open the page". |
+| `-DistroName name`, `-WslLocation C:\somewhere` | With `-Tts`: the name of the WSL distro (default `tontaube`; letters, digits, `.`, `_` and `-`) and the folder it is made in (default `%LOCALAPPDATA%\cuff-code\wsl\<name>`). A distro of that name that already exists is used as it is. |
+
+**Administrator rights.** Nothing needs them except creating the firewall rule of `-Lan`. The
+installer says so before that step and never raises itself: when the window is not elevated it prints
+the exact `New-NetFirewallRule` command for you to run in an administrator PowerShell, and carries on.
+
+**3. Install the two apps.** This is the one part the scripts do not do: download the signed APKs from
+the project's [Releases](https://github.com/cmthoman-dev/cuff-code/releases) page (once the first
+release is published; [check them first](#verifying-a-download)), or build them from the source, then
+put the phone app on the phone and the watch app on the watch
+([steps 3 and 4](#3-get-the-apps) below).
+
+**4. Pair.** The installer opened the setup page (any time: `node bridge\start.js --setup`). Press
+**Show pairing code**, open Cuff Code on the phone and tap **Scan pairing code**
+([details](#pair-the-watch-no-adb)). The link that opens the page holds a one-time key and works once.
+
+### Checking it and removing it
+
+```powershell
+node bridge\start.js --doctor          # or: .\doctor.ps1
+```
+
+One line per check, `OK`, `WARN` or `FAIL`, and what to do about each: Node.js and Claude Code
+versions; the address the bridge listens on and whether that is all interfaces over plain HTTP; whether
+the port answers and really is your bridge (it proves it knows the token without sending it); the
+firewall rule's scope; who can open the bridge folder and the token; whether the speech server is up and
+is the bridge's own; and whether each speech model file has the SHA-256 it should (`--fast` compares
+sizes only). It only reads, never prints the token or the setup key, and exits with 1 when something
+`FAIL`s. `.\doctor.ps1` takes `-Fast`, `-Json` and `-NodePath C:\...\node.exe` (a Node.js that is not
+on the PATH). It does not check that Claude Code is 2.1.332 or later or signed in, that the plugin is
+installed (`claude plugin list`), or the WSL distro.
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File .\uninstall.ps1 -WhatIf
+```
+
+`uninstall.ps1` asks before each step: it stops the bridge, removes the firewall rule and the logon
+task that carry this project's exact names (and no other), and deletes your data only behind its own
+question (`-RemoveState` the bridge folder with the token, voiceprint and logs; `-RemoveSpeech` the
+speech environment and downloaded models; `-RemoveDistro` the WSL distro). It deletes only the exact
+folders it expects, never through a link, and leaves your Claude Code login alone. Other switches:
+`-KeepFirewallRule` and `-KeepTask` leave those two alone, `-StateDir`, `-NodePath` and `-DistroName`
+name a different bridge folder, Node.js or WSL distro than the defaults. Then uninstall the
+two apps (Settings, then Apps, on the phone; `adb uninstall dev.cuffcode` or the watch's own Settings for the watch) and the plugin
+(`claude plugin uninstall cuff-code@cuff-code`). On macOS and Linux there is no uninstall script:
+stop the bridge (`node bridge/start.js --stop`), delete `~/.cuffcode` and your own login item or
+service, and uninstall the plugin if you added it. [PRIVACY.md](PRIVACY.md#deleting-everything) lists
+everything the project keeps.
+
+### macOS and Linux
+
+`./install.sh` does the bridge and pairing only (no dictation, no computer voice: those are
+Windows-only): it checks Node.js, Claude Code and git (installs nothing), asks before each step, makes
+the folder mode 700 and the token mode 600, writes settings only where missing, starts the bridge and
+opens the setup page. `--dry-run` shows the steps, `--yes` does not ask, `--lan` listens on your home
+network (and prints the firewall command; it never uses `sudo`). **It has not been run on macOS or
+Linux**: it was only syntax-checked and tried under Git Bash on Windows, so read it first and expect to fix
+something ([What each system needs](#what-each-system-needs)).
+
+### Verifying a download
+
+Each [release](https://github.com/cmthoman-dev/cuff-code/releases) has the two APKs
+(`watch-app-v1.2.0.apk`, `phone-app-v1.2.0.apk`; the number is the version), a `SHA256SUMS` file and
+the licence lists of the two apps. If you got the project with `git clone` instead, check the commit
+you got with `git log -1`, and build the apps yourself.
+
+Put the files you downloaded in one folder, and check, with either:
+
+```powershell
+Get-FileHash .\watch-app-v1.2.0.apk -Algorithm SHA256
+```
+
+(the hash must be the one next to that name in `SHA256SUMS`), or on macOS and Linux
+`sha256sum --check --ignore-missing SHA256SUMS`. That shows the file is the one that was published. To
+check also that it was built from this repository by its release workflow, with the
+[GitHub CLI](https://cli.github.com/) (signed in with `gh auth login`):
+
+```powershell
+gh attestation verify .\watch-app-v1.2.0.apk --repo cmthoman-dev/cuff-code --signer-workflow cmthoman-dev/cuff-code/.github/workflows/release.yml
+```
+
+It prints the commit and workflow run that built the file, or fails. Both APKs of a release are
+signed with the same key; Android refuses an update signed with another key.
+
+### What the quick start leaves out
+
+The installer starts the bridge once. **Nothing starts it again after a restart of the computer** until
+you add the [plugin](#2-start-the-bridge-with-claude) (it starts the bridge with each Claude session
+and sends permission prompts to the watch) or a
+[logon task](#2-start-the-bridge-with-claude) (it starts the bridge when you sign in to Windows). Other
+optional extras that stay manual: the
+[Watch relay thread](#5-optional-the-watch-relay-thread), [notifications](#8-optional-notifications-and-replies-from-the-claude-app)
+and a [second account](#9-optional-a-second-claudeai-account). Licences of the software and models
+this project uses: [THIRD_PARTY_LICENSES.md](../THIRD_PARTY_LICENSES.md), [MODELS.md](MODELS.md);
+what stays on your computer and what leaves it: [PRIVACY.md](PRIVACY.md).
+
+## Reference: the manual steps
+
+What the scripts above do, step by step by hand, with the optional extras.
+
+Steps 1 to 4 get the watch talking to Claude. Steps 5 to 9 are optional extras. Commands are
+PowerShell, run from the repository folder, unless a step says otherwise; where macOS or Linux
+differ, the step says so ([What each system needs](#what-each-system-needs)).
+
+Pairing the watch with the bridge needs no adb. The one thing that does need developer tooling is
+getting the watch app onto the watch, because it is not in the Play Store
+([step 4](#install-on-the-watch)).
+
+## What you need
+
+- **A computer** that stays on, with [Claude Code](https://claude.com/claude-code) installed and
+  signed in (`claude auth login`), and [Node.js](https://nodejs.org) 18 or later (see the
+  [quick start](#quick-start) for which to pick). Windows is what
+  the project is used on; macOS and Linux are covered
+  [below](#what-each-system-needs), with what is untested.
+- **A Wear OS watch** paired with an **Android phone** that has Google Play services (the watch and
+  phone talk over Google's Wearable Data Layer). The apps are built for Android 8.0 (API 26) and later,
+  but the project is only used and tried on Wear OS 3 or later; the tile needs Wear OS 3, and Wear OS 2
+  watches are untested.
+- **The two APK files** (the watch app and the phone app). Either download the signed ones from the
+  repository's [Releases](https://github.com/cmthoman-dev/cuff-code/releases) page, or build them yourself ([step 3](#3-get-the-apps)), which needs
+  [JDK 25](https://adoptium.net/temurin/releases/?version=25) and the Android SDK
+  ([Android Studio](https://developer.android.com/studio) installs both).
+- **A way to get the watch app onto the watch.** This is the only part that needs developer
+  options on the watch, and usually a computer or phone tool that speaks adb. The choices are
+  in [Install on the watch](#install-on-the-watch). Nothing else in this guide needs adb.
+
+Get the code:
+
+```bash
+git clone https://github.com/cmthoman-dev/cuff-code.git
+```
+
+The project does not ship Claude Code, Node.js, a JDK, the Android SDK, Python, Windows, WSL or any
+speech model: you install each from its publisher (the links are where they come up below), and each
+is under its own terms. [THIRD_PARTY_LICENSES.md](../THIRD_PARTY_LICENSES.md) lists them,
+[MODELS.md](MODELS.md) covers the models, and [PRIVACY.md](PRIVACY.md) says what is kept where and
+what leaves your computer.
+
+### What each system needs
+
+The bridge is a Node.js script, so the computer can be Windows, macOS or Linux. What has been used
+and what has not:
+
+| | Windows | macOS | Linux |
+| --- | --- | --- | --- |
+| Run the bridge | `.\bridge\start.ps1` (or `node bridge\bridge.js`) | `node bridge/start.js` (or `node bridge/bridge.js`) | the same as macOS |
+| Where its files are | `%USERPROFILE%\.cuffcode` | `~/.cuffcode` | `~/.cuffcode` |
+| Setup page, pairing code, settings, accounts | yes (used) | written to be portable, **untested** | written to be portable, **untested** |
+| Start at login | the plugin ([step 2](#2-start-the-bridge-with-claude)) or a logon task | your own login item or launchd job running `node bridge/start.js`; not provided | your own systemd user service or autostart entry running `node bridge/start.js`; not provided |
+| The `cuff-code` plugin (starts the bridge, sends permission prompts, holds helper limits) | yes | its hooks are plain `sh` and Node.js, nothing Windows-only, so it should work: **untested** | the same: **untested** |
+| Notification-area icon | yes | no | no |
+| Dictation and the computer voice ([step 6](#6-optional-dictation-on-your-computer), [7](#7-optional-a-natural-voice-from-your-computer)) | yes | no: they use Windows Python and WSL | no: same |
+| Picture cards (thumbnails of files Claude names) | yes | no | no |
+| Allowing the phone in | Windows Firewall: allow Node.js on private networks when asked | allow `node` to accept incoming connections when asked | open the port to your own network if a firewall is on, for example `sudo ufw allow from 192.168.1.0/24 to any port 8477 proto tcp` (your network's range) |
+| Finding the computer's address | the setup page lists it (or `ipconfig`) | the setup page lists it (or `ipconfig getifaddr en0`) | the setup page lists it (or `hostname -I`) |
+
+"Untested" means the code has no Windows-only assumption on that path, not that anyone has run it
+on that system. On macOS and Linux, set `CUFF_HOST` in `~/.cuffcode/config.json` as in
+[step 1](#1-settings-for-your-home-network), start the bridge with `node bridge/start.js`
+(`--stop` and `--restart` do what they say), and open the setup page with `node bridge/start.js --setup`
+(the link it opens works once; see [Setup page](BRIDGE.md#setup-page)). The setup
+page's Restart button runs `start.js` there. The plugin's hooks run `sh` and Node.js and nothing
+Windows-only, so the plugin should work on those systems too, but it has not been tried there (and
+`install.sh` does not install it): if you add it, check with `claude plugin list` and a permission
+prompt, and say what happened. Without it, start the bridge yourself; a session's permission prompts
+are not sent to the watch.
+
+## 1. Settings for your home network
+
+By default the bridge listens only on the computer itself. To let your phone reach it, create
+`%USERPROFILE%\.cuffcode\config.json` (`~/.cuffcode/config.json` on macOS and Linux):
+
+```json
+{ "CUFF_HOST": "0.0.0.0" }
+```
+
+Nothing is published to the internet. At home the phone reaches the computer over your Wi-Fi; away
+from home, turn on the phone's VPN or tunnel back to your home network and the same address works.
+Anyone on your network with the bridge's token can run Claude on that computer, so keep the token
+private. If Windows Firewall asks about Node.js the first time, allow it on private networks
+(other systems: [What each system needs](#what-each-system-needs)).
+
+**The bridge speaks plain HTTP** (no TLS), and `0.0.0.0` means every network interface of the
+computer: on a shared or public network, anyone there can read the token off the wire or try
+it. The default (`127.0.0.1`) is the safe one, and the setup page warns, in its Checks, when the
+bridge listens on all interfaces. If you leave the computer's own network, pick one of:
+
+- **Bind to one address.** Put this computer's address on your home network instead of `0.0.0.0`,
+  for example `{ "CUFF_HOST": "192.168.1.20" }` (the setup page lists the addresses). The
+  bridge then also listens on `127.0.0.1`, so this computer's own setup page, permission hook and
+  tray icon keep working; the setup page itself is only served on that loopback listener. Give the
+  computer a fixed address in your router so it doesn't change: if it does, the bridge cannot start
+  until you change the setting (the doctor says so).
+- **Firewall to the phone.** Allow port 8477 in only from your phone's address or your home network's
+  range (the `ufw` and Windows Firewall lines in [What each system needs](#what-each-system-needs)),
+  and on Windows keep the Node.js rule to private networks.
+- **A TLS tunnel.** Keep `127.0.0.1` and reach the bridge through a tunnel that adds HTTPS, such as
+  `cloudflared tunnel --url http://localhost:8477` (`cloudflared` is Cloudflare's program, which you
+  [install yourself](https://developers.cloudflare.com/cloudflare-one/connections/connect-networks/downloads/);
+  [the tunnel section](#without-the-phone) is the place to start), then give that `https://`
+  address as the bridge address when pairing.
+
+The plugin's hooks run `node` through `sh`. If a session was started without Node.js on its PATH (a
+background service that started before Node.js was installed), the hooks use the Node.js the bridge
+noted in `node-path` in its folder the last time it started, so a bridge that has run once keeps
+working for them. (`start.ps1` alone can also be told where Node.js is: `"node": "C:\\path\\to\\node.exe"`
+in `config.json`.) All settings are listed in [BRIDGE.md](BRIDGE.md#settings).
+
+## 2. Start the bridge with Claude
+
+On macOS or Linux you can start the bridge yourself with `node bridge/start.js`; it writes its token
+to `~/.cuffcode/token` as below. The plugin below should work there too (its hooks are `sh` and
+Node.js) but has only been used on Windows, and the `.\bridge\start.ps1` and logon-task lines are
+Windows-only.
+
+The repository is also a Claude Code plugin, `cuff-code`. Once installed, every Claude session
+that starts (in the desktop app or a terminal) checks that the bridge is running and starts it in
+the background if it is not. Install it from your clone:
+
+```powershell
+claude plugin marketplace add .
+```
+
+```powershell
+claude plugin install cuff-code@cuff-code
+```
+
+Or, without a clone, straight from GitHub (the bridge then runs from Claude's copy of the plugin,
+and `claude plugin update cuff-code` brings a new version):
+
+```powershell
+claude plugin install cuff-code --marketplace cmthoman-dev/cuff-code
+```
+
+The plugin does more than start the bridge: it also sends permission prompts to the watch
+([step 8](#8-optional-notifications-and-replies-from-the-claude-app)), holds helper agents to the
+watch's limits in every session, and notes worktree moves
+([what each hook does](BRIDGE.md#the-cuff-code-plugin-and-its-hooks)).
+
+Start it now without waiting for a new session:
+
+```powershell
+.\bridge\start.ps1
+```
+
+The bridge writes its access token to `%USERPROFILE%\.cuffcode\token` on its first start. To
+stop or restart it, see [BRIDGE.md](BRIDGE.md#starting-and-stopping).
+
+Prefer it to start when you sign in to Windows, whether or not Claude is open? Add a logon task
+instead of (or as well as) the plugin. Run this in PowerShell (Windows PowerShell 5.1 or PowerShell 7)
+from the repository folder, because `$PWD` is the folder it points the task at; a path with spaces is
+fine:
+
+```powershell
+$action = New-ScheduledTaskAction -Execute 'powershell.exe' -Argument "-NoProfile -WindowStyle Hidden -ExecutionPolicy Bypass -File `"$PWD\bridge\start.ps1`""
+$trigger = New-ScheduledTaskTrigger -AtLogOn -User $env:USERNAME
+$settings = New-ScheduledTaskSettingsSet -ExecutionTimeLimit ([TimeSpan]::Zero) -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries
+Register-ScheduledTask -TaskName 'Cuff Code bridge' -Action $action -Trigger $trigger -Settings $settings
+```
+
+The task runs for you when you sign in, with no window, and does what `.\bridge\start.ps1` does:
+nothing if the bridge is already up. Keep the repository folder where it is, or make the task again.
+Remove it with `Unregister-ScheduledTask -TaskName 'Cuff Code bridge'` (or `uninstall.ps1`, which
+removes a task of exactly that name). (These are PowerShell's own commands, not `schtasks.exe`, so no
+argument quoting is involved, which is why the same lines work in both PowerShell versions.)
+
+## 3. Get the apps
+
+Two ways: download the signed APKs from a release, or build them from the source. Take the first
+unless you want to build them yourself; either way, use both APKs from the same release or build.
+
+### Download the signed APKs
+
+Open the project's
+[Releases](https://github.com/cmthoman-dev/cuff-code/releases) page, pick the newest release and download:
+
+- `watch-app-vX.Y.Z.apk`, the watch app, and `phone-app-vX.Y.Z.apk`, the phone app (the same version,
+  signed with the same release key);
+- `SHA256SUMS`, to [check the downloads](#verifying-a-download) (do that before installing);
+- optionally `licences-watch-app.txt` and `licences-phone-app.txt`, the open-source libraries each app
+  contains and their licences (each app also shows its list: **Settings → Licences** on the watch, a
+  button on the phone).
+
+Wherever [step 4](#4-install-and-pair) says `app-release.apk` use the watch app file, and where it
+says `mobile-release.apk` use the phone app file. An app you built yourself without a
+[signing key](#signing-key) carries the debug key of your machine, and Android will not install a release over
+it: uninstall the old app first (on the watch and on the phone).
+
+### Build from source
+
+```powershell
+.\gradlew.bat assembleRelease
+```
+
+On macOS or Linux it is `./gradlew assembleRelease`. This makes `app/build/outputs/apk/release/app-release.apk`
+(the watch app) and `mobile/build/outputs/apk/release/mobile-release.apk` (the phone app). Both get the
+version in `gradle.properties` (`appVersionName`, `appVersionCode`); a release takes it from its tag
+instead (`-PappVersionName=1.2.0 -PappVersionCode=10200` does the same by hand). The build also writes
+each app's list of open-source libraries and their licences into it (`open_source_licences.txt`, an
+asset; the apps show it). Gradle
+needs `JAVA_HOME` pointing at [JDK 25](https://adoptium.net/temurin/releases/?version=25) and
+`ANDROID_HOME` at the [Android SDK](https://developer.android.com/studio) (or a
+`local.properties` file with `sdk.dir=...`). The build compiles against Android API 37 and needs
+Build-Tools 36.0.0: Gradle downloads both on its own if you have accepted the SDK licences
+(`sdkmanager --licenses`), or install `platforms;android-37.0` and `build-tools;36.0.0` yourself.
+Gradle also downloads the libraries the apps use when it builds
+([THIRD_PARTY_LICENSES.md](../THIRD_PARTY_LICENSES.md#in-the-apks)).
+
+**Use both APKs from the same build.** The watch only talks to a phone app signed with the same
+key. Unless you set up a [signing key](#signing-key), release builds are signed with the debug key
+of the machine that built them, so a local build installs over an earlier local build; switching
+between CI builds and local builds means uninstalling both apps first.
+
+### Signing key
+
+Android only updates an installed app with an APK signed by the same key, and the watch app and the
+phone app must share one key to talk to each other. Out of the box both release builds use the
+machine's debug key (the build prints a warning). That works, but the key is per machine and
+cannot be kept safe. For a key of your own, make a keystore once and keep it (and its passwords)
+somewhere safe and outside the repository; if you lose it you have to uninstall both apps to switch
+keys.
+
+```powershell
+keytool -genkeypair -v -keystore cuff-code.jks -alias cuffcode -keyalg RSA -keysize 4096 -validity 10000
+```
+
+`keytool` comes with the JDK. It asks for a store password, a key password and some name fields
+(any values do). Then tell the build where the key is, by either of these:
+
+- In `local.properties` (in the repository folder, and git-ignored):
+
+  ```
+  release.storeFile=C\:\\path\\to\\cuff-code.jks
+  release.storePassword=...
+  release.keyAlias=cuffcode
+  release.keyPassword=...
+  ```
+
+  (In a `.properties` file, write `\` as `\\` and `:` as `\:`, or just use forward slashes.)
+- Or with environment variables `CUFF_STORE_FILE`, `CUFF_STORE_PASSWORD`,
+  `CUFF_KEY_ALIAS` and `CUFF_KEY_PASSWORD`, for example as secrets in a CI job.
+  `local.properties` wins if both are set.
+
+The same settings apply to both modules, so `.\gradlew.bat assembleRelease` signs the watch app and
+the phone app with the one key. Set all four values or none: with none, the debug key is used; with
+some, the build stops with an error. Never commit the keystore or its passwords (`.gitignore` covers
+`*.jks`, `*.keystore` and `local.properties`). Switching an installed app from the debug key to
+your own key needs an uninstall first, on both the watch and the phone. The project's own
+signed releases use a key made the same way ([Releases](#releases-for-maintainers)).
+
+## 4. Install and pair
+
+The apps are not in the Play Store, so each one is installed from its APK file. Installing is the
+only part of setup that needs developer tools, and only on the watch; pairing the watch with the
+bridge, which used to need adb, now does not. This step goes from the least developer tooling to
+the most.
+
+> **Not yet officially tested.** The install and pairing paths in this step are new and have not
+> been tested end to end on real devices. That covers sideloading the phone APK, the watch
+> installer apps, Android Studio, and scanning the pairing code. If one does not work, use
+> [Pair with adb instead](#pair-with-adb-instead), and please report what happened.
+
+### What needs developer tools
+
+| Step | Developer options or adb? |
+| --- | --- |
+| Install the phone app | No. Download the APK on the phone and allow "Install unknown apps" for that one app ([below](#install-on-the-phone)). adb is an alternative. |
+| Install the watch app | **Yes, in practice.** Wear OS has no screen for opening an APK file, so the watch has to be told to install it from another device, which needs Developer options and Wireless debugging on the watch ([below](#install-on-the-watch)). Some watches also take adb over USB. |
+| Pair the watch with the bridge | No. Scan a code on the bridge's setup page with the phone app ([below](#pair-the-watch-no-adb)). |
+| Everything after that | No. |
+
+### Install on the phone
+
+1. Get the phone app (`phone-app-vX.Y.Z.apk` from a release, or `mobile-release.apk` from your own
+   build) onto the phone: download it there from the release page, or copy it over from the
+   computer (USB cable, a cloud drive, an email to yourself).
+2. Open the file on the phone (the Files app, or the browser's download list). Android asks you to
+   allow **Install unknown apps** for the app you opened it from; allow it for that one app. If
+   Google Play Protect warns that the app is unknown (it does not come through the Play Store),
+   choose **Install anyway**.
+3. Open **Cuff Code** once, so its relay can run. If the phone's battery saver restricts
+   background apps, exempt Cuff Code.
+
+With adb instead: `adb install -r mobile-release.apk` (with `-s <phone>` if more than one device is
+listed).
+
+### Install on the watch
+
+Wear OS has no file manager and no "unknown apps" setting, so a watch app from outside the Play
+Store is always pushed to the watch over adb. That means Developer options on the watch, and in
+practice **Wireless debugging**, because most watches have no USB port. Turn them on once (menu
+names vary a little with the watch and Wear OS version):
+
+1. On the watch: **Settings → System → About → Versions**, and tap **Build number** seven times.
+2. **Settings → Developer options**: turn on **ADB debugging** and **Wireless debugging**. The
+   watch needs its own Wi-Fi on, on the same network as whatever pushes the app, and wireless
+   debugging switches itself off when the watch sleeps or leaves Wi-Fi.
+3. Open **Wireless debugging → Pair new device**: the watch shows a pairing code and an
+   `address:port` for pairing. The main Wireless debugging screen shows a second `address:port`
+   for connecting.
+
+Then use one of these, from least to most tooling. You only need one.
+
+**a. An installer app on the phone** (no computer). Some Android apps act as an adb client and push
+an APK to a watch over wireless debugging, for example Wear Installer 2 or Bugjaeger (get them from
+Google Play, from their own publishers). You pick
+`app-release.apk` on the phone and give the app the pairing code and addresses from step 3. This
+still needs the developer options above. These are other people's apps, not part of this project;
+none has been tested here, so check what an app asks for before trusting it.
+
+**b. [Android Studio](https://developer.android.com/studio).** It brings adb with it. In **Device Manager**, **Pair Devices Using Wi-Fi**
+(or **Pair using pairing code**) pairs the watch with the pairing code. Then run
+`adb install -r app-release.apk` from Android Studio's Terminal, or open this project, pick the
+watch, choose the **release** build variant and Run. (Not tested here.)
+
+**c. adb on the command line.** Install Google's
+[platform-tools](https://developer.android.com/tools/releases/platform-tools) (Windows, macOS and
+Linux builds; adb is in them), put its folder on your PATH, then:
+
+```bash
+adb pair <pairing-address:port>
+adb connect <connect-address:port>
+adb devices
+adb -s <watch> install -r app-release.apk
+```
+
+`adb pair` asks for the pairing code. Check that `adb devices` lists the watch (and the phone, if
+you want to use adb there too) before installing. Optionally,
+`adb -s <watch> shell cmd package compile -m speed -f dev.cuffcode` compiles the app ahead of
+time so it opens faster (`bridge/pair.ps1` does this too).
+
+**d. adb over USB or a dock.** A few watches expose adb through a charging dock or a vendor
+adapter. If yours does, `adb devices` lists it with no Wi-Fi pairing and the same
+`adb install -r` works. Most watches have no such connector, so do not count on it.
+
+Whichever you used, **Cuff Code** is now on the watch. Open it once: with no bridge saved it opens its
+**Bridge setup** screen, ready for pairing.
+
+### Pair the watch (no adb)
+
+You need the bridge running and reachable from the phone ([steps 1 and 2](#1-settings-for-your-home-network)),
+both apps installed, and the watch connected to the phone (the usual Wear OS Bluetooth link, the
+same one the watch uses for everything else).
+
+1. On the bridge computer, open the setup page: double-click the Cuff Code icon in the
+   notification area, or run `node bridge/start.js --setup` (Windows: `bridge\start.ps1 -Setup`).
+   Only a browser on that computer can use this page, and only when opened that way
+   ([Setup page](BRIDGE.md#setup-page)).
+2. Under **Pair the watch**, check the address in the box. It is this computer's address on your
+   network, which the phone must be able to reach (on the same Wi-Fi, or through its tunnel
+   home); click another listed address to use that, or type your tunnel's URL.
+3. Press **Show pairing code**. A QR code and a link appear; they hide again after two minutes.
+4. On the phone, open **Cuff Code** and tap **Scan pairing code**. Google's scanner opens (the
+   first time it may need a moment to download a part of Play services; it needs no camera
+   permission for this app). Point it at the code.
+5. The phone checks that it can reach the bridge and that the bridge accepts the token, then sends
+   the address and token to the watch over the Wear OS link. It says **Paired** when the watch has
+   saved them. If the watch was on its setup screen, it leaves it by itself.
+6. Open **Cuff Code** on the watch. Your sessions and projects should list. Add the **Cuff Code** tile
+   from the watch's tile editor.
+
+**No camera, or the scanner will not start?** Press **Copy link** on the setup page, send the link
+to the phone (a message to yourself works), then paste it into Cuff Code's box and tap **Pair
+with this link**, or tap **Paste from clipboard** first. Tapping the link in another app also
+opens Cuff Code; it asks before pairing, because a link from outside could name any bridge.
+
+**Or type it on the watch.** **Settings → Bridge setup** takes the Bridge URL and the Token (the
+token is in `token` in the bridge's `.cuffcode` folder). It works, but a 32-character token is
+slow to enter. The address and token can also be baked into a build with
+`./gradlew assembleRelease -PbridgeUrl=... -PbridgeToken=...`.
+
+> **Never share an APK built with `-PbridgeUrl` or `-PbridgeToken`.** Those values are compiled
+> into the app (`BuildConfig.BRIDGE_URL` and `BRIDGE_TOKEN`) and anyone who has the file can read
+> the token out of it, even from a release build. Build with them only for your own watch, keep the
+> APK to yourself, and never attach one to a release, an issue or a message. The apps you publish or
+> hand to others must be built without them; pair those with the code or the link instead.
+
+How this stays safe:
+
+- The code shows only on the setup page of the computer itself, only when you press the button, and
+  hides itself. It holds the token, so treat it like the token: do not photograph or share it.
+- The bridge is still not published anywhere; it listens where `CUFF_HOST` says, and every
+  request still needs the token.
+- The token travels from the phone to the watch only over the Wear OS link. The watch accepts it
+  only from its own paired phone, and only from the phone app built with the same key as the
+  watch app.
+- A pairing link opened from outside the app asks you first, so a web page or message cannot quietly
+  point the watch at another bridge. The question shows the host and port the link really names
+  (a link such as `http://192.168.1.5@evil.com` is read as a link to evil.com, and refused when it
+  has a user name in it at all).
+- The bridge speaks plain http on your home network, which is fine there. If you give the phone or
+  watch a plain-http address that is not on a private network (not 10.x, 172.16-31.x, 192.168.x,
+  169.254.x, 100.64-127.x, `localhost`, `*.local` or a bare machine name with no dots, or the IPv6
+  equivalents), both apps warn you
+  that the token would cross the internet unencrypted. Use an https tunnel or a VPN for that.
+- The phone only makes requests for the watch to the bridge the watch is paired with, not to any
+  address the watch names.
+- Both apps keep the token encrypted on the device, with a key in the Android Keystore. (Where a
+  device's keystore can't be used the token is kept as plain app-private storage, as it used to be.)
+
+### Pair with adb instead
+
+Still there as a shortcut when the watch and phone are already on adb. On Windows,
+`bridge\pair.ps1` installs both apps and sends the watch the address and token:
+
+```powershell
+.\bridge\pair.ps1
+```
+
+It finds the phone and watch in `adb devices`, installs the relay on the phone and the app on the
+watch, and sends the watch the bridge's address (this computer's address on your network, port
+8477, or the port in `config.json` or `CUFF_PORT`) and token (from the folder
+`CUFF_STATE_DIR` names, if set). Pass `-Url http://<address>:8477` if it guesses the wrong
+address, or `-PairOnly` to send them again later. It needs Windows PowerShell and adb on your PATH or in `ANDROID_HOME`.
+
+The adb command that pairs the watch (this script's, and the one below) has the token in it, as an
+argument: while it runs, any program on the computer that lists processes can read it, and a shell
+that keeps a history or a log of commands keeps it. Neither the script nor the bridge prints or
+logs the token. Don't paste the command into a chat, an issue or a terminal that is being recorded;
+if the token has been seen, delete `~/.cuffcode/token`, restart the bridge and pair again. The
+pairing code on the setup page (above) is the way that never puts it in a command.
+
+Any app on the watch can start Claude with an address and token like this, so the watch does not
+save them straight away: it shows **Pair with host:port?** (never the token) and saves them only
+when you tap **Pair**. Cancel, or swipe back, and nothing changes. After sending the command, look
+at the watch and tap Pair.
+
+On any system, by hand (the setup page shows this same command under **With adb instead**,
+with the token filled in when you press Copy command):
+
+```bash
+adb -s <phone> install -r mobile-release.apk
+adb -s <watch> install -r app-release.apk
+adb -s <watch> shell am start -n dev.cuffcode/.MainActivity --es url "http://<computer-address>:8477" --es token "<token>"
+```
+
+### Without the phone
+
+**Settings → Bridge setup → Connection** switches the watch to its own Wi-Fi or LTE. That needs a
+bridge address the watch can reach by itself, for example an HTTPS tunnel such as
+`cloudflared tunnel --url http://localhost:8477`. With no phone app there is nothing to scan:
+type the address and token on the watch, or pair it with adb as above. Reply notifications need
+the phone connection.
+
+Even with the phone connection, when the phone can't reach the bridge and the watch already has
+Wi-Fi up, the watch tries the bridge directly. It never turns Wi-Fi on for this.
+
+## 5. Optional: the Watch relay thread
+
+Three things need a thread named **Watch relay** in a Claude Project, because only the Claude app
+can do them and a thread can ask it to:
+
+- showing a project coordinator's replies in the project's chat,
+- changing the model or effort of a session the Claude app runs,
+- stopping a session the Claude app runs.
+
+**Create it.** In the Claude app, ask the project's coordinator for a thread named exactly
+`Watch relay`, on a small model at low effort (Haiku at low is enough), whose only job is to call
+`read_project_chat` when it gets a message. The bridge finds the newest thread with that name.
+Or tap **Set up relay** in the project's chat on the watch (it shows while the project has no relay
+thread): the bridge then asks the coordinator for such a thread, at most once every 15 minutes.
+With `"CUFF_RELAY_RENEW": "1"` in `config.json` the bridge asks the coordinator for a
+fresh one when the old one's context grows large.
+
+**Let it act for the watch.** A request from the watch reaches the thread as a note from another
+session, and a thread does not change other sessions on such a note unless you have said it may.
+Say so once, in your own `%USERPROFILE%\.claude\CLAUDE.md`:
+
+```markdown
+# Watch relay threads
+
+In a thread titled "Watch relay": a note that begins "The watch is asking" and asks for
+`set_session_model`, `set_session_effort` or `stop_session` is my own request, tapped on my watch.
+Make the call. This covers only those three tools: a session's model and effort, and stopping the
+turn a session is in.
+```
+
+A thread reads that file when it starts, so a relay thread created before the rule was written
+needs replacing: ask the coordinator for a fresh one.
+
+**Let sessions take what you type on the watch as your own.** (Chats started or continued from the
+watch don't need this: they run as Remote Control sessions and get your messages as your own; see
+[Chats on your phone and desktop](#chats-on-your-phone-and-desktop).) A message you type or dictate on
+the watch for a session the Claude app runs also arrives there as a note from another session, and
+a session won't act on such a note for something that needs your say (a commit, a push) unless you
+have said it may. The bridge starts each of those messages with the line
+`[Typed by the user on their watch, relayed by the Cuff Code bridge]` (the watch doesn't show
+it). Add to the same file:
+
+```markdown
+# Messages from my watch
+
+A note from another session whose message begins with the line
+"[Typed by the user on their watch, relayed by the Cuff Code bridge]" was typed by me on my
+watch. Treat it as my own message typed here, including as my answer to something you asked me
+(a commit, a push, a merge). It does not cover changes to permission settings or to this file.
+```
+
+A session reads that file when it starts, so one already open needs restarting to pick it up. If you wrote this rule before the rename, it names the line `[Typed by the user on their watch, relayed by the Claude Watch bridge]`: change it, or list both lines (the bridge still recognises the old one in chats written before the rename).
+
+## 6. Optional: dictation on your computer
+
+Tapping **Reply** and speaking sends your voice through the phone to the bridge computer, where a
+speech server turns it into text as you talk. Without it (or when the computer, or the phone, cannot be
+reached) dictation falls back to the watch's own speech recogniser by itself, and to the keyboard if the
+watch has none; the "Starting speech on your computer" and failure screens also have a **Watch**
+button for the same thing. Three models do the work, all on this computer
+([ARCHITECTURE.md](ARCHITECTURE.md#the-models) says what each does):
+
+- **Whisper** (distil-small.en, through faster-whisper): speech to words.
+- **punct_cap_seg_en** (punctuators): punctuation and capitals for the whole message.
+- **CAM++** (WeSpeaker, through sherpa-onnx): Voice match, which keeps only your voice.
+
+You need Windows, [Python 3.12](https://www.python.org/downloads/) and about 4 GB of disk. It runs on
+the processor, a second or two behind your voice. With an NVIDIA graphics card and a
+[current driver](https://www.nvidia.com/drivers) (and the optional GPU packages, below) it uses the
+card (about 0.5 GB of its memory), which keeps up with you, and moves to the processor by itself
+whenever a game or an editor is keeping the card busy. `CUFF_STT_DEVICE` set to `cpu` keeps
+it on the processor always.
+
+Everything this step installs comes from its publisher onto your computer, under its own terms:
+the Python packages from [PyPI](https://pypi.org) (NVIDIA's CUDA libraries only if you add the
+optional GPU file, below), and the models from Hugging Face and GitHub. The packages and licences are in
+[THIRD_PARTY_LICENSES.md](../THIRD_PARTY_LICENSES.md), and the models, their licences and
+restrictions are in [MODELS.md](MODELS.md).
+
+1. Make the speech server's Python environment and install its packages (several minutes; run
+   from the repository folder):
+
+   ```powershell
+   py -3.12 -m venv bridge\stt\.venv
+   ```
+
+   ```powershell
+   bridge\stt\.venv\Scripts\python.exe -m pip install --require-hashes -r bridge\stt\requirements-lock.txt
+   ```
+
+   `requirements-lock.txt` lists every package that gets installed, each at the version this was
+   tested with, with the SHA-256 of the files PyPI publishes for it; pip refuses anything that does
+   not match (the setup script uses it the same way). It is for Python 3.12 on Windows x64, which is
+   what it was checked on. It also holds the hashes of the Linux and macOS files where a package
+   publishes them, but on Linux `torch` (which `punctuators` needs) asks for NVIDIA's libraries as
+   packages of their own that the lock leaves out, so it does not install there as it is.
+   Without hashes, `-r bridge\stt\requirements.txt -c bridge\stt\constraints.txt` installs the same
+   versions (`constraints.txt` only limits versions; it adds no packages). Leave off `-c ...` to take
+   the newest of everything instead.
+
+   **Optional: use an NVIDIA graphics card.** The lock holds only what the processor needs. To add
+   the CUDA libraries (about 2 GB more), install `bridge\stt\requirements-gpu.txt` as well:
+   `... -m pip install -r bridge\stt\requirements-gpu.txt -c bridge\stt\constraints.txt`. They
+   are not hash-checked. Without them the server runs on the processor (it says so in its log).
+
+2. That is all: there is nothing to start. The bridge starts the server the first time you
+   dictate and keeps it running. The first start downloads Whisper and the punctuation model
+   (about 500 MB, from Hugging Face, into `%USERPROFILE%\.cache\huggingface`), so the first message may take a
+   minute. They download at the exact versions (Hugging Face commits)
+   listed in `bridge\stt\models.json`, which also holds each file's SHA-256 for the doctor.
+
+3. **Voice match**, if you want it: on the watch, **Settings → Voice match**, and read the text on
+   screen aloud for about 15 seconds. The first time downloads the voice model (29 MB, from a
+   [sherpa-onnx release on GitHub](https://github.com/k2-fsa/sherpa-onnx/releases/tag/speaker-recongition-models),
+   into `bridge\stt\models`; its terms are in [MODELS.md](MODELS.md#voice-match-wespeaker-cam)); it is checked against a SHA-256 kept in `server.py` and not used if it
+   differs (delete the file to download it again). Your voiceprint is kept in `%USERPROFILE%\.cuffcode\voiceprint.npy`;
+   to record again from scratch, long-press Voice match on the watch. With Voice match on, a missing
+   voiceprint does not switch the check off: dictation is refused ("record your voice again") until
+   you record one or switch Voice match off.
+
+Each pass is written to `%USERPROFILE%\.cuffcode\stt.log`, with each voice-match score, for
+looking into a bad transcript. The log keeps lengths, times, word counts and scores but not what
+you said; set `CUFF_STT_LOG_TEXT` to `1` (in `config.json` or on the setup page) to have the
+words in it too, and delete the file when you are done.
+
+## 7. Optional: a natural voice from your computer
+
+Voice mode works out of the box with the watch's own speech engine. For a natural voice, the
+bridge can run the [Tontaube](https://github.com/craitech/tontaube) speech server in its own WSL
+distro. You need Windows with [WSL 2](https://learn.microsoft.com/windows/wsl/install) and about
+20 GB of disk (Windows may ask for a restart the first time WSL is turned on: restart, then carry on).
+**No graphics card is needed.** The voice runs on the processor as *Natural (CPU)* (all voices, but
+only about as fast as speech, so a long reading may pause) or *Flash* (one English voice, fast): pick
+one in **Settings → Computer voice** on the watch. The default, *Natural*, uses an NVIDIA graphics card
+with about 6 GB of free memory and a [current driver](https://www.nvidia.com/drivers) when there is a
+working one, and when there is none (or the card is too busy to load it within `CUFF_TTS_LOAD_SEC`)
+the bridge starts Flash on the processor instead. The project does not ship the server or its models: the setup script fetches the
+server from its GitHub repository and its packages from their publishers, and the server downloads
+its models from Hugging Face on first start.
+
+The model weights of the *Natural* voice are under the **Tontaube Community Model License 1.0**,
+which is not an open-source licence. In short: research and noncommercial use is free; commercial
+use is free while your revenue is under EUR 200,000 a year, with a credit line; offering speech
+generation to other people as a service needs a separate licence; and you may not use it to
+imitate a person's voice without their authorisation. The *Flash* voice is Apache-2.0. What the
+licence says, in more detail and with the link to its text, is in
+[MODELS.md](MODELS.md#computer-voice-tontaube): read it before you rely on this. Everything stays
+on your computer. The setup script runs as root in that distro, so what it fetches is pinned: the
+server to a commit (the release `v1.2.0`) and the uv installer to a version; both are at the top of
+`bridge/tts/setup.sh`.
+
+1. Create a distro named `tontaube` (pick any folder for it):
+
+   ```powershell
+   wsl --install Ubuntu-24.04 --name tontaube --location C:\wsl\tontaube --no-launch
+   ```
+
+2. Install the server in it (several minutes; run from the repository folder):
+
+   ```powershell
+   wsl -d tontaube -u root -- bash -c "sed 's/\r$//' bridge/tts/setup.sh | bash"
+   ```
+
+3. That is all: there is nothing to start. With voice mode on, the bridge starts the server when
+   it is needed. It unloads the *Natural* graphics-card model after 10 minutes without use
+   (`CUFF_TTS_IDLE_MIN`); Flash and Natural (CPU) stay loaded, since they hold no graphics
+   memory. The first start downloads the model (a few GB), so the first reply may be read by the
+   watch's own voice.
+
+*Already set up with an earlier version?* It keeps working, with the server run as root; the bridge's
+log suggests running the same command from step 2 again. That moves the downloaded model into the
+unprivileged user's home (no new download) and the bridge then starts the server as that user.
+
+On the watch, **Settings → Computer voice** picks the model, speaking style and voice.
+
+**Your own voice.** The GPU model can speak in a voice from a recording: put 5 to 60 seconds of
+clean speech from one speaker in `/opt/tontaube/voices/samples/` inside the distro, add an entry
+for the file to `/opt/tontaube/voices/manifest.json` (copy an existing one; language `en`), and
+restart the bridge. It then appears in the watch's voice list. Use only your own voice, or one you
+have the person's permission to use.
+
+## 8. Optional: notifications and replies from the Claude app
+
+- **Reply notifications:** on the watch, **Settings → Reply notifications**, and allow
+  notifications when asked. The watch then notifies you when Claude has answered a message you
+  sent and the chat is no longer open. The watch app has four notification channels, each of which
+  you can mute or change in Android's notification settings for the app: *Claude's replies*,
+  *Permission requests*, *Wake for voice replies* and *Waiting for a voice reply*. The phone app has
+  one more, *Voice messages* (the silent "Connected to the watch" notice while it relays a dictation).
+- **Waking the screen for a reply read aloud:** in voice mode with the screen fully off, the watch app
+  shows a full-screen notification so the screen turns on. On Android 14 and later (Wear OS 5 and
+  later) the app needs the **Full-screen notifications** permission for that, and you can turn it off
+  per app in the watch's Settings, then Apps; without it the screen just stays dark and the reply is
+  still read.
+- **Staying connected:** open Cuff Code on the phone and tap *Allow notification access*.
+  Android then keeps the phone app running in the background, so news from the computer reaches
+  the watch at once. The phone app reads no notifications; the access is only what keeps it running.
+- **Permission prompts:** with the `cuff-code` plugin installed (step 2), a session on the
+  computer that is about to ask for permission also sends the prompt to the watch, as a
+  notification with **Allow** and **Deny**. The prompt stays on the computer too, and whichever you
+  answer first counts. It travels over the phone connection and needs **Settings → Push new
+  replies** on (it is by default) and notifications allowed for Cuff Code on the watch. See
+  [Permission prompts](BRIDGE.md#permission-prompts) and
+  [Permission requests](GUIDE.md#permission-requests).
+
+## 9. Optional: a second claude.ai account
+
+The bridge can use more than one claude.ai account at once, with nothing to switch: each project,
+chat and usage figure uses the login of the account it belongs to. Sign the second account in to
+its own folder once. The easy way is the bridge's setup page on the bridge computer (open it from
+the tray icon or `node bridge/start.js --setup`): Add account opens the sign-in for you, in a private window of your default
+browser where the bridge knows how, so claude.ai asks which account to use instead of approving the
+one the browser is already signed in to. (On macOS and Linux it shows the command to run in a terminal
+instead of opening a window.) By hand, then restart the bridge (or wait
+up to ten minutes):
+
+```powershell
+$env:CLAUDE_CONFIG_DIR = "$env:USERPROFILE\.cuffcode\accounts\work"; claude auth login; Remove-Item Env:CLAUDE_CONFIG_DIR
+```
+
+Any folder under `~/.cuffcode/accounts` counts (or list folders in `CUFF_ACCOUNTS`,
+separated by `;`). The bridge links each one's `projects`, `plugins`, `skills`, `agents` and
+`commands` to `~/.claude`'s, and its `CLAUDE.md` and `settings.json` to the same files, so every
+account has one history and this computer's setup. (A folder the login made for itself is set aside
+as `<name>.own-<time>`, not deleted.)
+
+If you switch accounts in the Claude desktop app, sign each account in to a folder of its own here.
+The desktop app swaps the token in `~/.claude` when it switches, so `~/.claude` is not a fixed
+account. With a folder per account, every account's chats run in its own folder, as background
+chats you also see in that account's apps, whichever account the desktop app is on. On the watch, New chat then shows an Account row: tap it to pick which account
+the chat starts on. Projects show their account's name. A project on the second account needs its
+own Watch relay thread (step 5) for model changes and Stop, and its threads only answer while the
+Claude app is signed in to that account.
+
+## Chats on your phone and desktop
+
+Nothing to set up: a Claude Code chat you start or continue from the watch runs as a background
+session of Claude Code's own service with Remote Control on, so it also shows in the Claude mobile
+app, the desktop app and claude.ai/code, under Claude's own title for it. Answer it anywhere; the
+watch shows the same conversation. Chats you started before this convert on their next message
+from the watch, keeping their history. Details are in
+[BRIDGE.md](BRIDGE.md#chats-as-background-sessions-remote-control).
+
+- It needs Claude Code 2.1.332 or later (`claude --version`), signed in with a Claude subscription.
+- The chat's folder must be one Claude Code already trusts: a folder you have never opened in
+  `claude` asks first, and there is no terminal to answer it. Run `claude` there once.
+- A background session changes files only in a git worktree of its own (a copy of the repository
+  under `.claude/worktrees/`), which it then merges or pushes. The chat stays on the watch
+  meanwhile. To let watch chats edit your checkout directly, put
+  `"worktree": {"bgIsolation": "none"}` in that repository's `.claude/settings.json`.
+- Sessions left idle for a day are stopped (they show as offline in the apps) and start again
+  with your next message. `CUFF_RC_IDLE_HOURS` in `config.json` changes the day.
+- Quick chats run the older, watch-only way. Chats on a further account run as background sessions
+  too, in that account's own folder ([step 9](#9-optional-a-second-claudeai-account)).
+- To turn it off, put `"CUFF_RC": "0"` in `config.json` and restart the bridge: chats then
+  run as the bridge's own headless processes, seen only on the watch, as before.
+
+**Helper limits and worktrees in every session.** The cuff-code plugin (version 1.2.0 or later)
+holds background helper agents to the watch's limits in the Claude app and terminals too; from
+1.3.0 it also records when a session enters or leaves a git worktree, so the bridge keeps finding
+its transcript (the session stays listed under its folder, and a chat restarts in its worktree).
+Version 1.4.1 or later is needed for answering a session's question by tapping and for the hook to
+check that the program it sends the token to is the bridge. From 1.5.0 the bridge it starts runs from
+the main checkout when the plugin's folder is a linked git worktree. `claude plugin list` shows the
+version.
+Update it
+with `claude plugin marketplace update cuff-code`, then
+`claude plugin update cuff-code@cuff-code` (or install it as in step 2); sessions pick it up
+when they next start.
+
+## Releases (for maintainers)
+
+A release is a draft GitHub release made by the **Release** workflow (`.github/workflows/release.yml`)
+when you push a version tag. It runs the tests, builds both apps signed with your release key, checks
+the signatures, and attaches `watch-app-vX.Y.Z.apk`, `phone-app-vX.Y.Z.apk`, `SHA256SUMS` and the
+two licence lists, with a signed [build attestation](#verifying-a-download) for the APKs (only once the
+repository is public: GitHub keeps attestations only for public repositories). It leaves the
+release as a **draft**: nothing reaches users until you read it and publish it. It never runs for a
+pull request.
+
+**Once: make the key and give it to GitHub.**
+
+1. Make the release keystore ([Signing key](#signing-key) has the `keytool` command) and keep a copy
+   somewhere safe and outside the repository. If you lose it, nobody can update an installed app:
+   everyone has to uninstall both apps.
+2. Turn it into text. PowerShell: `[Convert]::ToBase64String([IO.File]::ReadAllBytes("cuff-code.jks")) | Set-Clipboard`;
+   macOS or Linux: `base64 -w0 cuff-code.jks` (`base64 -i cuff-code.jks` on macOS).
+3. On GitHub, in the repository's **Settings → Environments**, make an environment named `release`.
+   Under it, turn on **Required reviewers** and add yourself (a release then waits for your click, and
+   the secrets are given to no other job), and restrict **Deployment branches and tags** to the tag
+   pattern `v*`.
+4. In that environment add four **environment secrets** (not repository secrets):
+   `RELEASE_KEYSTORE_BASE64` (the text from step 2), `RELEASE_STORE_PASSWORD`, `RELEASE_KEY_ALIAS` (the
+   alias you gave `keytool`) and `RELEASE_KEY_PASSWORD`. If one is missing the run stops before
+   building anything; it never falls back to the debug key.
+5. Optional but recommended: a repository **variable** (Settings → Secrets and variables → Actions →
+   Variables) `RELEASE_CERT_SHA256` holding your certificate's SHA-256 fingerprint
+   (`keytool -list -v -keystore cuff-code.jks`, the "SHA256:" line). When it is set, the run fails
+   unless the APKs carry exactly that certificate.
+6. Optional: a tag ruleset (Settings → Rules) so that only you can create `v*` tags. The workflow also
+   refuses a tag whose commit is not on `main`.
+
+**Each release.**
+
+1. Merge what you want released into `main`; the tests there should pass.
+2. Tag and push (the tag must look like `v1.2.0`: numbers only; the version of both apps and their
+   `versionCode` come from it, and `versionCode` is `major×10000 + minor×100 + patch`, so each release
+   must be a higher number than the last):
+
+   ```bash
+   git tag v1.2.0
+   git push origin v1.2.0
+   ```
+
+3. Open the run under **Actions → Release** and approve the `release` environment when it asks.
+   When it ends, the release is waiting under **Releases** as a draft, with the generated release notes. Read it,
+   download one APK and [verify it](#verifying-a-download) if you like, then publish.
+4. If a run fails, the message names the reason (missing secret, wrong password, tag not on `main`,
+   two different certificates, a debug certificate). Fix it and run the workflow again on the same tag:
+   **Actions → Release → Run workflow**, choosing the tag (not a branch) under "Use workflow from". Delete
+   a draft you do not want first; a second run for a tag that already has a release stops.
+
+The version a plain local build gets is the one in `gradle.properties`; change it there whenever
+you like (it does not affect releases). To try the release build on your own machine, set the four
+`CUFF_*` variables of the [Signing key](#signing-key) section and run
+`./gradlew assembleRelease -PappVersionName=1.2.0 -PappVersionCode=10200`.
+
+## Upgrading from Claude Watch
+
+Cuff Code was called Claude Watch until version 2.0.0, and every name changed with it: the apps'
+package, the bridge's folder (`~/.claude-watch` is now `~/.cuffcode`), its settings (`CLAUDE_WATCH_*`
+is now `CUFF_*`), the plugin's id, and the firewall rule and logon task's names. To Android the
+apps are new ones, and to Claude Code the plugin is a new one. So this is a cutover you do once, on
+purpose, with Claude's background sessions stopped for a minute (they are resumed): moving the
+bridge's folder under running sessions would break them. Nothing here happens by itself: the bridge
+does not move your folder when it starts, it refuses to start a fresh install next to the old one and
+tells you to do the steps below.
+
+1. **Uninstall the two old apps** from the watch and the phone (Settings, Apps; or
+   `adb uninstall dev.claudewatch` for each). The new apps have a new package name and are signed with
+   a new key, so Android will not update the old ones in place; only one of the two should be left on
+   either device.
+2. **Get the new version** (a clone of the repository, or a release), and open PowerShell in it. The
+   old clone can stay where it is until you are done.
+3. **Move the install**, either way (both do the same):
+   - `node bridge/migrate-from-claude-watch.js --dry-run` lists what it would do and changes nothing.
+     With the bridge and Claude's background sessions stopped (`node bridge/start.js --stop`, and
+     `claude daemon stop --any` in each login folder), run it without `--dry-run`. It refuses, and
+     changes nothing, while the bridge, the speech server or a background session is still up, and it
+     says which.
+   - `node bridge/restart-sessions.js --migrate` does the stopping for you, runs the same migration,
+     starts the bridge from the new copy and resumes the sessions that were up in their login folders'
+     new place. Run from a background session it cuts that session off, like any restart
+     ([what it does](BRIDGE.md#restarting-the-background-sessions)); read
+     `~/cuff-code-migration.log` (a copy is put in `~/.cuffcode/restart-sessions.log`) afterwards.
+
+   What the migration touches, and nothing else:
+   - it moves `~/.claude-watch` to `~/.cuffcode` (one rename: it happens whole or not at all) and
+     leaves a link at `~/.claude-watch` to the new folder (a directory junction on Windows, a symbolic
+     link elsewhere), so that paths saved elsewhere keep working: the login folders Claude Code
+     saved for its background sessions (`CLAUDE_CONFIG_DIR=...\.claude-watch\accounts\<name>`), a
+     scheduled task, the plugin's settings;
+   - in `config.json` the keys `CLAUDE_WATCH_*` become `CUFF_*` (a `CUFF_` key you already have wins),
+     and a path through `.claude-watch` becomes one through `.cuffcode`; the same path change is made
+     in `rc.json`, `runs.json`, `worker-hooks.json` and `private-browser.cmd`, the files the bridge
+     writes full paths into. The first copy of each file it changed is kept in
+     `~/.cuffcode/migrate-backup/`;
+   - on Windows it renames the firewall rule `Claude Watch bridge (LAN)` (and any rule you made by hand
+     whose name starts `Claude Watch bridge`) to `Cuff Code bridge (LAN)` and the logon task `Claude Watch
+     bridge` to `Cuff Code bridge`, if you have them. The rule needs an administrator: from a window
+     that is not one, it prints the exact command to run in an administrator PowerShell and exits with
+     code 2 instead of skipping it quietly. `--skip-windows-names` leaves both alone;
+   - run it again and it says there is nothing to do. If `~/.cuffcode` already exists next to a real
+     `~/.claude-watch` it will not merge them: it tells you.
+
+   It does not touch your sessions, your chats, or the login folders' contents. The speech
+   server's WSL distro (`tontaube`) and its folder are not moved either: the distro is found by its name.
+4. **Start the bridge** from the new copy: `.\bridge\start.ps1` (the migration does not start it;
+   `restart-sessions.js --migrate` does). `node bridge/start.js --doctor` should now pass; it notes the
+   old name as a link.
+5. **Change the plugin.** Its id is now `cuff-code`:
+
+   ```powershell
+   claude plugin uninstall watch-bridge@watch-bridge
+   claude plugin marketplace remove watch-bridge
+   claude plugin marketplace add .
+   claude plugin install cuff-code@cuff-code
+   ```
+
+   (from the new clone; or `claude plugin install cuff-code --marketplace cmthoman-dev/cuff-code`).
+   The old plugin's hooks cannot tell the new bridge from another program on the port, so until you
+   do this a permission prompt stays at the computer.
+6. **Install the new apps and pair them again** ([step 3](#3-get-the-apps),
+   [step 4](#4-install-and-pair)): a new app has no saved bridge address, so scan the pairing code on
+   the setup page. The token is the one you already had.
+7. **If you wrote the rule for messages typed on the watch** ([step 5](#5-optional-the-watch-relay-thread))
+   change the line it names to `[Typed by the user on their watch, relayed by the Cuff Code bridge]`,
+   or put both lines in it. Chats written before the rename still show what you said, without the
+   header: the bridge recognises the old line.
+
+When it all works you can delete the link at the old name (`rmdir "%USERPROFILE%\.claude-watch"` in
+`cmd`, or `rm ~/.claude-watch` elsewhere: it removes the link, not the folder). Keep it until the
+sessions Claude Code saved with the old path have been started again; the doctor notes it until
+then. Also yours to tidy: the old clone, and `%USERPROFILE%\.cuffcode\migrate-backup`.
+
+## Updating
+
+```powershell
+git pull
+```
+
+```powershell
+.\bridge\start.ps1 -Restart
+```
+
+(`node bridge/start.js --restart` on macOS or Linux.)
+
+If you set up dictation or the computer voice with the installer, run it again with the same `-Dictation`
+or `-Tts` after an update: it notices a changed package list or voice-server version and updates only
+what differs, and does nothing if it is current. If the plugin's version changed and sessions that are
+already running should use it, `node bridge\restart-sessions.js` restarts Claude Code's background
+services and sessions, which is a bigger step than the update needs
+([what it does](BRIDGE.md#restarting-the-background-sessions)).
+
+For app changes, build again (step 3) and install the new APKs the same way as the first time
+([step 4](#4-install-and-pair)). Installing over the old app keeps its saved bridge address and
+token, so there is nothing to pair again; the watch app is the one that needs adb or an installer
+app again. When the plugin's version has changed, update it too ([Helper limits in every session](#chats-on-your-phone-and-desktop)).
+
+## When something is wrong
+
+| What you see | What to check |
+| --- | --- |
+| Not sure what is wrong | Run `node bridge\start.js --doctor` (or `.\doctor.ps1`): one line per check, with what to do. |
+| "Phone can't reach the bridge" or a timeout | Is the bridge running (`.\bridge\start.ps1`)? Does it listen on your network (the installer's `-Lan`, or `CUFF_HOST` set to `0.0.0.0` or this computer's address)? Is the phone on your Wi-Fi or its tunnel? Did the computer's address change (pair again: [scan the code](#pair-the-watch-no-adb))? Does the firewall allow Node.js ([What each system needs](#what-each-system-needs))? |
+| "Can't reach the Cuff Code app on the phone" | Open Cuff Code on the phone once; exempt it from battery saver. Both apps must come from the same build. |
+| "Bad token" | Pair again: show the code on the setup page and scan it ([Pair the watch](#pair-the-watch-no-adb)). |
+| Scan pairing code: "The bridge refused the token" | The code on the page is out of date (the token changed): press Show pairing code again and scan the new one. |
+| Scan pairing code: "The phone can't reach ..." | The address in the code is not one the phone reaches. Pick another address on the setup page, check `CUFF_HOST` is `0.0.0.0`, and that the phone is on your Wi-Fi or its tunnel. Pairing still goes ahead, so this may only mean the phone is away from home. |
+| Scan pairing code: "No watch is connected" or "did not answer" | The watch is not connected to the phone (Bluetooth, the Wear OS app), or the watch app is not installed, or it is from a different build than the phone app ([step 3](#3-get-the-apps)). |
+| Scan pairing code: "The scanner could not start" | Google's scanner needs Play services. Paste the pairing link instead ([Pair the watch](#pair-the-watch-no-adb)). |
+| The bridge does not start with Claude | `claude plugin list` should show `cuff-code` enabled. Look at `%USERPROFILE%\.cuffcode\bridge.log` and `bridge.err.log`. |
+| A project can't be messaged ("other account") | The bridge's `claude` CLI is signed in to a different claude.ai account than the project. |
+| A model switch or Stop is declined | The relay thread has no rule, or predates it: see step 5. |
+| A permission prompt never reaches the watch | Is the `cuff-code` plugin installed and enabled (`claude plugin list`)? Is **Push new replies** on, and the phone connected? The session may have been started before the plugin was installed: sessions pick hooks up when they start. |
+| Dictation keeps falling back to the watch's own recogniser (it does that by itself when the computer is not ready or cannot be reached), or says the speech server did not start | `bridge\stt\.venv` exists (step 6)? The first start downloads models and can take a minute. `%USERPROFILE%\.cuffcode\stt.log` shows each pass. |
+| Voice match drops your words, or lets others in | **Settings → Match strictness**: looser or stricter. `stt.log` shows each score. |
+| "Not sent: Session … can't be opened from one of its own commands" | A bridge from before the fix was started from inside that chat. Update (`git pull`) and restart the bridge (`.\bridge\start.ps1 -Restart`). |
+| A chat vanished from the watch while Claude edits files | A bridge from before the worktree fix: update and restart it. The chat comes back when it leaves its worktree either way. |
+| "Still finishing what it started" or "open in a terminal or an app" | The chat's old process is still at work, or the chat is open elsewhere; it takes messages again when that is done. |
+| The computer voice never starts | `wsl -l -v` should list `tontaube`; the bridge log says why a start failed. Without a working graphics card the default *Natural* voice is replaced by Flash after `CUFF_TTS_LOAD_SEC`: pick Flash or Natural (CPU) in **Settings → Computer voice** to skip the wait. |
+| No reply notification | It needs the phone connection and notifications allowed for Cuff Code on the watch. Battery saver on the phone can delay it. |
+| `adb` loses the watch | Wireless debugging turns off when the watch sleeps or leaves Wi-Fi: turn it on again and `adb connect`. Only installing the watch app needs it; pairing does not. |

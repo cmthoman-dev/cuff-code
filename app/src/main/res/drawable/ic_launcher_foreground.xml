@@ -1,0 +1,30 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The voice wave from the recording screen: bars along an arch. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <path android:strokeColor="#7F2BB3A3" android:strokeWidth="3.4" android:strokeLineCap="round"
+        android:pathData="M32.70,51.09L35.16,52.81" />
+    <path android:strokeColor="#992BB3A3" android:strokeWidth="3.4" android:strokeLineCap="round"
+        android:pathData="M35.94,47.30L40.80,52.33" />
+    <path android:strokeColor="#B22BB3A3" android:strokeWidth="3.4" android:strokeLineCap="round"
+        android:pathData="M39.84,44.19L42.29,47.97" />
+    <path android:strokeColor="#CC2BB3A3" android:strokeWidth="3.4" android:strokeLineCap="round"
+        android:pathData="M44.26,41.89L48.01,51.17" />
+    <path android:strokeColor="#E52BB3A3" android:strokeWidth="3.4" android:strokeLineCap="round"
+        android:pathData="M49.04,40.48L50.18,46.37" />
+    <path android:strokeColor="#FF2BB3A3" android:strokeWidth="3.4" android:strokeLineCap="round"
+        android:pathData="M54.00,40.00L54.00,53.00" />
+    <path android:strokeColor="#E52BB3A3" android:strokeWidth="3.4" android:strokeLineCap="round"
+        android:pathData="M58.96,40.48L57.53,47.84" />
+    <path android:strokeColor="#CC2BB3A3" android:strokeWidth="3.4" android:strokeLineCap="round"
+        android:pathData="M63.74,41.89L59.62,52.09" />
+    <path android:strokeColor="#B22BB3A3" android:strokeWidth="3.4" android:strokeLineCap="round"
+        android:pathData="M68.16,44.19L65.98,47.55" />
+    <path android:strokeColor="#992BB3A3" android:strokeWidth="3.4" android:strokeLineCap="round"
+        android:pathData="M72.06,47.30L66.50,53.05" />
+    <path android:strokeColor="#7F2BB3A3" android:strokeWidth="3.4" android:strokeLineCap="round"
+        android:pathData="M75.30,51.09L72.84,52.81" />
+</vector>

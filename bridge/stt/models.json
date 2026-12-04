@@ -1,0 +1,50 @@
+{
+  "_about": "The speech models this project downloads, each pinned to one exact version. server.py loads Hugging Face models at the commit named here (a branch can move, a commit cannot) and the doctor check (node bridge/start.js --doctor) compares each file on disk with the SHA-256 and size here. To move to a newer model: look up its commit on huggingface.co (the repository's History), download it, check the sizes and SHA-256 (the files page of a Hugging Face model shows each large file's SHA-256), and change this file. The speaker model's SHA-256 is also kept in server.py (SPK_SHA256), which refuses a file that differs; a test keeps the two equal.",
+  "speaker": {
+    "file": "models/wespeaker_en_voxceleb_CAM++.onnx",
+    "size": 29281636,
+    "sha256": "7acd352a0372de23ce49379b02864833b7f3f501b4ea25248fc977389f08e5fc"
+  },
+  "huggingface": [
+    {
+      "name": "distil-small.en",
+      "aliases": [],
+      "role": "whisper",
+      "repo": "Systran/faster-distil-whisper-small.en",
+      "revision": "ef77d90526ccd62cde3808ee70626a01e5cf83e4",
+      "files": [
+        { "name": "config.json", "size": 2812, "sha256": "b571ae8022a34c1df50876a65b5f813a5c22e5ee3b87bc0e4db5662dfc9c2c3d" },
+        { "name": "model.bin", "size": 332308257, "sha256": "1187de3982cdcf962a2fb8f797e429fb4651b875b18fe9ce50b58b52fc9072b7" },
+        { "name": "preprocessor_config.json", "size": 339, "sha256": "a6a76d28c93edb273669eb9e0b0636a2bddbb1272c3261e47b7ca6dfdbac1b8d" },
+        { "name": "tokenizer.json", "size": 2405466, "sha256": "c9c77688528c0509abbd41873edab16384b8f041531b1d3092ab4d1d83a02a50" },
+        { "name": "vocabulary.json", "size": 825480, "sha256": "4dadfee7c4a871665f65c06037f5f5ec893fb2d7f5eb4cf11063618e31dbe11a" }
+      ]
+    },
+    {
+      "name": "large-v3-turbo",
+      "aliases": ["turbo"],
+      "role": "whisper",
+      "repo": "mobiuslabsgmbh/faster-whisper-large-v3-turbo",
+      "revision": "0a363e9161cbc7ed1431c9597a8ceaf0c4f78fcf",
+      "files": [
+        { "name": "config.json", "size": 2263, "sha256": "b0253ea6c0d3bea6b1e19e91a02acfd3b53f4467362efcb5a3e6b16c9b3a9b7e" },
+        { "name": "model.bin", "size": 1617884929, "sha256": "e76620f83d5f5b69efd3d87e3dc180c1bd21df9fbebacfd4335e5e1efcc018da" },
+        { "name": "preprocessor_config.json", "size": 340, "sha256": "7ccc62c6f2765af1f3b46c00c9b5894426835a05021c8b9c01eecb6dfb542711" },
+        { "name": "tokenizer.json", "size": 2710337, "sha256": "297b13372ac43916285644fb9687add3cc62ee2a1adb60da3dc25cc94c1871fd" },
+        { "name": "vocabulary.json", "size": 1068114, "sha256": "c69260f2ab26d659b7c398f9a2b2b48ed0df16c3b47d7326782fd9cba71690c1" }
+      ]
+    },
+    {
+      "name": "punct_cap_seg_en",
+      "aliases": [],
+      "role": "punctuation",
+      "repo": "1-800-BAD-CODE/punct_cap_seg_en",
+      "revision": "b26fd1c40e88678859048898218ea4edcc24c84a",
+      "files": [
+        { "name": "config.yaml", "size": 302, "sha256": "002ea72d7ef44a6d547b9ca251d6201c20bcf1e0d02e8bb2890141d92b8bfc8e" },
+        { "name": "punct_cap_seg_en.onnx", "size": 209532928, "sha256": "dd922d459da618cd324280889740608b76fb3e9e61d3f402291be1251f91421b" },
+        { "name": "spe_32k_lc_en.model", "size": 587902, "sha256": "9e86d0263de80b3b68327a21f5350c8cdf846e4c4400253c9baf05e3d44871c3" }
+      ]
+    }
+  ]
+}

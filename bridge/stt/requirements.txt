@@ -1,0 +1,6 @@
+# The speech server's Python packages (Python 3.12), for the CPU. See docs/SETUP.md, "Dictation on your computer".
+# requirements-lock.txt is the same set with every dependency pinned and hash-checked; install.ps1 uses it.
+# An NVIDIA graphics card can speed dictation up: add requirements-gpu.txt (optional).
+faster-whisper==1.2.1
+punctuators==0.0.7
+sherpa-onnx==2.0.3

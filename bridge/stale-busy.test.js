@@ -1,0 +1,221 @@
+'use strict';
+// Run with: node --test bridge/
+//
+// A background session that the service reports as busy, with nothing at work. Claude Code keeps
+// saying "busy" while one of the session's helper agents is open as a task, which includes a helper
+// that has handed in its report but stopped with background work of its own still running (the
+// notice then says "is waiting on its own background work"). The chat must go on showing working
+// while a helper is really at work, and stop once every helper has reported and the turn is over.
+//
+// The bridge runs for real, on another port, with its own state folder and a made-up Claude config
+// folder. The `claude` command is played by a script that node preloads (CUFF_CLAUDE_BIN is
+// node itself, so it works the same on every system): `claude agents --json` answers with what the
+// test says the service reports. One bridge serves all the scenarios, each a session of its own,
+// which the bridge looks at when it starts.
+const test = require('node:test');
+const assert = require('node:assert');
+const fs = require('fs');
+const os = require('os');
+const net = require('net');
+const path = require('path');
+const crypto = require('crypto');
+const http = require('http');
+const { spawn } = require('child_process');
+
+const BRIDGE = path.join(__dirname, 'bridge.js');
+const TOKEN = 'test-token-0123456789';
+const PROJECT = 'proj-test';
+
+let root;
+let work;
+let proc;
+let port;
+const sessions = {}; // scenario -> session id
+const AGO = 5 * 60_000; // everything in the transcripts happened this long ago, or earlier
+
+const freePort = () => new Promise((resolve) => {
+  const s = net.createServer();
+  s.listen(0, '127.0.0.1', () => { const p = s.address().port; s.close(() => resolve(p)); });
+});
+
+function get(url) {
+  return new Promise((resolve, reject) => {
+    http.get({ host: '127.0.0.1', port, path: url, headers: { Authorization: 'Bearer ' + TOKEN } }, (res) => {
+      let b = '';
+      res.on('data', (d) => { b += d; });
+      res.on('end', () => { try { resolve(JSON.parse(b)); } catch (e) { reject(e); } });
+    }).on('error', reject);
+  });
+}
+
+// --- Entries, shaped like the real ones ---
+
+let seq = 0;
+const base = (sid) => ({ parentUuid: null, isSidechain: false, uuid: crypto.randomUUID(), sessionKind: 'bg', userType: 'external', cwd: work, sessionId: sid, version: '2.1.332' });
+const human = (sid, text) => ({ ...base(sid), type: 'user', message: { role: 'user', content: text }, origin: { kind: 'human' } });
+const reply = (sid, text) => ({
+  ...base(sid), type: 'assistant',
+  message: { role: 'assistant', model: 'claude-opus-5-5', content: [{ type: 'text', text }], stop_reason: 'end_turn' },
+});
+const turnEnded = (sid) => ({ ...base(sid), type: 'system', subtype: 'turn_duration', durationMs: 4000, isMeta: false });
+const launch = (sid, agent, description) => {
+  const id = 'toolu_x' + (++seq);
+  return [
+    { ...base(sid), type: 'assistant', message: { role: 'assistant', model: 'claude-opus-5-5', content: [{ type: 'tool_use', id, name: 'Agent', input: { description, prompt: 'p', run_in_background: true } }], stop_reason: 'tool_use' } },
+    {
+      ...base(sid), type: 'user',
+      message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: id, content: [{ type: 'text', text: 'Async agent launched successfully.\nagentId: ' + agent + ' (internal ID)' }] }] },
+      toolUseResult: { isAsync: true, status: 'async_launched', agentId: agent, description },
+    },
+  ];
+};
+const handBack = (sid, agent) => ({
+  ...base(sid), type: 'user', isMeta: true,
+  message: { role: 'user', content: 'Another Claude session sent a message:\n<agent-message from="' + agent + '">\n[Subagent hand-back] The text below is the final report of a subagent this session delegated to.\n  Done.\n</agent-message>' },
+  origin: { kind: 'peer', from: agent, handback: true },
+  promptSource: 'system', turnOrigin: 'peer',
+});
+// The notice of a helper that reported but stopped with background work of its own still running.
+const waitingNotice = (sid, agent) => ({
+  ...base(sid), type: 'user',
+  message: { role: 'user', content: `<task-notification>\n<task-id>${agent}</task-id>\n<status>completed</status>\n<summary>Agent "Helper" is waiting on its own background work</summary>\n<note>This agent stopped with background work of its own still running. It may resume on its own when that work completes or reports.</note>\n</task-notification>` },
+  origin: { kind: 'task-notification', producer: 'session-task' },
+  promptSource: 'system', turnOrigin: 'task_notification',
+});
+
+// A scenario's transcript: its entries a second and a half apart, the last AGO ago.
+function transcript(name, build, mtimeAgo = AGO) {
+  const sid = crypto.randomUUID();
+  sessions[name] = sid;
+  const entries = build(sid);
+  const end = Date.now() - AGO;
+  const lines = entries.map((e, i) => JSON.stringify({ ...e, timestamp: new Date(end - (entries.length - 1 - i) * 1500).toISOString() }));
+  const file = path.join(root, 'cfg', 'projects', PROJECT, sid + '.jsonl');
+  fs.writeFileSync(file, lines.join('\n') + '\n');
+  const t = new Date(Date.now() - mtimeAgo);
+  fs.utimesSync(file, t, t);
+  return { sid, file };
+}
+
+const preload = `
+if (/bridge\\.js$/.test(process.argv[1] || '')) return;
+// node takes the first word after its options ("agents") as a script to run, and makes it a path.
+const a = process.argv.slice(1).map((x) => require('path').basename(x));
+if (a[0] === 'agents') { process.stdout.write(require('fs').readFileSync(process.env.FAKE_AGENTS_FILE, 'utf8')); }
+process.exit(0);
+`;
+
+test.before(async () => {
+  root = fs.mkdtempSync(path.join(os.tmpdir(), 'cw-stale-'));
+  work = path.join(root, 'work');
+  fs.mkdirSync(work);
+  fs.mkdirSync(path.join(root, 'cfg', 'projects', PROJECT), { recursive: true });
+  fs.mkdirSync(path.join(root, 'state'));
+  fs.mkdirSync(path.join(root, 'desktop'));
+  fs.writeFileSync(path.join(root, 'fake-claude.js'), preload);
+
+  // 1. The helper reported (hand-back), the turn that answered it is over, and the service goes on
+  //    saying busy: the finished chat read as working. Not working.
+  transcript('reported', (s) => [human(s, 'Start a helper.'), ...launch(s, 'agA', 'Docs'), reply(s, 'Started.'), turnEnded(s), handBack(s, 'agA'), reply(s, 'The helper is done.'), turnEnded(s)]);
+  // 2. The same with the notice that says the helper still had background work of its own.
+  transcript('waiting-notice', (s) => [human(s, 'Start a helper.'), ...launch(s, 'agA', 'Docs'), reply(s, 'Started.'), turnEnded(s), handBack(s, 'agA'), reply(s, 'The helper is done.'), turnEnded(s), waitingNotice(s, 'agA'), reply(s, 'It has reported.'), turnEnded(s)]);
+  // 3. Several helpers, all reported. Not working.
+  transcript('all-reported', (s) => [
+    human(s, 'Start three helpers.'), ...launch(s, 'agA', 'One'), ...launch(s, 'agB', 'Two'), ...launch(s, 'agC', 'Three'), reply(s, 'Started.'), turnEnded(s),
+    handBack(s, 'agB'), reply(s, 'Two is done.'), turnEnded(s), handBack(s, 'agA'), reply(s, 'One is done.'), turnEnded(s), handBack(s, 'agC'), reply(s, 'Three is done.'), turnEnded(s),
+  ]);
+  // 4. A helper still at work (the turn that started it is over, quiet for minutes). Working.
+  transcript('helper-at-work', (s) => [human(s, 'Start two helpers.'), ...launch(s, 'agA', 'One'), ...launch(s, 'agB', 'Two'), reply(s, 'Started.'), turnEnded(s), handBack(s, 'agA'), reply(s, 'One is done.'), turnEnded(s)]);
+  // 5. A turn that is open (its last entry is your message). Working.
+  transcript('open-turn', (s) => [human(s, 'Hello.'), reply(s, 'Hi.'), turnEnded(s), human(s, 'Do the thing.')]);
+  // 6. A helper that reported, but whose own transcript is being written (it resumed by itself). Working.
+  const resumed = transcript('resumed', (s) => [human(s, 'Start a helper.'), ...launch(s, 'agA', 'Docs'), reply(s, 'Started.'), turnEnded(s), handBack(s, 'agA'), reply(s, 'The helper is done.'), turnEnded(s)]);
+  fs.mkdirSync(path.join(resumed.file.replace(/\.jsonl$/, ''), 'subagents'), { recursive: true });
+  fs.writeFileSync(path.join(resumed.file.replace(/\.jsonl$/, ''), 'subagents', 'agent-agA.jsonl'), '{}\n'); // written just now
+  // 7. A helper reported, then was sent another message: at work again. Working.
+  transcript('messaged-again', (s) => {
+    const id = 'toolu_x' + (++seq);
+    return [human(s, 'Start a helper.'), ...launch(s, 'agA', 'Docs'), reply(s, 'Started.'), turnEnded(s), handBack(s, 'agA'), reply(s, 'Done.'), turnEnded(s),
+      human(s, 'Ask it to do one more thing.'),
+      { ...base(s), type: 'assistant', message: { role: 'assistant', model: 'claude-opus-5-5', content: [{ type: 'tool_use', id, name: 'SendMessage', input: { to: 'agA', summary: 'More', message: 'One more thing' } }], stop_reason: 'tool_use' } },
+      { ...base(s), type: 'user', message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: id, content: 'Message queued for delivery' }] } },
+      reply(s, 'I have asked it.'), turnEnded(s)];
+  });
+
+  const saved = {};
+  const agents = [];
+  for (const [name, sid] of Object.entries(sessions)) {
+    saved[sid] = { short: sid.slice(0, 8), project: PROJECT, cwd: work, sig: 'claude-opus-5-5|medium', title: name, at: Date.now() };
+    agents.push({ pid: 4000 + agents.length, id: sid.slice(0, 8), cwd: work, kind: 'background', startedAt: Date.now() - 3600_000, sessionId: sid, name, status: 'busy', state: 'working' });
+  }
+  fs.writeFileSync(path.join(root, 'state', 'rc.json'), JSON.stringify(saved));
+  fs.writeFileSync(path.join(root, 'agents.json'), JSON.stringify(agents));
+
+  port = await freePort();
+  proc = spawn(process.execPath, [BRIDGE], {
+    stdio: ['ignore', 'pipe', 'pipe'],
+    windowsHide: true,
+    env: {
+      ...process.env,
+      NODE_OPTIONS: '--require ' + JSON.stringify(path.join(root, 'fake-claude.js').replace(/\\/g, '/')),
+      FAKE_AGENTS_FILE: path.join(root, 'agents.json'),
+      CUFF_CLAUDE_BIN: process.execPath,
+      CLAUDE_CONFIG_DIR: path.join(root, 'cfg'),
+      CUFF_STATE_DIR: path.join(root, 'state'),
+      CUFF_DESKTOP_DIR: path.join(root, 'desktop'),
+      CUFF_HOST: '127.0.0.1',
+      CUFF_PORT: String(port),
+      CUFF_TOKEN: TOKEN,
+      CUFF_TRAY: '0',
+    },
+  });
+  await new Promise((resolve, reject) => {
+    const t = setTimeout(() => reject(new Error('the bridge did not start')), 15000);
+    proc.stdout.on('data', (d) => { if (String(d).includes('listening')) { clearTimeout(t); resolve(); } });
+    proc.on('exit', () => { clearTimeout(t); reject(new Error('the bridge exited')); });
+  });
+  // The bridge asks the service as it starts, and takes all the answers in at once: once the session
+  // that is working for no other reason than the service's word shows working, they all have been.
+  const until = Date.now() + 15000;
+  for (;;) {
+    const j = await get(`/api/messages?project=${PROJECT}&session=${sessions['helper-at-work']}&n=5`);
+    if (j.busy) break;
+    if (Date.now() > until) throw new Error('the bridge never looked at the service');
+    await new Promise((r) => setTimeout(r, 200));
+  }
+});
+
+test.after(() => {
+  if (proc) proc.kill();
+  try { fs.rmSync(root, { recursive: true, force: true }); } catch {}
+});
+
+const busy = async (name) => (await get(`/api/messages?project=${PROJECT}&session=${sessions[name]}&n=5`)).busy;
+
+test('busy by the service, the helper reported and the turn is over: not working', async () => {
+  assert.strictEqual(await busy('reported'), false);
+});
+
+test('busy by the service, the helper reported with background work of its own still going: not working', async () => {
+  assert.strictEqual(await busy('waiting-notice'), false);
+});
+
+test('busy by the service, several helpers and all of them reported: not working', async () => {
+  assert.strictEqual(await busy('all-reported'), false);
+});
+
+test('busy by the service, a helper still at work: working, however quiet the chat is', async () => {
+  assert.strictEqual(await busy('helper-at-work'), true);
+});
+
+test('busy by the service, a turn open in the transcript: working', async () => {
+  assert.strictEqual(await busy('open-turn'), true);
+});
+
+test('busy by the service, a helper that reported is writing again: working', async () => {
+  assert.strictEqual(await busy('resumed'), true);
+});
+
+test('busy by the service, a helper that reported was sent another message: working', async () => {
+  assert.strictEqual(await busy('messaged-again'), true);
+});

@@ -1,0 +1,252 @@
+name: Release
+# Cuts a release from a version tag: vMAJOR.MINOR.PATCH, e.g. v1.2.0 (see "Releases" in docs/SETUP.md).
+#   git tag v1.2.0 && git push origin v1.2.0
+# It runs the tests, builds both apps signed with the release key, checks the signatures, and leaves a DRAFT
+# GitHub release with the two APKs, SHA256SUMS and the licence lists, plus a build provenance attestation.
+# Nothing is published until you publish the draft yourself.
+#
+# Never triggered by a pull request, and never pull_request_target: the release key must not meet code from a fork.
+on:
+  push:
+    tags:
+      - "v*"
+  # Run it again for a tag that already exists: pick the tag, not a branch, under "Use workflow from".
+  workflow_dispatch:
+
+# Two releases never run at once, and one that has started is not cancelled by another.
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+# Read-only by default; the release job alone gets more.
+permissions:
+  contents: read
+
+jobs:
+  # What is being released: the tag, checked, and the version it gives both apps.
+  version:
+    runs-on: ubuntu-latest
+    outputs:
+      name: ${{ steps.version.outputs.name }}
+      code: ${{ steps.version.outputs.code }}
+    steps:
+      # Actions are pinned to a full commit SHA (the tag is in the comment); update both together.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # The whole history, to see that the tagged commit is on main.
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Check the tag and work out the version
+        id: version
+        env:
+          REF_TYPE: ${{ github.ref_type }}
+          TAG: ${{ github.ref_name }}
+          SHA: ${{ github.sha }}
+        run: |
+          set -eu
+          fail() { echo "::error::$1" >&2; exit 1; }
+          [ "$REF_TYPE" = "tag" ] || fail "A release is built from a version tag. Choose the tag (not a branch) under 'Use workflow from'."
+          if ! [[ "$TAG" =~ ^v([0-9]+)\.([0-9]+)\.([0-9]+)$ ]]; then
+            fail "The tag '$TAG' is not a version: it must look like v1.2.0."
+          fi
+          major="${BASH_REMATCH[1]}"; minor="${BASH_REMATCH[2]}"; patch="${BASH_REMATCH[3]}"
+          # versionCode = major*10000 + minor*100 + patch, so it only ever goes up (and must fit in Android's range).
+          if [ "${#major}" -gt 5 ] || [ "$((10#$minor))" -gt 99 ] || [ "$((10#$patch))" -gt 99 ]; then
+            fail "The version in '$TAG' is out of range: minor and patch must be 0 to 99."
+          fi
+          code=$(( 10#$major * 10000 + 10#$minor * 100 + 10#$patch ))
+          # Only a commit that is on main is released.
+          git merge-base --is-ancestor "$SHA" origin/main || fail "The commit tagged $TAG is not on main. Release from main."
+          name="$((10#$major)).$((10#$minor)).$((10#$patch))"
+          echo "name=$name" >> "$GITHUB_OUTPUT"
+          echo "code=$code" >> "$GITHUB_OUTPUT"
+          echo "Releasing $TAG: versionName $name, versionCode $code"
+
+  # The same checks as build.yml, before anything is signed.
+  check:
+    needs: version
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: 25
+      - uses: gradle/actions/setup-gradle@8da46b539cd8fe6ab27ca75128919a18d757604c # v6.4.1
+        with:
+          # Nothing from a shared cache goes into a release.
+          cache-disabled: true
+      # The runner's own Node changes with its image; the tests run on a fixed one.
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 26
+      - run: node --check bridge/bridge.js
+      - run: node --check bridge/tasks.js
+      - run: node --check bridge/chat-lines.js
+      - run: node --check bridge/recent.js
+      # Run from inside the folder: newer Node takes "bridge/" as a file to run, not a folder to search.
+      - run: node --test
+        working-directory: bridge
+      - run: ./gradlew --no-daemon --console=plain :app:testDebugUnitTest :mobile:testDebugUnitTest
+
+  release:
+    needs: [version, check]
+    runs-on: ubuntu-latest
+    # The environment holds the four signing secrets. Require reviewers on it (Settings > Environments > release)
+    # and nobody can sign a release without your approval.
+    environment: release
+    permissions:
+      contents: write # the draft release
+      id-token: write # the provenance attestation is signed with this run's identity
+      attestations: write # ...and stored
+    env:
+      TAG: ${{ github.ref_name }}
+      VERSION_NAME: ${{ needs.version.outputs.name }}
+      VERSION_CODE: ${{ needs.version.outputs.code }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: 25
+      - uses: gradle/actions/setup-gradle@8da46b539cd8fe6ab27ca75128919a18d757604c # v6.4.1
+        with:
+          cache-disabled: true
+
+      # Stop here, loudly, if the key is not there: never fall back to the debug key for a release.
+      - name: Check the release secrets and unpack the key
+        env:
+          KEYSTORE_B64: ${{ secrets.RELEASE_KEYSTORE_BASE64 }}
+          STORE_PASSWORD: ${{ secrets.RELEASE_STORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.RELEASE_KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.RELEASE_KEY_PASSWORD }}
+        run: |
+          set -eu
+          missing=""
+          [ -n "$KEYSTORE_B64" ] || missing="$missing RELEASE_KEYSTORE_BASE64"
+          [ -n "$STORE_PASSWORD" ] || missing="$missing RELEASE_STORE_PASSWORD"
+          [ -n "$KEY_ALIAS" ] || missing="$missing RELEASE_KEY_ALIAS"
+          [ -n "$KEY_PASSWORD" ] || missing="$missing RELEASE_KEY_PASSWORD"
+          if [ -n "$missing" ]; then
+            echo "::error::Release secrets missing from the 'release' environment:$missing. Add all four (see Releases in docs/SETUP.md). Nothing was built."
+            exit 1
+          fi
+          # The key goes in the runner's temp folder, outside the workspace, readable by this user only.
+          umask 077
+          keystore="$RUNNER_TEMP/release-key.jks"
+          printf '%s' "$KEYSTORE_B64" | base64 -d > "$keystore"
+          if [ ! -s "$keystore" ]; then
+            echo "::error::RELEASE_KEYSTORE_BASE64 is not a base64 keystore."
+            exit 1
+          fi
+          # Opens the keystore with the store password and looks for the alias (the key password is tried by the build).
+          if ! keytool -list -keystore "$keystore" -storepass:env STORE_PASSWORD -alias "$KEY_ALIAS" > /dev/null; then
+            echo "::error::The keystore does not open with RELEASE_STORE_PASSWORD, or has no key named RELEASE_KEY_ALIAS."
+            exit 1
+          fi
+
+      - name: Build both apps
+        env:
+          CUFF_STORE_FILE: ${{ runner.temp }}/release-key.jks
+          CUFF_STORE_PASSWORD: ${{ secrets.RELEASE_STORE_PASSWORD }}
+          CUFF_KEY_ALIAS: ${{ secrets.RELEASE_KEY_ALIAS }}
+          CUFF_KEY_PASSWORD: ${{ secrets.RELEASE_KEY_PASSWORD }}
+        run: >
+          ./gradlew --no-daemon --console=plain
+          :app:assembleRelease :mobile:assembleRelease
+          "-PappVersionName=$VERSION_NAME" "-PappVersionCode=$VERSION_CODE"
+
+      # The key is not needed after the build.
+      - name: Remove the key
+        if: always()
+        run: rm -f "$RUNNER_TEMP/release-key.jks"
+
+      - name: Check the APKs
+        env:
+          # Optional: the SHA-256 fingerprint of your release certificate, as a repository variable. When set, the
+          # APKs must carry exactly that certificate (it catches the wrong key being added as a secret).
+          EXPECTED_CERT_SHA256: ${{ vars.RELEASE_CERT_SHA256 }}
+        run: |
+          set -eu
+          fail() { echo "::error::$1" >&2; exit 1; }
+          sdk="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-}}"
+          [ -n "$sdk" ] || fail "The Android SDK was not found on this runner."
+          tools="$sdk/build-tools/$(ls "$sdk/build-tools" | sort -V | tail -n 1)"
+          apksigner="$tools/apksigner"
+          [ -x "$apksigner" ] || fail "apksigner was not found in $tools."
+          watch=app/build/outputs/apk/release/app-release.apk
+          phone=mobile/build/outputs/apk/release/mobile-release.apk
+          [ -f "$watch" ] && [ -f "$phone" ] || fail "A release APK was not built (an unsigned one has another name)."
+          digest_of() {
+            out="$("$apksigner" verify --print-certs "$1")" || fail "$1 does not verify."
+            [ "$(printf '%s\n' "$out" | grep -c 'certificate SHA-256 digest:')" = "1" ] || fail "$1 does not have exactly one signing certificate."
+            if printf '%s\n' "$out" | grep -i 'certificate DN:' | grep -qi 'CN=Android Debug'; then
+              fail "$1 is signed with the Android debug certificate."
+            fi
+            # Exactly one such line (checked above); its wording before "certificate" varies between apksigner versions.
+            digest="$(printf '%s\n' "$out" | sed -n 's/^.*certificate SHA-256 digest:[[:space:]]*//p' | tr -d '\r[:space:]:' | tr 'A-F' 'a-f')"
+            [ -n "$digest" ] || { printf '%s\n' "$out" | grep -v 'digest:' >&2; fail "Could not read the certificate digest of $1 from apksigner (its output, digests left out, is above)."; }
+            printf '%s\n' "$digest"
+          }
+          watch_cert="$(digest_of "$watch")"
+          phone_cert="$(digest_of "$phone")"
+          [ "$watch_cert" = "$phone_cert" ] || fail "The two APKs are not signed with the same certificate: watch $watch_cert, phone $phone_cert."
+          if [ -n "$EXPECTED_CERT_SHA256" ]; then
+            want="$(printf '%s' "$EXPECTED_CERT_SHA256" | tr -d ': ' | tr 'A-F' 'a-f')"
+            [ "$want" = "$watch_cert" ] || fail "The APKs' certificate ($watch_cert) is not the one in the RELEASE_CERT_SHA256 variable."
+          fi
+          # Both APKs carry the version of the tag.
+          for apk in "$watch" "$phone"; do
+            badging="$("$tools/aapt2" dump badging "$apk" | head -n 1)"
+            case "$badging" in
+              *"versionCode='$VERSION_CODE' versionName='$VERSION_NAME'"*) ;;
+              *) fail "$apk does not carry version $VERSION_NAME ($VERSION_CODE): $badging" ;;
+            esac
+          done
+          echo "Signed by one certificate, SHA-256 $watch_cert, in both APKs; not the debug key; version $VERSION_NAME ($VERSION_CODE)."
+          {
+            echo "### Signing certificate"
+            echo "SHA-256: \`$watch_cert\`"
+            echo "Version: $VERSION_NAME (code $VERSION_CODE)"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Collect the files
+        run: |
+          set -eu
+          mkdir dist
+          cp app/build/outputs/apk/release/app-release.apk "dist/watch-app-$TAG.apk"
+          cp mobile/build/outputs/apk/release/mobile-release.apk "dist/phone-app-$TAG.apk"
+          # The lists are taken out of the APKs themselves: what is attached is what the apps show.
+          unzip -p dist/watch-app-"$TAG".apk assets/open_source_licences.txt > dist/licences-watch-app.txt
+          unzip -p dist/phone-app-"$TAG".apk assets/open_source_licences.txt > dist/licences-phone-app.txt
+          [ -s dist/licences-watch-app.txt ] && [ -s dist/licences-phone-app.txt ]
+          cd dist
+          sha256sum -- *.apk > SHA256SUMS
+          sha256sum --check SHA256SUMS
+          ls -l
+
+      # A signed statement, made by this workflow run, of which commit and workflow built these exact files.
+      # GitHub stores attestations only for public repositories (and paid plans): a private repository
+      # skips it, and the release says so. It starts by itself once the repository is public.
+      - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        if: ${{ !github.event.repository.private }}
+        with:
+          subject-checksums: dist/SHA256SUMS
+
+      - name: Create the draft release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PRIVATE_REPO: ${{ github.event.repository.private }}
+        run: |
+          set -eu
+          if gh release view "$TAG" > /dev/null 2>&1; then
+            echo "::error::A release for $TAG already exists. Delete it (and its draft) first if you mean to build it again."
+            exit 1
+          fi
+          gh release create "$TAG" --draft --verify-tag --title "$TAG" --generate-notes dist/*.apk dist/SHA256SUMS dist/licences-*.txt
+          echo "Draft release $TAG created. Read it, then publish it on GitHub." >> "$GITHUB_STEP_SUMMARY"
+          if [ "$PRIVATE_REPO" = "true" ]; then echo "No build attestation: GitHub keeps them only for public repositories." >> "$GITHUB_STEP_SUMMARY"; fi

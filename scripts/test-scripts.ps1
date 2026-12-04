@@ -1,0 +1,535 @@
+# Tests for install.ps1, uninstall.ps1, doctor.ps1 and scripts\common.ps1.
+#
+#   powershell -NoProfile -ExecutionPolicy Bypass -File scripts\test-scripts.ps1
+#   powershell -NoProfile -ExecutionPolicy Bypass -File scripts\test-scripts.ps1 -NodePath C:\path\to\node.exe
+#
+# Everything happens in a temporary folder: a bridge of its own on a free port, its own state folder, a
+# junction to a decoy folder. Your real bridge folder, firewall, scheduled tasks and WSL are never changed
+# (the firewall, task and WSL steps are only shown with -WhatIf). It refuses to run against port 8477.
+# -Only 'Settings file','Packages' runs just those groups (the install.ps1 and uninstall.ps1 groups depend on each other).
+# CUFF_TEST_PYTHON (optional): a python.exe whose packages the package check is tried against (read only).
+param([string]$NodePath = '', [string[]]$Only = @())
+
+$ErrorActionPreference = 'Stop'
+$Only = @($Only | ForEach-Object { $_ -split ',' } | Where-Object { $_ })  # -File passes a list as one comma-separated text
+$root = Split-Path $PSScriptRoot -Parent
+. (Join-Path $PSScriptRoot 'common.ps1')
+
+$script:pass = 0
+$script:failed = New-Object System.Collections.ArrayList
+$script:group = ''
+function Start-Group([string]$Name) { $script:group = $Name; if ($Only.Count -eq 0 -or $Only -contains $Name) { Write-Host $Name } }
+function Test-Case([string]$Name, [scriptblock]$Body) {
+    if ($Only.Count -gt 0 -and $Only -notcontains $script:group) { return }
+    try { & $Body; $script:pass++; Write-Host ('  ok   ' + $Name) }
+    catch { [void]$script:failed.Add($Name); Write-Host ('  FAIL ' + $Name) -ForegroundColor Red; Write-Host ('       ' + $_.Exception.Message) }
+}
+function Assert-That($Condition, [string]$Message = 'assertion failed') { if (-not $Condition) { throw $Message } }
+function Assert-Equal($Actual, $Expected, [string]$Message = '') { if ($Actual -ne $Expected) { throw ("expected '$Expected' but got '$Actual' " + $Message) } }
+
+$tmp = Join-Path $env:TEMP ('cw-test-' + [guid]::NewGuid().ToString('N').Substring(0, 8))
+New-Item -ItemType Directory -Path $tmp | Out-Null
+$node = Find-Node -Hint $NodePath
+if (-not $node) { throw 'Node.js not found: pass -NodePath' }
+$port = (& $node.Path -e "const s=require('net').createServer();s.listen(0,'127.0.0.1',()=>{console.log(s.address().port);s.close()})") -join ''
+if ([int]$port -eq 8477 -or [int]$port -lt 1024) { throw 'refusing to use port ' + $port }
+
+# A child PowerShell with the throwaway environment (never the real folder or port).
+function Invoke-Script {
+    param([string]$Script, [string[]]$Arguments, [string]$State)
+    $env:CUFF_STATE_DIR = $State
+    $env:CUFF_PORT = [string]$port
+    $env:CUFF_TRAY = '0'
+    $env:CLAUDE_CONFIG_DIR = Join-Path $tmp 'claude'
+    $env:CUFF_DESKTOP_DIR = Join-Path $tmp 'desktop'
+    $env:CUFF_HOST = '127.0.0.1'
+    return Invoke-Child -File (Join-Path $root $Script) -Arguments $Arguments
+}
+
+# Runs a script in a child PowerShell and collects its output through files (a bridge the script starts keeps running
+# and holds a pipe open, so a pipe would never end). Returns { Code; Text }.
+function Invoke-Child {
+    param([string]$File, [string[]]$Arguments)
+    $o = Join-Path $tmp ('out-' + [guid]::NewGuid().ToString('N') + '.txt')
+    $quoted = @($Arguments | ForEach-Object { if ($_ -match '\s') { '"' + $_ + '"' } else { $_ } })
+    $argList = @('-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', ('"' + $File + '"')) + $quoted
+    $ps = Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
+    $p = Start-Process -FilePath $ps -ArgumentList $argList -NoNewWindow -PassThru -RedirectStandardOutput $o -RedirectStandardError ($o + '.err')
+    $null = $p.Handle  # keeps the exit code readable
+    $p.WaitForExit()
+    $text = ''
+    foreach ($f in $o, ($o + '.err')) {
+        if (-not (Test-Path -LiteralPath $f)) { continue }
+        # A bridge the script started still holds the file open for writing: read it without asking for exclusive access.
+        $fs = New-Object IO.FileStream($f, [IO.FileMode]::Open, [IO.FileAccess]::Read, [IO.FileShare]::ReadWrite)
+        try { $text += (New-Object IO.StreamReader($fs)).ReadToEnd() } finally { $fs.Dispose() }
+    }
+    return [pscustomobject]@{ Code = $p.ExitCode; Text = $text }
+}
+
+Start-Group 'Scripts'
+Test-Case 'every script parses and is plain ASCII' {
+    foreach ($f in 'install.ps1', 'uninstall.ps1', 'doctor.ps1', 'scripts\common.ps1', 'scripts\test-scripts.ps1', 'bridge\start.ps1', 'bridge\pair.ps1') {
+        $path = Join-Path $root $f
+        $tokens = $null; $errors = $null
+        [void][Management.Automation.Language.Parser]::ParseFile($path, [ref]$tokens, [ref]$errors)
+        Assert-That ($errors.Count -eq 0) ($f + ': ' + ($errors | ForEach-Object { $_.Message }) -join '; ')
+        Assert-That (-not ([IO.File]::ReadAllText($path) -match '[^\x00-\x7F]')) ($f + ' has a non-ASCII character')
+    }
+}
+
+Start-Group 'Settings file'
+Test-Case 'config: only missing keys are added, existing values and unknown keys stay as they are' {
+    $dir = Join-Path $tmp 'cfg1'; New-Item -ItemType Directory $dir | Out-Null
+    [IO.File]::WriteAllText((Join-Path $dir 'config.json'), '{ "CUFF_HOST": "127.0.0.1", "mine": { "a": [1, 2] }, "CUFF_TOKEN": "keep-this-token-0123456789" }')
+    $c = Read-ConfigFile -StateDir $dir
+    $m = Get-MissingSettings -Config $c -Wanted ([ordered]@{ CUFF_HOST = '0.0.0.0'; CUFF_PORT = 9000 })
+    Assert-Equal ($m.Keys -join ',') 'CUFF_PORT'
+    Add-MissingSettings -Config $c -Missing $m
+    $after = Get-Content -Raw (Join-Path $dir 'config.json') | ConvertFrom-Json
+    Assert-Equal $after.CUFF_HOST '127.0.0.1'
+    Assert-Equal $after.CUFF_TOKEN 'keep-this-token-0123456789'
+    Assert-Equal $after.CUFF_PORT 9000
+    Assert-Equal $after.mine.a.Count 2
+    Assert-That ((Get-MissingSettings -Config (Read-ConfigFile -StateDir $dir) -Wanted ([ordered]@{ CUFF_PORT = 1 })).Count -eq 0) 'a second pass still wants to change something'
+}
+Test-Case 'config: a file with a byte-order mark is read; one that is not JSON is never written to' {
+    $dir = Join-Path $tmp 'cfg2'; New-Item -ItemType Directory $dir | Out-Null
+    [IO.File]::WriteAllText((Join-Path $dir 'config.json'), '{ "a": 1 }', (New-Object Text.UTF8Encoding $true))
+    Assert-That (Read-ConfigFile -StateDir $dir).Valid 'BOM file rejected'
+    $bad = Join-Path $tmp 'cfg3'; New-Item -ItemType Directory $bad | Out-Null
+    [IO.File]::WriteAllText((Join-Path $bad 'config.json'), '{ nope')
+    $c = Read-ConfigFile -StateDir $bad
+    Assert-That (-not $c.Valid) 'bad JSON accepted'
+    $threw = $false
+    try { Add-MissingSettings -Config $c -Missing ([ordered]@{ x = 1 }) } catch { $threw = $true }
+    Assert-That $threw 'wrote into an invalid file'
+    Assert-Equal ([IO.File]::ReadAllText((Join-Path $bad 'config.json'))) '{ nope'
+}
+Test-Case 'config: no file yet is created with just the new keys' {
+    $dir = Join-Path $tmp 'cfg4'; New-Item -ItemType Directory $dir | Out-Null
+    $c = Read-ConfigFile -StateDir $dir
+    Add-MissingSettings -Config $c -Missing ([ordered]@{ node = 'C:\n\node.exe' })
+    Assert-Equal ((Get-Content -Raw (Join-Path $dir 'config.json') | ConvertFrom-Json).node) 'C:\n\node.exe'
+    Assert-That (-not (Test-Path (Join-Path $dir 'config.json.tmp'))) 'a temporary file was left'
+}
+
+Start-Group 'The firewall rule'
+Test-Case 'the rule is Private only, TCP, the port, this program, LocalSubnet; the printed command says the same' {
+    $spec = Get-FirewallSpec -Port 8477 -Node 'C:\Program Files\nodejs\node.exe'
+    Assert-Equal $spec.Profile 'Private'; Assert-Equal $spec.RemoteAddress 'LocalSubnet'; Assert-Equal $spec.Protocol 'TCP'; Assert-Equal $spec.Direction 'Inbound'
+    $cmd = Format-FirewallCommand -Spec $spec
+    foreach ($want in "-Profile Private", "-Protocol TCP", "-LocalPort 8477", "-RemoteAddress LocalSubnet", "-Program 'C:\Program Files\nodejs\node.exe'", "-Direction Inbound") { Assert-That ($cmd.Contains($want)) ($want + ' missing from: ' + $cmd) }
+    Assert-That (-not $cmd.Contains('Any')) 'mentions Any'
+}
+Test-Case 'a rule counts as already right only when every field matches' {
+    $spec = Get-FirewallSpec -Port 8477 -Node 'C:\n\node.exe'
+    $good = [pscustomobject]@{ Rule = [pscustomobject]@{ Enabled = 'True'; Direction = 'Inbound'; Action = 'Allow'; Profile = 'Private' }; Program = 'c:\n\NODE.exe'; Protocol = 'TCP'; LocalPort = '8477'; RemoteAddress = 'LocalSubnet' }
+    Assert-That (Test-FirewallRuleMatches -Existing $good -Spec $spec) 'good rule rejected'
+    foreach ($change in @(@{ Profile = 'Private, Public' }, @{ Profile = 'Any' })) { $r = $good.Rule.PSObject.Copy(); $r.Profile = $change.Profile; Assert-That (-not (Test-FirewallRuleMatches -Existing ([pscustomobject]@{ Rule = $r; Program = $good.Program; Protocol = 'TCP'; LocalPort = '8477'; RemoteAddress = 'LocalSubnet' }) -Spec $spec)) 'wide profile accepted' }
+    foreach ($field in 'Program', 'Protocol', 'LocalPort', 'RemoteAddress') {
+        $copy = $good.PSObject.Copy(); $copy.$field = 'other'
+        Assert-That (-not (Test-FirewallRuleMatches -Existing $copy -Spec $spec)) ($field + ' change accepted')
+    }
+}
+
+Start-Group 'The home-network address'
+Test-Case 'private IPv4 addresses are told apart from public, link-local, carrier-grade and malformed ones' {
+    foreach ($a in '10.0.0.5', '172.16.0.1', '172.31.255.254', '192.168.1.20') { Assert-That (Test-PrivateIPv4 $a) ($a + ' rejected') }
+    foreach ($a in '8.8.4.4', '172.15.0.1', '172.32.0.1', '169.254.1.2', '100.64.0.1', '127.0.0.1', '192.169.1.1', '300.1.1.1', '192.168.1', '', 'fe80::1', '192.168.1.20.5') { Assert-That (-not (Test-PrivateIPv4 $a)) ($a + ' accepted') }
+}
+Test-Case 'one private address on a Private network with a gateway is chosen; anything unclear chooses nothing' {
+    $lan = [pscustomobject]@{ Address = '192.168.1.20'; Alias = 'Wi-Fi'; Category = 'Private'; HasGateway = $true }
+    Assert-Equal (Select-LanAddress -Candidates @($lan)) '192.168.1.20'
+    # the virtual switches of WSL and Hyper-V next to it: no gateway, so they are not candidates
+    $wsl = [pscustomobject]@{ Address = '172.30.208.1'; Alias = 'vEthernet (WSL)'; Category = 'Private'; HasGateway = $false }
+    Assert-Equal (Select-LanAddress -Candidates @($wsl, $lan)) '192.168.1.20'
+    # the same address listed twice is still one
+    Assert-Equal (Select-LanAddress -Candidates @($lan, $lan)) '192.168.1.20'
+    # two networks (Wi-Fi and a cable), a Public network, no gateway, a public address, a link-local one, nothing at all
+    $cable = [pscustomobject]@{ Address = '192.168.1.21'; Alias = 'Ethernet'; Category = 'Private'; HasGateway = $true }
+    Assert-That ($null -eq (Select-LanAddress -Candidates @($lan, $cable))) 'two networks gave an answer'
+    foreach ($bad in @(
+        [pscustomobject]@{ Address = '192.168.1.20'; Category = 'Public'; HasGateway = $true },
+        [pscustomobject]@{ Address = '192.168.1.20'; Category = 'DomainAuthenticated'; HasGateway = $true },
+        [pscustomobject]@{ Address = '192.168.1.20'; Category = 'Private'; HasGateway = $false },
+        [pscustomobject]@{ Address = '8.8.4.4'; Category = 'Private'; HasGateway = $true },
+        [pscustomobject]@{ Address = '169.254.9.9'; Category = 'Private'; HasGateway = $true })) {
+        Assert-That ($null -eq (Select-LanAddress -Candidates @($bad))) ('chose ' + $bad.Address + ' / ' + $bad.Category)
+    }
+    Assert-That ($null -eq (Select-LanAddress -Candidates @())) 'an empty list gave an answer'
+    Assert-That ($null -eq (Select-LanAddress -Candidates $null)) 'null gave an answer'
+}
+Test-Case 'reading this computer''s adapters changes nothing and gives addresses in the right shape' {
+    foreach ($c in @(Get-LanCandidates)) { Assert-That ($c.Address -match '^\d+\.\d+\.\d+\.\d+$') ('odd address ' + $c.Address); Assert-That ($c.HasGateway -is [bool]) 'HasGateway is not a bool' }
+}
+
+Start-Group 'Deleting only what is ours'
+Test-Case 'refuses a drive root, a profile folder, another folder than expected, wildcards, and nothing' {
+    foreach ($bad in @('C:\', $HOME, $env:SystemRoot, $env:TEMP, (Split-Path $HOME -Parent), 'C:\*', '')) {
+        $r = Test-SafeDeletePath -Path $bad -Expected $bad
+        Assert-That (-not $r.Ok) ('accepted "' + $bad + '"')
+    }
+    $a = Join-Path $tmp 'a'; $b = Join-Path $tmp 'b'
+    New-Item -ItemType Directory $a, $b | Out-Null
+    Assert-That (-not (Test-SafeDeletePath -Path $a -Expected $b).Ok) 'accepted a different folder than expected'
+    Assert-That (-not (Test-SafeDeletePath -Path (Join-Path $a '..\b') -Expected $a).Ok) 'accepted a .. path'
+    Assert-That (Test-SafeDeletePath -Path $a -Expected $a).Ok 'refused the expected folder'
+    Assert-That (-not (Test-SafeDeletePath -Path $a -Expected $a -MustContain 'pyvenv.cfg').Ok) 'accepted a folder without its marker'
+}
+Test-Case 'a link on the way down is refused; the folder behind it is untouched' {
+    $real = Join-Path $tmp 'real'; New-Item -ItemType Directory (Join-Path $real 'inner') | Out-Null
+    Set-Content (Join-Path $real 'inner\keep.txt') 'x'
+    $link = Join-Path $tmp 'link'; New-Item -ItemType Junction -Path $link -Target $real | Out-Null
+    $r = Test-SafeDeletePath -Path (Join-Path $link 'inner') -Expected (Join-Path $link 'inner')
+    Assert-That (-not $r.Ok) 'went through a junction'
+    Assert-That (-not (Test-SafeDeletePath -Path $link -Expected $link).Ok) 'accepted a junction as the folder'
+    [IO.Directory]::Delete($link)
+    Assert-That (Test-Path (Join-Path $real 'inner\keep.txt')) 'the target lost its file'
+}
+Test-Case 'a junction inside is removed as a link: what it points to survives' {
+    $victim = Join-Path $tmp 'projects'; New-Item -ItemType Directory $victim | Out-Null
+    Set-Content (Join-Path $victim 'chat.jsonl') 'precious'
+    $mine = Join-Path $tmp 'mine'; New-Item -ItemType Directory (Join-Path $mine 'accounts\second') -Force | Out-Null
+    Set-Content (Join-Path $mine 'token') 'x'
+    New-Item -ItemType Junction -Path (Join-Path $mine 'accounts\second\projects') -Target $victim | Out-Null
+    New-Item -ItemType Directory (Join-Path $mine 'accounts\third') -Force | Out-Null
+    New-Item -ItemType Junction -Path (Join-Path $mine 'accounts\third\projects') -Target $victim | Out-Null
+    Assert-Equal @(Find-Links -Path $mine).Count 2
+    $none = Join-Path $tmp 'no-links'; New-Item -ItemType Directory $none | Out-Null
+    Assert-Equal @(Find-Links -Path $none).Count 0
+    $said = Remove-OwnedFolder -Path $mine -Expected $mine
+    Assert-That (-not (Test-Path $mine)) 'the folder is still there'
+    Assert-That ((Get-Content (Join-Path $victim 'chat.jsonl')) -eq 'precious') 'the junction target was deleted through'
+    Assert-That (($said -join ' ') -match 'removed the link') 'no word about the link'
+}
+Test-Case 'Remove-OwnedFolder throws instead of deleting a folder that is not the expected one' {
+    $x = Join-Path $tmp 'x'; $y = Join-Path $tmp 'y'; New-Item -ItemType Directory $x, $y | Out-Null
+    $threw = $false
+    try { Remove-OwnedFolder -Path $x -Expected $y } catch { $threw = $true }
+    Assert-That $threw 'did not refuse'
+    Assert-That (Test-Path $x) 'deleted it anyway'
+}
+
+Start-Group 'Access to the folder'
+Test-Case 'icacls: the folder is limited to you and the system, still usable, and a token file in it is readable' {
+    $dir = Join-Path $tmp 'acl'; New-Item -ItemType Directory $dir | Out-Null
+    Set-Content (Join-Path $dir 'token') 'secret-not-shown'
+    Set-OwnerOnlyAcl -Path $dir
+    Assert-That (Test-OwnerOnlyAcl -Path $dir) 'not private afterwards'
+    $acl = Get-Acl $dir
+    Assert-That $acl.AreAccessRulesProtected 'still inherits'
+    Assert-That ((@(Get-AclOthers -Path (Join-Path $dir 'token')).Count) -eq 0) 'token not private'
+    Set-Content (Join-Path $dir 'later.txt') 'new files work'
+    Assert-That ((Get-Content (Join-Path $dir 'token')) -eq 'secret-not-shown') 'cannot read the token'
+    Assert-That ((@(Get-AclOthers -Path (Join-Path $dir 'later.txt')).Count) -eq 0) 'a file made later is not private'
+}
+Test-Case 'a folder open to Users is noticed, and fixed' {
+    $dir = Join-Path $tmp 'acl2'; New-Item -ItemType Directory $dir | Out-Null
+    & icacls.exe $dir /grant '*S-1-5-32-545:(OI)(CI)R' | Out-Null
+    Assert-That ((Get-AclOthers -Path $dir) -contains 'Users') 'did not notice Users'
+    Assert-That (-not (Test-OwnerOnlyAcl -Path $dir)) 'called it private'
+    Set-OwnerOnlyAcl -Path $dir
+    Assert-That (Test-OwnerOnlyAcl -Path $dir) 'not fixed'
+}
+
+Start-Group 'Packages'
+Test-Case 'pip: PyPI only, isolated, no prompts, wheels only; hashes required when the file has them' {
+    $a = Get-PipArguments -File 'r.txt' -Hashes $false
+    Assert-That ($a -contains '--isolated') 'not isolated'
+    Assert-That ($a -contains '--index-url' -and $a[$a.IndexOf('--index-url') + 1] -eq 'https://pypi.org/simple') 'not PyPI'
+    Assert-That (-not ($a -match 'extra-index|find-links|trusted-host')) 'extra source'
+    Assert-That ($a -contains '--only-binary=:all:') 'builds allowed'
+    Assert-That (-not ($a -contains '--require-hashes')) 'hashes required without hashes'
+    Assert-That ((Get-PipArguments -File 'r.txt' -Hashes $true) -contains '--require-hashes') 'hashes not required'
+}
+Test-Case 'a hash-locked requirements file is preferred, the plain pinned one is the fallback' {
+    $d = Join-Path $tmp 'stt'; New-Item -ItemType Directory $d | Out-Null
+    Set-Content (Join-Path $d 'requirements.txt') 'six==1.16.0'
+    Assert-That (-not (Get-RequirementsFile -SttDir $d).Hashes) 'plain file marked hashed'
+    Set-Content (Join-Path $d 'requirements-lock.txt') "six==1.16.0 \`n    --hash=sha256:aaaa"
+    $r = Get-RequirementsFile -SttDir $d
+    Assert-That ($r.Hashes -and (Split-Path $r.File -Leaf) -eq 'requirements-lock.txt') 'lock file not chosen'
+    Assert-Equal ((Get-PinnedPackages -File $r.File)['six']) '1.16.0'
+}
+if ($env:CUFF_TEST_PYTHON -and (Test-Path $env:CUFF_TEST_PYTHON)) {
+    Test-Case 'the installed-package check agrees with the real environment' {
+        $req = Join-Path $root 'bridge\stt\requirements.txt'
+        $r = Test-PinnedPackages -Python $env:CUFF_TEST_PYTHON -File $req
+        Write-Host ('       (CUFF_TEST_PYTHON matches the pinned file: ' + $r + ')')
+        $d = Join-Path $tmp 'req-wrong'; New-Item -ItemType Directory $d | Out-Null
+        Set-Content (Join-Path $d 'r.txt') 'numpy==0.0.1'
+        Assert-That (-not (Test-PinnedPackages -Python $env:CUFF_TEST_PYTHON -File (Join-Path $d 'r.txt'))) 'accepted a wrong version'
+    }
+}
+
+Start-Group 'start.ps1 -Stop and -Restart'
+# A stand-in for "some other program on the bridge's port": a Node process that only listens.
+function Get-FreePort { [int]((& $node.Path -e "const s=require('net').createServer();s.listen(0,'127.0.0.1',()=>{console.log(s.address().port);s.close()})") -join '') }
+function Start-Listener([int]$Port) {
+    $js = "require('net').createServer().listen($Port,'127.0.0.1');setInterval(function(){},1000)"
+    $p = Start-Process -FilePath $node.Path -ArgumentList ('-e "' + $js + '"') -PassThru -WindowStyle Hidden
+    for ($i = 0; $i -lt 40 -and -not (Test-Port -Port $Port); $i++) { Start-Sleep -Milliseconds 250 }
+    if (-not (Test-Port -Port $Port)) { Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue; throw "the stand-in listener did not start on port $Port" }
+    return $p
+}
+function Invoke-StartScript([string]$StateDir, [int]$Port, [string[]]$Arguments) {
+    $env:CUFF_STATE_DIR = $StateDir; $env:CUFF_PORT = [string]$Port; $env:CUFF_TRAY = '0'
+    return Invoke-Child -File (Join-Path $root 'bridge\start.ps1') -Arguments $Arguments
+}
+Test-Case 'another program on the port, with no bridge.pid, is left running by -Stop and by -Restart' {
+    $p2 = Get-FreePort; $s2 = Join-Path $tmp 'start-nopid'; New-Item -ItemType Directory $s2 | Out-Null
+    $l = Start-Listener $p2
+    try {
+        foreach ($flag in '-Stop', '-Restart') {
+            $r = Invoke-StartScript -StateDir $s2 -Port $p2 -Arguments @($flag)
+            Assert-Equal $r.Code 0 $r.Text
+            Assert-That (-not $l.HasExited) ($flag + ' ended a program that is not the bridge')
+            Assert-That ($r.Text.Contains('stop it yourself')) ($flag + ' said nothing: ' + $r.Text)
+        }
+        Assert-That (Test-Port -Port $p2) 'the program no longer listens'
+    } finally { Stop-Process -Id $l.Id -Force -ErrorAction SilentlyContinue }
+}
+Test-Case 'a bridge.pid that names another process than the one on the port ends neither' {
+    $p3 = Get-FreePort; $s3 = Join-Path $tmp 'start-otherpid'; New-Item -ItemType Directory $s3 | Out-Null
+    $l = Start-Listener $p3
+    $bystander = Start-Process -FilePath $node.Path -ArgumentList '-e "setInterval(function(){},1000)"' -PassThru -WindowStyle Hidden
+    try {
+        [IO.File]::WriteAllText((Join-Path $s3 'bridge.pid'), [string]$bystander.Id)
+        $r = Invoke-StartScript -StateDir $s3 -Port $p3 -Arguments @('-Stop')
+        Assert-That (-not $l.HasExited) 'ended the program on the port'
+        Assert-That (-not $bystander.HasExited) 'ended the process bridge.pid named'
+        Assert-That ($r.Text.Contains('left alone')) $r.Text
+    } finally { Stop-Process -Id $l.Id, $bystander.Id -Force -ErrorAction SilentlyContinue }
+}
+Test-Case 'the process bridge.pid names, when it is what listens on the port, is stopped and bridge.pid goes' {
+    $p4 = Get-FreePort; $s4 = Join-Path $tmp 'start-ownpid'; New-Item -ItemType Directory $s4 | Out-Null
+    $l = Start-Listener $p4
+    try {
+        [IO.File]::WriteAllText((Join-Path $s4 'bridge.pid'), [string]$l.Id)
+        $r = Invoke-StartScript -StateDir $s4 -Port $p4 -Arguments @('-Stop')
+        Assert-Equal $r.Code 0 $r.Text
+        Assert-That ($r.Text.Contains('Stopped the bridge')) $r.Text
+        Assert-That (-not (Test-Port -Port $p4)) 'still listening'
+        Assert-That (-not (Test-Path (Join-Path $s4 'bridge.pid'))) 'bridge.pid was left behind'
+    } finally { Stop-Process -Id $l.Id -Force -ErrorAction SilentlyContinue }
+}
+Test-Case 'nothing on the port: -Stop says so and changes nothing' {
+    $p5 = Get-FreePort; $s5 = Join-Path $tmp 'start-none'; New-Item -ItemType Directory $s5 | Out-Null
+    $r = Invoke-StartScript -StateDir $s5 -Port $p5 -Arguments @('-Stop')
+    Assert-Equal $r.Code 0 $r.Text
+    Assert-That ($r.Text.Contains('was not running')) $r.Text
+}
+
+Start-Group 'pair.ps1'
+Test-Case 'the token and the port come from the bridge folder it is told about, not from fixed places' {
+    $d = Join-Path $tmp 'pair'; $bin = Join-Path $d 'bin'; $st = Join-Path $d 'state'
+    New-Item -ItemType Directory $bin, $st | Out-Null
+    [IO.File]::WriteAllText((Join-Path $st 'token'), 'pair-test-token-0123456789abcdef')
+    [IO.File]::WriteAllText((Join-Path $st 'config.json'), '{ "CUFF_PORT": 9123 }')
+    # A stand-in for adb: one watch, and every other call is written to a file.
+    $nl = [Environment]::NewLine
+    [IO.File]::WriteAllText((Join-Path $bin 'adb.cmd'), ('@echo off' + $nl + 'if "%1"=="devices" (echo List of devices attached& echo W1' + "`t" + 'device& exit /b 0)' + $nl + 'if "%4"=="getprop" (echo watch& exit /b 0)' + $nl + 'echo %*>>"%CUFF_ADB_LOG%"' + $nl))
+    $log = Join-Path $d 'adb.log'
+    $savedPath = $env:PATH
+    try {
+        $env:PATH = $bin + ';' + $env:PATH
+        $env:CUFF_ADB_LOG = $log
+        $env:CUFF_STATE_DIR = $st
+        Remove-Item Env:CUFF_PORT -ErrorAction SilentlyContinue
+        $r = Invoke-Child -File (Join-Path $root 'bridge\pair.ps1') -Arguments @('-PairOnly')
+        $url = Invoke-Child -File (Join-Path $root 'bridge\pair.ps1') -Arguments @('-PairOnly', '-Url', 'http://192.0.2.7:9999')
+    } finally { $env:PATH = $savedPath; Remove-Item Env:CUFF_ADB_LOG -ErrorAction SilentlyContinue }
+    $said = if (Test-Path $log) { Get-Content -Raw $log } else { '' }
+    Assert-That ($said.Contains('pair-test-token-0123456789abcdef')) ('the token of the named folder was not sent: ' + $r.Text + $said)
+    Assert-That ($said.Contains('http://192.0.2.7:9999')) ('-Url was not used: ' + $url.Text)
+    # The guessed address needs a default route, which a build machine may not have.
+    if ($r.Code -eq 0) { Assert-That ($said -match 'url http://[0-9.]+:9123 ') ('the port in config.json was not used: ' + $said) }
+}
+
+Start-Group 'install.ps1'
+$state = Join-Path $tmp 'state'
+New-Item -ItemType Directory (Join-Path $tmp 'claude\projects'), (Join-Path $tmp 'desktop') -Force | Out-Null
+$common = @('-NodePath', $node.Path, '-Port', [string]$port, '-NoBrowser')
+Test-Case '-WhatIf shows the steps and creates nothing' {
+    $r = Invoke-Script -Script 'install.ps1' -Arguments ($common + '-WhatIf', '-Lan', '-StateDir', $state) -State $state
+    Assert-Equal $r.Code 0 $r.Text
+    Assert-That (-not (Test-Path $state)) 'created the folder'
+    foreach ($want in 'Create the bridge folder', 'Save settings in config.json', 'firewall rule', '-RemoteAddress LocalSubnet', 'plain HTTP', 'Nothing was changed') { Assert-That ($r.Text.Contains($want)) ('missing: ' + $want + "`n" + $r.Text) }
+}
+Test-Case 'a missing prerequisite stops with the publisher link and installs nothing' {
+    $ErrorActionPreference = 'Continue'
+    $emptyBin = Join-Path $tmp 'nobin'; New-Item -ItemType Directory $emptyBin | Out-Null
+    $savedPath = $env:PATH
+    try {
+        $env:PATH = $emptyBin
+        $r = Invoke-Child -File (Join-Path $root 'install.ps1') -Arguments @('-WhatIf', '-StateDir', (Join-Path $tmp 'state-none'), '-NodePath', (Join-Path $tmp 'no-such-node.exe'))
+        $out = $r.Text; $code = $r.Code
+    } finally { $env:PATH = $savedPath }
+    Assert-Equal $code 1 $out
+    foreach ($want in 'https://nodejs.org/en/download', 'https://claude.com/claude-code', 'https://git-scm.com/downloads', 'not installed for you') { Assert-That ($out.Contains($want)) ('missing: ' + $want + "`n" + $out) }
+    Assert-That (-not (Test-Path (Join-Path $tmp 'state-none'))) 'created a folder'
+}
+Test-Case 'first run: private folder, config, bridge started and identified; the token is never printed' {
+    $r = Invoke-Script -Script 'install.ps1' -Arguments ($common + '-Yes', '-StateDir', $state) -State $state
+    Assert-Equal $r.Code 0 $r.Text
+    Assert-That (Test-OwnerOnlyAcl -Path $state) 'folder not private'
+    Assert-That (Test-Path (Join-Path $state 'token')) 'no token'
+    Assert-That (Test-Port -Port $port) 'bridge not answering'
+    $token = (Get-Content (Join-Path $state 'token') -Raw).Trim()
+    $key = (Get-Content (Join-Path $state 'setup-key') -Raw).Trim()
+    Assert-That (-not $r.Text.Contains($token)) 'the token was printed'
+    Assert-That (-not $r.Text.Contains($key)) 'the setup key was printed'
+    Assert-That ($r.Text -match 'OK\s+identity: it is the Cuff Code bridge') ('no identity OK' + "`n" + $r.Text)
+    Assert-That (@(Get-AclOthers -Path (Join-Path $state 'token')).Count -eq 0) 'token not private'
+}
+Test-Case 'second run changes nothing and says so; the token and settings are as they were' {
+    $tokenBefore = (Get-Content (Join-Path $state 'token') -Raw)
+    $cfgBefore = (Get-Content (Join-Path $state 'config.json') -Raw)
+    $r = Invoke-Script -Script 'install.ps1' -Arguments ($common + '-Yes', '-StateDir', $state) -State $state
+    Assert-Equal $r.Code 0 $r.Text
+    Assert-That ($r.Text.Contains('Nothing needed changing')) ($r.Text)
+    Assert-Equal (Get-Content (Join-Path $state 'token') -Raw) $tokenBefore
+    Assert-Equal (Get-Content (Join-Path $state 'config.json') -Raw) $cfgBefore
+}
+Test-Case 'a setting you made is not overwritten (with -Lan the host stays 127.0.0.1 and the script says so)' {
+    $cfg = Get-Content (Join-Path $state 'config.json') -Raw | ConvertFrom-Json
+    Add-Member -InputObject $cfg -NotePropertyName CUFF_HOST -NotePropertyValue '127.0.0.1'
+    [IO.File]::WriteAllText((Join-Path $state 'config.json'), ($cfg | ConvertTo-Json))
+    $r = Invoke-Script -Script 'install.ps1' -Arguments ($common + '-Yes', '-WhatIf', '-Lan', '-StateDir', $state) -State $state
+    Assert-That ((Get-Content (Join-Path $state 'config.json') -Raw | ConvertFrom-Json).CUFF_HOST -eq '127.0.0.1') 'overwritten'
+    Assert-That ($r.Text.Contains('left as you set it') -or $r.Text.Contains('left as you have it')) $r.Text
+}
+
+Start-Group 'uninstall.ps1'
+Test-Case '-WhatIf lists every step and deletes nothing' {
+    $r = Invoke-Script -Script 'uninstall.ps1' -Arguments ('-WhatIf', '-StateDir', $state, '-RemoveState', '-DistroName', 'cw-test-no-such-distro', '-NodePath', $node.Path, '-KeepFirewallRule', '-KeepTask') -State $state
+    Assert-Equal $r.Code 0 $r.Text
+    foreach ($want in 'Stop the bridge', 'Delete the bridge folder', 'Nothing was changed') { Assert-That ($r.Text.Contains($want)) ('missing: ' + $want + "`n" + $r.Text) }
+    Assert-That (Test-Path (Join-Path $state 'token')) 'deleted in -WhatIf'
+    Assert-That (Test-Port -Port $port) 'stopped in -WhatIf'
+}
+Test-Case 'with -Yes alone nothing is deleted; with -RemoveState the folder goes, a link inside is only unlinked, the bridge is stopped' {
+    $victim = Join-Path $tmp 'claude-projects'; New-Item -ItemType Directory $victim | Out-Null
+    Set-Content (Join-Path $victim 'chat.jsonl') 'precious'
+    New-Item -ItemType Directory (Join-Path $state 'accounts\second') -Force | Out-Null
+    New-Item -ItemType Junction -Path (Join-Path $state 'accounts\second\projects') -Target $victim | Out-Null
+    $r1 = Invoke-Script -Script 'uninstall.ps1' -Arguments ('-Yes', '-StateDir', $state, '-DistroName', 'cw-test-no-such-distro', '-NodePath', $node.Path, '-KeepFirewallRule', '-KeepTask') -State $state
+    Assert-Equal $r1.Code 0 $r1.Text
+    Assert-That ($r1.Text.Contains('add -RemoveState')) $r1.Text
+    Assert-That (Test-Path (Join-Path $state 'token')) 'deleted without its switch'
+    Assert-That (-not (Test-Port -Port $port)) 'the bridge was not stopped'
+    $r2 = Invoke-Script -Script 'uninstall.ps1' -Arguments ('-Yes', '-RemoveState', '-StateDir', $state, '-DistroName', 'cw-test-no-such-distro', '-NodePath', $node.Path, '-KeepFirewallRule', '-KeepTask') -State $state
+    Assert-Equal $r2.Code 0 $r2.Text
+    Assert-That (-not (Test-Path $state)) 'the folder is still there'
+    Assert-That ((Get-Content (Join-Path $victim 'chat.jsonl')) -eq 'precious') 'the link target lost its file'
+    Assert-That ($r2.Text.Contains('removed the link')) $r2.Text
+}
+Test-Case 'a folder that does not look like the bridge''s is not deleted even when asked' {
+    $other = Join-Path $tmp 'documents'; New-Item -ItemType Directory $other | Out-Null
+    Set-Content (Join-Path $other 'thesis.txt') 'mine'
+    $r = Invoke-Script -Script 'uninstall.ps1' -Arguments ('-Yes', '-RemoveState', '-StateDir', $other, '-DistroName', 'cw-test-no-such-distro', '-NodePath', $node.Path, '-KeepFirewallRule', '-KeepTask') -State $other
+    Assert-That (Test-Path (Join-Path $other 'thesis.txt')) 'deleted a folder that is not ours'
+    Assert-That ($r.Text.Contains('does not look like')) $r.Text
+}
+
+Start-Group 'Before the rename (Claude Watch)'
+# These run the scripts with USERPROFILE pointing at a made-up home, so ~/.claude-watch and ~/.cuffcode
+# are folders in the throwaway folder, never the real ones.
+function New-FakeHome {
+    $h = Join-Path $tmp ('home-' + [guid]::NewGuid().ToString('N').Substring(0, 6))
+    New-Item -ItemType Directory $h | Out-Null
+    return $h
+}
+function Invoke-InFakeHome {
+    param([string]$FakeHome, [string]$Script, [string[]]$Arguments)
+    $saved = @{ USERPROFILE = $env:USERPROFILE; CUFF_STATE_DIR = $env:CUFF_STATE_DIR; CUFF_PORT = $env:CUFF_PORT }
+    try {
+        $env:USERPROFILE = $FakeHome
+        Remove-Item Env:CUFF_STATE_DIR -ErrorAction SilentlyContinue
+        $env:CUFF_PORT = [string]$port
+        return Invoke-Child -File (Join-Path $root $Script) -Arguments $Arguments
+    } finally {
+        $env:USERPROFILE = $saved.USERPROFILE
+        if ($null -ne $saved.CUFF_STATE_DIR) { $env:CUFF_STATE_DIR = $saved.CUFF_STATE_DIR }
+        if ($null -ne $saved.CUFF_PORT) { $env:CUFF_PORT = $saved.CUFF_PORT } else { Remove-Item Env:CUFF_PORT -ErrorAction SilentlyContinue }
+    }
+}
+Test-Case 'Get-LegacyState tells none, pending, linked and conflict apart' {
+    $h = New-FakeHome
+    Assert-Equal (Get-LegacyState -HomeDir $h).Status 'none'
+    New-Item -ItemType Directory (Join-Path $h '.claude-watch') | Out-Null
+    Assert-Equal (Get-LegacyState -HomeDir $h).Status 'pending'
+    New-Item -ItemType Directory (Join-Path $h '.cuffcode') | Out-Null
+    Assert-Equal (Get-LegacyState -HomeDir $h).Status 'conflict'
+    $h2 = New-FakeHome
+    New-Item -ItemType Directory (Join-Path $h2 '.cuffcode') | Out-Null
+    New-Item -ItemType Junction -Path (Join-Path $h2 '.claude-watch') -Target (Join-Path $h2 '.cuffcode') | Out-Null
+    Assert-Equal (Get-LegacyState -HomeDir $h2).Status 'linked'
+}
+Test-Case 'the notice names the command, and only appears for an old folder not yet moved' {
+    $h = New-FakeHome
+    Assert-That ($null -eq (Get-LegacyNotice -HomeDir $h)) 'a notice with nothing to move'
+    New-Item -ItemType Directory (Join-Path $h '.claude-watch') | Out-Null
+    $saved = $env:CUFF_STATE_DIR
+    Remove-Item Env:CUFF_STATE_DIR -ErrorAction SilentlyContinue
+    try {
+        $n = Get-LegacyNotice -HomeDir $h
+        Assert-That ($n -and $n.Contains('migrate-from-claude-watch.js') -and $n.Contains('Upgrading from Claude Watch')) ([string]$n)
+        Assert-That ($null -eq (Get-LegacyNotice -StateOverride (Join-Path $tmp 'mine') -HomeDir $h)) 'your own folder is yours'
+        $env:CUFF_STATE_DIR = (Join-Path $tmp 'mine')
+        Assert-That ($null -eq (Get-LegacyNotice -HomeDir $h)) 'CUFF_STATE_DIR is yours'
+    } finally {
+        if ($null -ne $saved) { $env:CUFF_STATE_DIR = $saved } else { Remove-Item Env:CUFF_STATE_DIR -ErrorAction SilentlyContinue }
+    }
+}
+Test-Case 'install.ps1 and start.ps1 will not start a fresh install beside the old folder' {
+    $h = New-FakeHome
+    New-Item -ItemType Directory (Join-Path $h '.claude-watch') | Out-Null
+    Set-Content (Join-Path $h '.claude-watch\token') ('a' * 32)
+    $r = Invoke-InFakeHome -FakeHome $h -Script 'install.ps1' -Arguments ('-Yes', '-WhatIf', '-NodePath', $node.Path)
+    Assert-Equal $r.Code 1 $r.Text
+    Assert-That ($r.Text.Contains('migrate-from-claude-watch.js')) $r.Text
+    $r = Invoke-InFakeHome -FakeHome $h -Script 'bridge\start.ps1' -Arguments @()
+    Assert-Equal $r.Code 1 $r.Text
+    Assert-That ($r.Text.Contains('migrate-from-claude-watch.js')) $r.Text
+    Assert-That (-not (Test-Path (Join-Path $h '.cuffcode'))) 'a fresh folder was made beside the old one'
+    Assert-That (-not (Test-Port -Port $port)) 'a bridge was started'
+}
+Test-Case 'uninstall.ps1 finds the old folder, and looks for the rule and task under the old names too' {
+    $h = New-FakeHome
+    New-Item -ItemType Directory (Join-Path $h '.claude-watch') | Out-Null
+    Set-Content (Join-Path $h '.claude-watch\token') ('a' * 32)
+    $r = Invoke-InFakeHome -FakeHome $h -Script 'uninstall.ps1' -Arguments ('-WhatIf', '-RemoveState', '-DistroName', 'cw-test-no-such-distro', '-NodePath', $node.Path)
+    Assert-Equal $r.Code 0 $r.Text
+    Assert-That ($r.Text.Contains('Found the folder from before the rename')) $r.Text
+    Assert-That ($r.Text.Contains('Claude Watch bridge (LAN)')) ('the old firewall rule name is not looked for' + "`n" + $r.Text)
+    Assert-That ($r.Text.Contains('Cuff Code bridge (LAN)')) $r.Text
+    Assert-That ($r.Text -match 'Claude Watch bridge"') ('the old task name is not looked for' + "`n" + $r.Text)
+    Assert-That ($r.Text.Contains('Delete the bridge folder')) $r.Text
+    Assert-That (Test-Path (Join-Path $h '.claude-watch\token')) 'deleted in -WhatIf'
+}
+Test-Case 'uninstall.ps1 of a migrated install removes the folder and then the link left at the old name' {
+    $h = New-FakeHome
+    New-Item -ItemType Directory (Join-Path $h '.cuffcode') | Out-Null
+    Set-Content (Join-Path $h '.cuffcode\token') ('a' * 32)
+    New-Item -ItemType Junction -Path (Join-Path $h '.claude-watch') -Target (Join-Path $h '.cuffcode') | Out-Null
+    $r = Invoke-InFakeHome -FakeHome $h -Script 'uninstall.ps1' -Arguments ('-Yes', '-RemoveState', '-KeepFirewallRule', '-KeepTask', '-DistroName', 'cw-test-no-such-distro', '-NodePath', $node.Path)
+    Assert-Equal $r.Code 0 $r.Text
+    Assert-That (-not (Test-Path (Join-Path $h '.cuffcode'))) ('the folder is still there' + "`n" + $r.Text)
+    Assert-That ($null -eq (Get-Item -LiteralPath (Join-Path $h '.claude-watch') -Force -ErrorAction SilentlyContinue)) ('the link is still there' + "`n" + $r.Text)
+    Assert-That ($r.Text.Contains('Removed the link')) $r.Text
+}
+
+# ---- tidy up (the throwaway bridge, if a test left it running) ----
+try {
+    $env:CUFF_STATE_DIR = $state; $env:CUFF_PORT = [string]$port
+    if (Test-Port -Port $port) { & $node.Path (Join-Path $root 'bridge\start.js') --stop | Out-Null }
+} catch { }
+Remove-Item Env:CUFF_STATE_DIR, Env:CUFF_PORT, Env:CUFF_HOST, Env:CLAUDE_CONFIG_DIR, Env:CUFF_DESKTOP_DIR -ErrorAction SilentlyContinue
+foreach ($l in (Find-Links -Path $tmp)) { try { if ([IO.Directory]::Exists($l)) { [IO.Directory]::Delete($l) } else { [IO.File]::Delete($l) } } catch { } }
+Remove-Item -LiteralPath $tmp -Recurse -Force -ErrorAction SilentlyContinue
+
+Write-Host ''
+Write-Host ($script:pass.ToString() + ' passed, ' + $script:failed.Count + ' failed.')
+if ($script:failed.Count -gt 0) { exit 1 }

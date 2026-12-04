@@ -1,0 +1,289 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Cuff Code setup</title>
+<style>
+  :root { --bg: #f2f5f7; --card: #fff; --text: #17202b; --muted: #556373; --line: #d6dee6; --accent: #0d7a6f; --on-accent: #fff; --ok: #2f7d4f; --warn: #a05a00; }
+  @media (prefers-color-scheme: dark) { :root { --bg: #1b2430; --card: #232f3f; --text: #e6ecf2; --muted: #9eadbd; --line: #34445a; --accent: #2bb3a3; --on-accent: #0f1720; --ok: #6cc28f; --warn: #e3a04a; } }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--text); font: 15px/1.45 system-ui, -apple-system, "Segoe UI", sans-serif; }
+  main { max-width: 760px; margin: 0 auto; padding: 24px 16px 64px; }
+  h1 { font-size: 22px; margin: 0 0 4px; }
+  h2 { font-size: 16px; margin: 0 0 12px; }
+  .sub { color: var(--muted); margin: 0 0 20px; }
+  section { background: var(--card); border: 1px solid var(--line); border-radius: 10px; padding: 16px; margin-bottom: 16px; }
+  .row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+  .acct { border-top: 1px solid var(--line); padding: 10px 0; display: flex; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
+  .acct:first-of-type { border-top: 0; }
+  .muted { color: var(--muted); font-size: 13px; }
+  code, input, select { font: 13px ui-monospace, Consolas, monospace; }
+  code { background: var(--bg); padding: 2px 5px; border-radius: 4px; word-break: break-all; }
+  input[type=text] { width: 100%; padding: 6px 8px; border: 1px solid var(--line); border-radius: 6px; background: var(--bg); color: var(--text); }
+  fieldset.cpus { border: 0; padding: 0; margin: 14px 0 0; min-width: 0; }
+  fieldset.cpus legend { padding: 0; font-weight: 600; font-size: 13px; margin-bottom: 4px; }
+  .cpus .grid { display: grid; grid-template-columns: repeat(8, 1fr); gap: 4px; margin: 6px 0; }
+  .cpus label.cpu { display: flex; align-items: center; gap: 4px; margin: 0; padding: 4px 6px; border: 1px solid var(--line); border-radius: 6px; font-weight: 400; font-size: 13px; cursor: pointer; }
+  .cpus .row { margin: 4px 0; }
+  @media (max-width: 520px) { .cpus .grid { grid-template-columns: repeat(4, 1fr); } }
+  label { display: block; margin: 10px 0 2px; font-weight: 600; font-size: 13px; }
+  button { font: inherit; padding: 6px 12px; border-radius: 6px; border: 1px solid var(--line); background: var(--bg); color: var(--text); cursor: pointer; }
+  button.primary { background: var(--accent); border-color: var(--accent); color: var(--on-accent); }
+  button:disabled { opacity: .5; cursor: default; }
+  .ok { color: var(--ok); } .warn { color: var(--warn); }
+  #qr svg { width: 240px; max-width: 100%; height: auto; display: block; border: 8px solid #fff; border-radius: 6px; }
+  details { margin-top: 12px; }
+  summary { cursor: pointer; font-weight: 600; font-size: 13px; }
+  #msg { position: sticky; top: 0; padding: 8px 12px; border-radius: 6px; background: var(--accent); color: var(--on-accent); display: none; margin-bottom: 12px; }
+</style>
+</head>
+<body>
+<main>
+  <div id="msg"></div>
+  <h1>Cuff Code setup</h1>
+  <p class="sub">The bridge on this computer. Changes to settings take effect after a restart.</p>
+
+  <section>
+    <h2>Checks</h2>
+    <div id="checks" class="muted">Loading…</div>
+  </section>
+
+  <section>
+    <h2>Accounts</h2>
+    <p class="muted">Each claude.ai account the bridge is signed in to, one folder each. Projects, chats and usage use their own account's login, so there is nothing to switch.</p>
+    <div id="accounts"></div>
+    <div class="row" style="margin-top:12px">
+      <input type="text" id="newName" placeholder="Name, e.g. work" style="max-width:180px">
+      <input type="text" id="newEmail" placeholder="The account's email" style="max-width:260px">
+      <button class="primary" id="add">Add account</button>
+    </div>
+    <p class="muted">Add account opens a window that signs in with <code>claude auth login</code>; finish in the browser, then press Refresh. The sign-in opens in a private window of your browser, so it asks which account to use.</p>
+    <button id="refresh">Refresh</button>
+  </section>
+
+  <section>
+    <h2>Pair the watch</h2>
+    <p class="muted">No adb needed. Install both apps, then on the phone open <strong>Cuff Code</strong>, tap <strong>Scan pairing code</strong> and point it at the code below. The phone passes the address and token on to the watch over the Wear OS link.</p>
+    <div id="pair"></div>
+  </section>
+
+  <section>
+    <h2>Settings</h2>
+    <p class="muted">Saved to <code>~/.cuffcode/config.json</code>. Empty means the default.</p>
+    <p class="muted" id="cpuNote"></p>
+    <div id="settings"></div>
+    <div class="row" style="margin-top:14px">
+      <button class="primary" id="save">Save</button>
+      <button id="restart">Restart the bridge</button>
+    </div>
+  </section>
+  <p class="muted" style="margin-top:24px">Cuff Code is unofficial: not affiliated with or endorsed by Anthropic.</p>
+</main>
+<script>
+const $ = (id) => document.getElementById(id);
+const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+let state = null;
+
+function say(text, ms = 4000) {
+  const m = $('msg'); m.textContent = text; m.style.display = 'block';
+  clearTimeout(say.t); say.t = setTimeout(() => { m.style.display = 'none'; }, ms);
+}
+async function call(path, body) {
+  const r = await fetch(path, body === undefined ? {} : { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Cuff-Setup': '1' }, body: JSON.stringify(body) });
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(j.error || 'Failed (' + r.status + ')');
+  return j;
+}
+
+let shown = null; // the pairing code on screen, while it is
+let pairUrl = '';
+async function showPair() {
+  try {
+    pairUrl = $('pairUrl').value.trim();
+    shown = await call('/setup/pairing?url=' + encodeURIComponent(pairUrl));
+    $('pairBox').style.display = 'block';
+    $('qr').innerHTML = shown.svg;
+    $('pairLink').textContent = shown.link;
+    clearTimeout(showPair.t);
+    showPair.t = setTimeout(hidePair, 120000);
+  } catch (e) { say(e.message, 8000); }
+}
+function hidePair() {
+  shown = null;
+  clearTimeout(showPair.t);
+  if ($('pairBox')) { $('pairBox').style.display = 'none'; $('qr').innerHTML = ''; $('pairLink').textContent = ''; }
+}
+
+function render() {
+  const s = state;
+  const lan = !['127.0.0.1', 'localhost', '::1'].includes(s.host);
+  const everywhere = ['0.0.0.0', '::', '0', ''].includes(s.host); // every network interface
+  $('checks').innerHTML = [
+    [s.accounts.length > 0, s.accounts.length ? 'Claude Code CLI signed in' : 'Claude Code CLI is not signed in: add an account below, or run claude auth login'],
+    [s.desktop, s.desktop ? 'Claude desktop app found' : 'Claude desktop app data not found (projects and its sessions won\'t show)'],
+    [lan, lan ? 'Reachable on your network (' + (s.host || '0.0.0.0') + ')' + (everywhere ? '' : ' and, for this page, the permission hook and the tray icon, on this computer (127.0.0.1)') :'Only reachable from this computer: set CUFF_HOST to this computer\'s address on your network (or 0.0.0.0) for the phone and watch'],
+    ...(everywhere ? [[false, 'The bridge listens on every network interface over plain HTTP, so the token is readable by anyone on those networks. Set CUFF_HOST to this computer\'s one home-network address (the bridge then also listens on 127.0.0.1, so this page keeps working), allow only the phone through the firewall, or reach the bridge through a TLS tunnel.']] : []),
+    [true, 'Node.js ' + s.node],
+  ].map(([ok, t]) => '<div class="' + (ok ? 'ok' : 'warn') + '">' + (ok ? '✓ ' : '! ') + esc(t) + '</div>').join('');
+
+  $('accounts').innerHTML = s.accounts.map((a) =>
+    '<div class="acct"><div><strong>' + esc(a.name) + '</strong> <span class="muted">' + esc(a.email) + '</span><br>'
+    + '<span class="muted">' + (a.weekly >= 0 ? a.weekly + '% of the week used · ' : '') + (a.desktop ? 'the desktop app\'s account now · ' : '') + '<code>' + esc(a.dir) + '</code></span>'
+    + (a.base ? '<br><span class="warn">only this computer\'s login has it, which follows the desktop app: add it below so it keeps working after the app switches</span>' : '') + '</div>'
+    + (a.base ? '' : '<div class="row"><button data-login="' + esc(a.dir) + '">Sign in again</button><button data-remove="' + esc(a.dir) + '">Remove</button></div>') + '</div>').join('')
+    + s.pending.filter((a) => !a.base).map((a) =>
+      '<div class="acct"><div><strong>' + esc(a.name) + '</strong> <span class="warn">'
+      + (a.same ? 'same login as ' + esc(a.same.of) + (a.same.email ? ' (' + esc(a.same.email) + ')' : '') + ', so it isn\'t used: sign this folder in to a different claude.ai account, or remove it' : 'not signed in') + '</span><br><span class="muted"><code>' + esc(a.dir) + '</code></span></div>'
+      + '<div class="row"><button class="primary" data-login="' + esc(a.dir) + '">Sign in</button>'
+      + '<button data-remove="' + esc(a.dir) + '">Remove</button></div></div>').join('')
+    + '<p class="muted">This computer\'s own Claude login (<code>~/.claude</code>) follows the desktop app'
+    + (s.desktopLogin ? ' and is on ' + esc(s.desktopLogin) + ' now' : '') + '. It isn\'t an account here: each account\'s chats run in its own folder (as background chats you also see in that account\'s apps), whichever account the desktop app is on. Every folder uses this computer\'s instructions, settings, plugins and skills.</p>';
+
+  const urls = s.ips.map((ip) => 'http://' + ip + ':' + s.port);
+  $('pair').innerHTML = (lan ? '' : '<p class="warn">The bridge is only reachable from this computer (see Checks): the phone cannot use this code until CUFF_HOST is 0.0.0.0, or you give the address of a tunnel that reaches it.</p>')
+    + '<label for="pairUrl">Address the phone reaches the bridge at</label>'
+    + '<input type="text" id="pairUrl" value="' + esc(pairUrl || urls[0] || '') + '" placeholder="http://192.168.1.20:' + s.port + '">'
+    + '<p class="muted">This computer: ' + (urls.map((u) => '<code class="pick" data-url="' + esc(u) + '" style="cursor:pointer">' + esc(u) + '</code>').join(' ') || 'no network address found')
+    + '. Use one the phone can reach, or your tunnel\'s URL.</p>'
+    + '<div class="row"><button class="primary" id="showPair">Show pairing code</button></div>'
+    + '<div id="pairBox" style="display:none">'
+    + '<p class="muted">Anyone who sees this code can use the bridge: it holds the token. It hides itself after two minutes.</p>'
+    + '<div id="qr"></div>'
+    + '<p class="muted">No camera? Copy the link, send it to the phone (a note to yourself works) and paste it into Cuff Code there, or open it on the phone.</p>'
+    + '<p><code id="pairLink"></code></p>'
+    + '<div class="row"><button id="copyLink">Copy link</button><button id="hidePair">Hide</button></div></div>'
+    + '<details><summary>With adb instead</summary>'
+    + '<p class="muted">With the watch on adb (USB or wireless debugging), this sends it the same address and token:</p>'
+    + '<p><code id="adb"></code></p>'
+    + '<div class="row"><button id="copy">Copy command</button></div></details>';
+  document.querySelectorAll('.pick').forEach((c) => { c.onclick = () => { $('pairUrl').value = c.dataset.url; pairUrl = c.dataset.url; if (shown) showPair(); }; });
+  $('pairUrl').onchange = () => { pairUrl = $('pairUrl').value.trim(); if (shown) showPair(); };
+  $('showPair').onclick = showPair;
+  $('hidePair').onclick = hidePair;
+  $('copyLink').onclick = () => navigator.clipboard.writeText(shown.link).then(() => say('Copied'), () => say('Could not copy: select the link and copy it'));
+  $('copy').onclick = async () => {
+    try { const p = await call('/setup/pairing?url=' + encodeURIComponent($('pairUrl').value.trim())); await navigator.clipboard.writeText(p.adb); say('Copied'); } catch (e) { say(e.message, 8000); }
+  };
+  $('adb').textContent = 'adb shell am start -n dev.cuffcode/.MainActivity --es url "' + ($('pairUrl').value.trim() || 'http://THIS-COMPUTER:' + s.port) + '" --es token "<the token: Copy command fills it in>"';
+  if (shown) { $('pairBox').style.display = 'block'; $('qr').innerHTML = shown.svg; $('pairLink').textContent = shown.link; }
+
+  // The two CPU lists are a grid of tick boxes, one per logical CPU; the list itself ("8-15",
+  // "2,5,9-11") is kept in a hidden field, which is what Save sends. All or none ticked: empty (all CPUs).
+  $('settings').innerHTML = s.settings.map((k) => {
+    const title = esc(k.label || k.key) + (k.label ? ' <span class="muted"><code>' + esc(k.key) + '</code></span>' : '');
+    const note = '<div class="muted">' + esc(k.help) + (k.env ? ' <span class="warn">Set in the environment, which wins over this file.</span>' : '') + '</div>';
+    if (!k.cpus) {
+      return '<label for="k_' + k.key + '">' + title + '</label>'
+        + '<input type="text" id="k_' + k.key + '" value="' + esc(k.value) + '" placeholder="' + esc(k.def || 'default') + '">' + note;
+    }
+    const n = s.cpus[k.cpus].count;
+    let boxes = '';
+    for (let i = 0; i < n; i++) boxes += '<label class="cpu"><input type="checkbox" data-cpu="' + i + '"> ' + i + '</label>';
+    return '<fieldset class="cpus" id="f_' + k.key + '"><legend>' + title + '</legend>'
+      + '<input type="hidden" id="k_' + k.key + '" value="' + esc(k.value) + '">'
+      + '<div class="grid">' + boxes + '</div>'
+      + '<div class="row"><button type="button" data-all>All</button><button type="button" data-none>None</button></div>'
+      + '<div class="muted" id="ci_' + k.key + '" role="status" aria-live="polite"></div>' + note + '</fieldset>';
+  }).join('');
+  const h = s.cpus.host, w = s.cpus.wsl;
+  $('cpuNote').innerHTML = 'This PC has <strong>' + h.count + ' logical CPU' + (h.count === 1 ? '' : 's') + '</strong> (0–' + (h.count - 1) + ').'
+    + ' The WSL VM (the read-aloud voice) has <strong>' + w.count + '</strong> (0–' + (w.count - 1) + '): ' + esc(w.note) + '. Tick the CPUs to use; all or none ticked means all CPUs.';
+  const compact = (list) => {
+    const out = [];
+    for (let i = 0; i < list.length;) {
+      let j = i;
+      while (j + 1 < list.length && list[j + 1] === list[j] + 1) j++;
+      out.push(j === i ? String(list[i]) : list[i] + '-' + list[j]);
+      i = j + 1;
+    }
+    return out.join(',');
+  };
+  // The CPUs a saved value ticks: those in it that this computer has (a malformed value ticks none).
+  const ticked = (value, n) => {
+    const set = new Set();
+    for (const part of String(value).replace(/\s+/g, '').split(',')) {
+      const m = /^(\d{1,6})(?:-(\d{1,6}))?$/.exec(part);
+      if (!m) return set;
+      for (let c = Number(m[1]); c <= Math.min(Number(m[2] === undefined ? m[1] : m[2]), n - 1); c++) set.add(c);
+    }
+    return set;
+  };
+  for (const k of s.settings) {
+    if (!k.cpus) continue;
+    const n = s.cpus[k.cpus].count;
+    const hidden = $('k_' + k.key), box = $('ci_' + k.key);
+    const checks = [...$('f_' + k.key).querySelectorAll('input[data-cpu]')];
+    const saved = String(k.value).trim();
+    const on = saved ? ticked(saved, n) : new Set(checks.map((_, i) => i)); // empty means all
+    checks.forEach((c, i) => { c.checked = on.has(i); });
+    let seq = 0;
+    const check = async () => {
+      const mine = ++seq;
+      const count = checks.filter((c) => c.checked).length;
+      try {
+        const r = await call('/setup/cpus?key=' + encodeURIComponent(k.key) + '&value=' + encodeURIComponent(hidden.value));
+        if (mine !== seq) return;
+        box.innerHTML = r.ok
+          ? '<span class="ok">' + (r.all ? (count === 0 ? 'None ticked: all ' + r.count + ' CPUs are used.' : 'All ' + r.count + ' CPUs.')
+            : 'Uses ' + esc(r.text) + ' (' + count + ' of ' + r.count + ').') + '</span>'
+          : '<span class="warn">' + esc(r.error) + ' Tick the CPUs to use.</span>';
+      } catch (e) { box.textContent = ''; }
+    };
+    const changed = () => {
+      const list = checks.map((c, i) => (c.checked ? i : -1)).filter((i) => i >= 0);
+      hidden.value = list.length === 0 || list.length === n ? '' : compact(list);
+      check();
+    };
+    checks.forEach((c) => c.addEventListener('change', changed));
+    $('f_' + k.key).querySelector('[data-all]').onclick = () => { checks.forEach((c) => { c.checked = true; }); changed(); };
+    $('f_' + k.key).querySelector('[data-none]').onclick = () => { checks.forEach((c) => { c.checked = false; }); changed(); };
+    check();
+  }
+
+  document.querySelectorAll('[data-login]').forEach((b) => {
+    b.onclick = () => {
+      const email = prompt("The account's email, to fill in on the sign-in page (optional):", '');
+      if (email === null) return;
+      act('/setup/account/login', { dir: b.dataset.login, email }, 'A sign-in window opened. Finish in the browser, then press Refresh.');
+    };
+  });
+  document.querySelectorAll('[data-remove]').forEach((b) => {
+    b.onclick = () => { if (confirm('Sign this account out and set its folder aside in ~/.cuffcode/removed-accounts?')) act('/setup/account/remove', { dir: b.dataset.remove }, 'Removed'); };
+  });
+}
+
+async function load() {
+  try { state = await call('/setup/state'); render(); } catch (e) { say(e.message, 8000); }
+}
+async function act(path, body, done) {
+  try {
+    const r = await call(path, body);
+    say(r.command ? 'Run this in a terminal: ' + r.command : done, r.command ? 20000 : 6000);
+    load();
+  } catch (e) { say(e.message, 8000); }
+}
+
+$('refresh').onclick = load;
+$('add').onclick = () => {
+  const name = $('newName').value.trim();
+  if (!name) return say('Give the account a name');
+  act('/setup/account/add', { name, email: $('newEmail').value.trim() }, 'A sign-in window opened. Finish in the browser, then press Refresh.');
+  $('newName').value = '';
+  $('newEmail').value = '';
+};
+$('save').onclick = () => {
+  const settings = {};
+  for (const k of state.settings) settings[k.key] = $('k_' + k.key).value;
+  act('/setup/settings', { settings }, 'Saved. Restart the bridge to use the new settings.');
+};
+$('restart').onclick = async () => {
+  if (!confirm('Restart the bridge? The watch loses it for a few seconds.')) return;
+  // The restarted bridge has a new setup key, so this page's sign-in ends with it: open the page
+  // again from the tray icon (or node bridge/start.js --setup) once the bridge is back.
+  try { await call('/setup/restart', {}); say('Restarting… open the setup page again from the tray icon in a few seconds.', 12000); } catch (e) { say(e.message, 8000); }
+};
+load();
+</script>
+</body>
+</html>
