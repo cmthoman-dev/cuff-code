@@ -21,6 +21,7 @@ const { askNote, coordinatorNote, foundAt } = require('./questions.js');
 const { createSetupGuard } = require('./setup-guard.js');
 const { withTelemetryOff } = require('./speech-env.js');
 const ttsUser = require('./tts-user.js');
+const { trustLike: trustLikeIn } = require('./trust.js');
 const listen = require('./listen.js');
 const pictureRules = require('./pictures.js');
 const { validEmail, noteText, noteId, cutSummary, installCrashGuard, inside } = require('./safe.js');
@@ -1378,30 +1379,10 @@ function rcDirFor(org) {
   const a = accountOf(org);
   return a ? a.dir : null;
 }
-// Each login keeps its own list of trusted folders, and a background chat won't start in a folder
-// its login hasn't trusted. A folder you trusted on this computer (in ~/.claude's list) is noted as
-// trusted in the account folder's list too; nothing else is.
+// A folder trusted on this computer (or inside one) is noted as trusted in the account folder too.
 function trustLike(dir, cwd) {
   if (!dir || dir === BASE_CONFIG || !cwd) return;
-  const norm = (p) => path.resolve(p).replace(/\\/g, '/').replace(/\/+$/, '').toLowerCase();
-  const want = norm(cwd);
-  const has = (j) => Object.entries((j && j.projects) || {}).some(([k, v]) => v && v.hasTrustDialogAccepted && norm(k) === want);
-  const baseFile = process.env.CLAUDE_CONFIG_DIR ? path.join(BASE_CONFIG, '.claude.json') : path.join(os.homedir(), '.claude.json');
-  let base;
-  try { base = JSON.parse(fs.readFileSync(baseFile, 'utf8')); } catch { return; }
-  if (!has(base)) return;
-  const file = path.join(dir, '.claude.json');
-  let j = {};
-  try { j = JSON.parse(fs.readFileSync(file, 'utf8')) || {}; } catch (e) { if (e.code !== 'ENOENT') return; }
-  if (has(j)) return;
-  j.projects = j.projects || {};
-  const key = path.resolve(cwd).replace(/\\/g, '/');
-  j.projects[key] = { ...(j.projects[key] || {}), hasTrustDialogAccepted: true };
-  try {
-    fs.writeFileSync(file + '.watch-tmp', JSON.stringify(j, null, 2));
-    fs.renameSync(file + '.watch-tmp', file);
-    console.log(`[${new Date().toISOString()}] ${path.basename(dir)} now trusts ${key}, as this computer's login does`);
-  } catch (e) { console.log('Could not note trust in ' + file + ': ' + e.message); }
+  trustLikeIn(dir, cwd, process.env.CLAUDE_CONFIG_DIR ? path.join(BASE_CONFIG, '.claude.json') : path.join(os.homedir(), '.claude.json'));
 }
 function accountLogin(acct) {
   try { return JSON.parse(fs.readFileSync(path.join(acct.dir, '.credentials.json'), 'utf8')).claudeAiOauth || null; } catch { return null; }
