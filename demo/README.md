@@ -23,10 +23,19 @@ kept, with the silence at both ends cut off; the style controls are `rate` 3 and
 `src/durations.json` holds each line's length in seconds. The Voices screen's pick list is a stand-in in `android/DemoFrames.kt`,
 in front of the guide's pretend bridge.
 
-Music: `music.py` synthesises it (the `.wav` files are not kept in git: `node render.js` makes the default if it is missing, or run `python music.py <name>`) (a soft pad on four slow chords, `public/music/bed.wav`; `python music.py alt` makes a sparser
-arpeggio, `alt.wav`). Nothing is sampled or downloaded, so no licence applies and the end card needs no credit. `MUSIC` at the top of
-`src/Demo.tsx` picks `'bed'`, `'alt'` or `null`. It sits low and drops further under every narrated line. No third-party track is
-included: a downloadable one whose licence could be checked at the source was not found.
+Music: nothing is kept in git (`public/music/*.wav` is ignored). `MUSIC` at the top of `src/Demo.tsx` picks the bed.
+
+- `music.py` synthesises beds (`python music.py <name>`; `node render.js` makes the default if it is missing): `bed` (the default), `alt`,
+  and `up1` to `up3`. Nothing is sampled, so no licence applies.
+- `node fetch-music.js` downloads four tracks by Kevin MacLeod from [incompetech.com](https://incompetech.com) and levels them to
+  -23 LUFS as `track-<name>.wav`: `track-loopster` (Loopster, funk, 108 BPM), `track-eternity` (Eternity, 100 BPM),
+  `track-groundwork` (Groundwork, 102 BPM) and `track-funky-chunk` (Funky Chunk, 115 BPM). The catalogue is
+  <https://incompetech.com/music/royalty-free/pieces.json> (each track's file is its title under `/music/royalty-free/mp3-royaltyfree/`).
+  Licence, from <https://incompetech.com/music/royalty-free/licenses/> and the site's `llms.txt`: Creative Commons Attribution 4.0
+  (<https://creativecommons.org/licenses/by/4.0/>), free for any use, commercial too, with this credit. When `MUSIC` is one of the
+  tracks the end card prints it, so use the clean render only with that credit:
+  `"<Title>" by Kevin MacLeod (incompetech.com), licensed under Creative Commons: By Attribution 4.0`.
+  (FreePD, the first choice, has closed.) Track volume is set higher in `Demo.tsx` because they are levelled; they are all longer than the video.
 
 `src/layout.ts` keeps each scene (footage, still or drawn diagram, caption, narration, and a note of what is on screen) in
 `SCENE_DEFS`; `FULL` lists the scenes of the full video, and `makeDemo(ids)` / `totalFor(ids)` (in `src/Demo.tsx`) build a shorter

@@ -13,7 +13,7 @@ const LINES = {
   g6: { text: "Follow every step on the tasks page.", ...G },
   g7: { text: "Plans and files come back as cards, easy to read at a glance.", ...G },
   g8: { text: "Rings around the edge show your usage.", ...G },
-  g8b: { text: "They track your week and your context. Some plans add a five-hour window.", ...G },
+  g8b: { text: "They track your week and your context. Some Claude Code plans come with a five-hour limit.", ...G },
   g9: { text: "Tap the badge for the numbers.", ...G },
   g9b: { text: "Then choose a model and an effort.", ...G },
   g10: { text: "Choose what the rings show. The tile on your watch face follows.", ...G },

@@ -213,7 +213,7 @@ class DemoFrames {
     @Test fun model() {
         begin("model", Screen.Home, Screen.Chat(GuideScreens.PROJECT, "s-trail", "Trail map offline mode", helpers = 2), ready = "Next step", fiveHour = 40)
         hold(8)
-        scroll(-1.5f, 170); hold(24)   // up the chat, rings around the edge, while the rings are explained
+        scroll(-1.5f, 200); hold(28)   // up the chat, rings around the edge, while the rings are explained
         val badge = androidx.compose.ui.test.hasContentDescription("Opus", substring = true) and hasClickAction()
         val root = compose.onRoot().fetchSemanticsNode().boundsInRoot
         val c = compose.onAllNodes(badge).fetchSemanticsNodes().first().boundsInRoot.center
