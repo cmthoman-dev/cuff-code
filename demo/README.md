@@ -40,7 +40,8 @@ Music: "Loopster" by Kevin MacLeod, from [incompetech.com](https://incompetech.c
 with the ffmpeg that comes with Remotion, and `node render.js` runs that if the file is missing. The track (about three minutes) is
 shorter than the video, so `music.js` loops it into `public/music/bed-loopster.wav`, as long as the video: it goes back 48 bars from
 where the track is playing the same phrase again, and it starts the track where its own ending will land on the video's last second.
-`Demo.tsx` fades it in and ducks it under each narrated line. After the render, `render.js` brings the whole sound to -16 LUFS.
+`Demo.tsx` fades it in and ducks it under each narrated line. After the render, `render.js` turns the whole sound up towards
+-16 LUFS, by one amount and no further than keeps its peaks under -1.5 dB.
 
 Licence, from <https://incompetech.com/music/royalty-free/licenses/> (and the site's `llms.txt`, which links the catalogue at
 <https://incompetech.com/music/royalty-free/pieces.json>): Creative Commons Attribution 4.0
