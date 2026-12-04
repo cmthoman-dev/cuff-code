@@ -29,7 +29,7 @@ class CuffThemeTest {
 
     @Test fun indigoIsTheDefaultAndNothingIsSavedYet() {
         assertSame(CuffThemes.INDIGO, CuffThemes.default)
-        assertEquals(listOf("Indigo", "Amber", "Mint"), CuffThemes.all.map { it.name })
+        assertEquals(listOf("Indigo", "Amber", "Mint", "Rose", "Mono"), CuffThemes.all.map { it.name })
         assertEquals("indigo", Settings(context).theme)
     }
 
@@ -42,6 +42,11 @@ class CuffThemeTest {
         assertEquals(androidx.compose.ui.graphics.Color(CuffThemes.AMBER.accent), CuffThemes.byId(kept).colors.primary)
         Settings(context).theme = "mint"
         assertSame(CuffThemes.MINT, CuffThemes.byId(Settings(context).theme))
+        Settings(context).theme = "rose"
+        assertSame(CuffThemes.ROSE, CuffThemes.byId(Settings(context).theme))
+        Settings(context).theme = "mono"
+        assertSame(CuffThemes.MONO, CuffThemes.byId(Settings(context).theme))
+        assertEquals(listOf("indigo", "amber", "mint", "rose", "mono"), CuffThemes.all.map { it.id })
     }
 
     @Test fun anUnknownSchemeIsTheDefault() {
@@ -72,6 +77,34 @@ class CuffThemeTest {
             assertTrue("$label: the rings' warning is not read as the accent", s.warn != s.accent && contrast(s.warn, s.accent) > 1.2)
             assertTrue("$label: the rings' alert shows on black", contrast(s.alert, 0xFF000000) >= 3.0)
         }
+    }
+
+    private fun hue(argb: Long): Double {
+        val hsv = FloatArray(3)
+        android.graphics.Color.colorToHSV(argb.toInt(), hsv)
+        return hsv[0].toDouble()
+    }
+
+    private fun saturation(argb: Long): Double {
+        val hsv = FloatArray(3)
+        android.graphics.Color.colorToHSV(argb.toInt(), hsv)
+        return hsv[1].toDouble()
+    }
+
+    /** The rings' warning and alert colours must tell apart from a coloured accent (a greyscale one has no hue to confuse). */
+    @Test fun theRingsWarningsAreNotTheAccentsHue() {
+        fun apart(a: Long, b: Long): Double = Math.abs(hue(a) - hue(b)).let { minOf(it, 360 - it) }
+        for (s in CuffThemes.all) {
+            if (saturation(s.accent) < 0.1) continue
+            assertTrue("${s.name}: the warning's hue is near the accent's", apart(s.warn, s.accent) >= 25)
+            assertTrue("${s.name}: the alert's hue is near the accent's", apart(s.alert, s.accent) >= 25)
+        }
+        // The greyscale scheme keeps the usual amber and red.
+        assertEquals(0xFFF5A524, CuffThemes.MONO.warn)
+        assertEquals(0xFFE5484D, CuffThemes.MONO.alert)
+        // Rose: gold and orange-red, not amber and red beside the pink, and told apart from each other.
+        assertTrue(contrast(CuffThemes.ROSE.warn, CuffThemes.ROSE.accent) > 1.3)
+        assertTrue(apart(CuffThemes.ROSE.warn, CuffThemes.ROSE.alert) >= 25)
     }
 
     @Test fun noSchemeUsesTheOldTealOrSlateOrAnthropicColours() {

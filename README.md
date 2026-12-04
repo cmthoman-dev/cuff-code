@@ -10,7 +10,7 @@ A Wear OS watch app, an Android phone app and a bridge on your computer let you 
 sessions from your wrist. Claude Code keeps running on the computer. The
 watch lists your projects and sessions, shows what Claude wrote, takes a reply by voice or keyboard, shows
 Claude's questions as options you tap, and lets you allow or deny a permission prompt. A tile shows your
-latest chats. The watch has three colour themes, chosen in Settings.
+latest chats. The watch has five colour themes, chosen in Settings.
 
 <p>
 <img src="docs/guide/annotated/home.png" width="220" alt="Home: your sessions on the watch">

@@ -64,7 +64,25 @@ object CuffThemes {
         onAccent = 0xFF04210F, surface = 0xFF232927,
     )
 
-    val all = listOf(INDIGO, AMBER, MINT)
+    /**
+     * Soft pink on deep plum. The rings warn in gold and turn orange-red at 90%, since the usual amber
+     * and red sit too near the pink.
+     */
+    val ROSE = CuffScheme(
+        id = "rose", name = "Rose",
+        accent = 0xFFFF8FB1, accentDeep = 0xFFD9648C, accentLight = 0xFFFFC2D6,
+        onAccent = 0xFF2E0B1A, surface = 0xFF2A1A24,
+        warn = 0xFFFFD23F, alert = 0xFFF2541B,
+    )
+
+    /** Off-white on graphite: greyscale, so the rings' usual amber and red stand out. */
+    val MONO = CuffScheme(
+        id = "mono", name = "Mono",
+        accent = 0xFFE6E6E6, accentDeep = 0xFFA3A3A3, accentLight = 0xFFFFFFFF,
+        onAccent = 0xFF121212, surface = 0xFF262626,
+    )
+
+    val all = listOf(INDIGO, AMBER, MINT, ROSE, MONO)
     val default = INDIGO
 
     /** The scheme with this [id], or the default for one that is not (or no longer) known. */

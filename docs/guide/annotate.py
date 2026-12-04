@@ -66,10 +66,14 @@ CALLOUTS = {
     "settings-10": [(240, 169)],
     "settings-11": [(240, 248), (240, 360)],
     "themes": [(240, 172), (240, 282), (240, 392)],
+    # The list scrolled to its end: Mint is the third of five, so the numbers go on from there.
+    "themes-2": [None, None, (240, 120), (330, 238), (240, 344)],
     # The same chat in each colour scheme: no callouts.
     "theme-indigo": [],
     "theme-amber": [],
     "theme-mint": [],
+    "theme-rose": [],
+    "theme-mono": [],
     "settings-12": [(240, 302)],
     "chat-question": [(240, 210), (240, 342), (240, 440)],
     "chat-plan": [(240, 300)],

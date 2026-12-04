@@ -640,6 +640,9 @@ class GuideScreens {
     @Test fun themeIndigo() = shot("theme-indigo", Screen.Home, chat, ready = "Next step", scroll = -20)
     @Test fun themeAmber() { CuffThemes.current = CuffThemes.AMBER; shot("theme-amber", Screen.Home, chat, ready = "Next step", scroll = -20) }
     @Test fun themeMint() { CuffThemes.current = CuffThemes.MINT; shot("theme-mint", Screen.Home, chat, ready = "Next step", scroll = -20) }
+    @Test fun themeRose() { CuffThemes.current = CuffThemes.ROSE; shot("theme-rose", Screen.Home, chat, ready = "Next step", scroll = -20) }
+    @Test fun themeMono() { CuffThemes.current = CuffThemes.MONO; shot("theme-mono", Screen.Home, chat, ready = "Next step", scroll = -20) }
+    @Test fun themesLower() = shot("themes-2", Screen.Home, Screen.Display, Screen.Themes, ready = "Mint", scroll = 5)
 
     /** The settings row names the scheme in use, and a tap in the picker picks one: kept, and drawn at once. */
     @Test fun pickingATheme() {
