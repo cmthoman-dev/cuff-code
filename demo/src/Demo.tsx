@@ -110,7 +110,7 @@ const Screen: React.FC<{ s: Scene; len: number; listenAt?: number }> = ({ s, len
   let src: string;
   if ('clip' in s) {
     // Past the end of its footage, a scene holds the last frame.
-    const n = Math.min(Math.max(f - (s.hold ?? 0), 0) + (s.from ?? 0), Math.min(s.footage.frames - (s.from ?? 0), s.trim ?? 1e9) + (s.from ?? 0) - 1);
+    const n = Math.min(Math.floor(Math.max(f - (s.hold ?? 0), 0) * (s.speed ?? 1)) + (s.from ?? 0), Math.min(s.footage.frames - (s.from ?? 0), s.trim ?? 1e9) + (s.from ?? 0) - 1);
     src = staticFile(`frames/${s.clip}/${String(n).padStart(4, '0')}.png`);
   } else {
     const still = [...(s as { stills: { screen: string; from: number }[] }).stills].reverse().find((x) => f >= x.from) ?? (s as { stills: { screen: string }[] }).stills[0];
