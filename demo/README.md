@@ -23,7 +23,7 @@ kept, with the silence at both ends cut off; the style controls are `rate` 3 and
 `src/durations.json` holds each line's length in seconds. The Voices screen's pick list is a stand-in in `android/DemoFrames.kt`,
 in front of the guide's pretend bridge.
 
-Music: `music.py` synthesises it (a soft pad on four slow chords, `public/music/bed.wav`; `python music.py alt` makes a sparser
+Music: `music.py` synthesises it (the `.wav` files are not kept in git: `node render.js` makes the default if it is missing, or run `python music.py <name>`) (a soft pad on four slow chords, `public/music/bed.wav`; `python music.py alt` makes a sparser
 arpeggio, `alt.wav`). Nothing is sampled or downloaded, so no licence applies and the end card needs no credit. `MUSIC` at the top of
 `src/Demo.tsx` picks `'bed'`, `'alt'` or `null`. It sits low and drops further under every narrated line. No third-party track is
 included: a downloadable one whose licence could be checked at the source was not found.

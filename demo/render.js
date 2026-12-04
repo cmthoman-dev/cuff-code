@@ -8,6 +8,7 @@ const fs = require('fs');
 const path = require('path');
 const dest = path.resolve(process.argv[2] || 'out');
 const run = (args) => execFileSync(process.platform === 'win32' ? 'npx.cmd' : 'npx', args, { stdio: 'inherit', cwd: __dirname, shell: process.platform === 'win32' });
+if (!fs.existsSync(path.join(__dirname, 'public', 'music', 'bed.wav'))) execFileSync('python', ['music.py'], { stdio: 'inherit', cwd: __dirname }); // the music is made, not kept
 execFileSync('node', ['copy-screens.js'], { stdio: 'inherit', cwd: __dirname });
 fs.mkdirSync(dest, { recursive: true });
 run(['remotion', 'render', 'src/index.ts', 'Demo', 'out/cuff-code-demo.mp4']);
