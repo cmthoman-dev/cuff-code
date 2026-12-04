@@ -6,7 +6,7 @@
 > trademarks of Anthropic, used here only to say what Cuff Code works with. You need your own Claude Code
 > and Anthropic account.
 
-Cuff Code puts your Claude Code sessions on your wrist. On a Wear OS watch you see your
+Cuff Code puts your Claude Code sessions on your wrist (it was called Claude Watch before version 2.0.0; if you are upgrading, see [Upgrading from Claude Watch](docs/SETUP.md#upgrading-from-claude-watch)). On a Wear OS watch you see your
 projects and sessions, read what Claude wrote, reply by voice or keyboard, answer its questions with
 a tap, and allow or deny permission prompts, while Claude Code keeps running on your own computer.
 
