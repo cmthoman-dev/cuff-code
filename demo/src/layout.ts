@@ -66,7 +66,7 @@ export const SCENE_DEFS: Record<string, Scene> = {
   tasks: { clip: 'tasks', footage: tasks, caption: 'Follow along on the tasks page', lines: [{ id: 'g6', at: 0 }], shows: 'Swipe to the tasks page and scroll its list' },
   plan: { clip: 'plan', footage: plan, caption: 'Plans and files, as cards', lines: [{ id: 'g7', at: 0 }], shows: 'A plan card in a chat, scrolled up' },
   usage: {
-    clip: 'model', footage: model, hold: 40, caption: 'Your usage, at a glance', sub: ['Weekly ring', 'Context ring', 'Five-hour limit'],
+    clip: 'model', footage: model, hold: 50, caption: 'Your usage, at a glance', sub: ['Weekly ring', 'Context ring', 'Five-hour limit'],
     lines: [{ id: 'g8', at: 40 }, { id: 'g8b' }, { id: 'g9', tap: 0 }, { id: 'g9b' }],
     shows: 'Chat scrolls up under the rings; tap the badge; model and effort lists; an effort is picked',
   },

@@ -6,15 +6,12 @@ import type { Diagram as DiagramKind, Scene, Tap } from './layout';
 export { FPS, FULL, SCENE_DEFS, layout, totalFor };
 export type { Scene };
 
-// Background music: one of the beds music.py makes ('bed', 'alt', 'up1' ... 'up3'), or a downloaded track ('track-loopster', 'track-eternity',
-// 'track-groundwork', 'track-funky-chunk'; `node fetch-music.js` gets them, README.md has their licence), or null for none.
-export const MUSIC: string | null = 'bed';
-const TRACK = MUSIC?.startsWith('track-') ?? false; // downloaded tracks are levelled to -23 LUFS, so they sit higher than the synthesised beds
-const MUSIC_LEVEL = TRACK ? 0.5 : 0.1; // under silence
-const MUSIC_DUCKED = TRACK ? 0.18 : 0.035; // under a narrated line
-// The licence asks for this credit when one of the tracks is used (Creative Commons Attribution 4.0).
-const TITLES: Record<string, string> = { 'track-loopster': 'Loopster', 'track-eternity': 'Eternity', 'track-groundwork': 'Groundwork', 'track-funky-chunk': 'Funky Chunk' };
-const CREDIT = MUSIC && TITLES[MUSIC] ? `Music: "${TITLES[MUSIC]}" by Kevin MacLeod (incompetech.com), licensed under Creative Commons: By Attribution 4.0 (creativecommons.org/licenses/by/4.0).` : '';
+// Background music: "Loopster" by Kevin MacLeod (incompetech.com, Creative Commons Attribution 4.0), fetched by `node fetch-music.js`
+// and levelled to -23 LUFS. Its licence asks for the credit the end card prints. Set MUSIC to null for none.
+export const MUSIC: string | null = 'track-loopster';
+const MUSIC_LEVEL = 0.5; // under silence
+const MUSIC_DUCKED = 0.18; // under a narrated line
+const CREDIT = '"Loopster" by Kevin MacLeod (incompetech.com), licensed under Creative Commons: By Attribution 4.0 (creativecommons.org/licenses/by/4.0)';
 
 // The Clay theme, the watch's default (app/src/main/java/dev/cuffcode/CuffTheme.kt).
 const C = { accent: '#D97757', light: '#F2B49C', surface: '#2A201C', bg: '#140E0B', text: '#F5EDE8', dim: '#B8A79E' };
@@ -204,7 +201,7 @@ const EndCard: React.FC = () => {
           Read-aloud voices: Tontaube (TontaubeV1.1, Tontaube Community Model License 1.0; Flash, Apache-2.0). Powered by TontaubeV1.
           Dictation: Whisper distil-small.en (MIT) with punct_cap_seg_en (Apache-2.0).
         </div>
-        {CREDIT && <div style={{ marginTop: 10 }}>{CREDIT}</div>}
+        {MUSIC && <div style={{ marginTop: 10 }}>Music: {CREDIT}.</div>}
         <div style={{ marginTop: 10 }}>
           We did not create these models. They run on your own computer, not on a server of ours. No telemetry. Bring your own Claude account.
         </div>

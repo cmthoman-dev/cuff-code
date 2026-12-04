@@ -1,10 +1,10 @@
-// Downloads the demo's candidate music tracks (Kevin MacLeod, incompetech.com, Creative Commons Attribution 4.0: see README.md)
+// Downloads the demo's music track (Kevin MacLeod, incompetech.com, Creative Commons Attribution 4.0: see README.md)
 // and levels each to -23 LUFS as public/music/track-<name>.wav, with the ffmpeg that comes with Remotion. The files are not kept in git.
 //   node fetch-music.js
 const { execFileSync } = require('child_process');
 const fs = require('fs');
 const path = require('path');
-const TRACKS = { loopster: 'Loopster', eternity: 'Eternity', groundwork: 'Groundwork', 'funky-chunk': 'Funky Chunk' };
+const TRACKS = { loopster: 'Loopster' };
 const ffmpeg = path.join(__dirname, 'node_modules', '@remotion', 'compositor-win32-x64-msvc', 'ffmpeg.exe');
 const dir = path.join(__dirname, 'public', 'music');
 fs.mkdirSync(dir, { recursive: true });

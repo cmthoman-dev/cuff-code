@@ -23,19 +23,16 @@ kept, with the silence at both ends cut off; the style controls are `rate` 3 and
 `src/durations.json` holds each line's length in seconds. The Voices screen's pick list is a stand-in in `android/DemoFrames.kt`,
 in front of the guide's pretend bridge.
 
-Music: nothing is kept in git (`public/music/*.wav` is ignored). `MUSIC` at the top of `src/Demo.tsx` picks the bed.
+Music: "Loopster" by Kevin MacLeod, from [incompetech.com](https://incompetech.com) (funk, 108 BPM). It is not kept in git
+(`public/music/*.wav` is ignored): `node fetch-music.js` downloads it and levels it to -23 LUFS as `public/music/track-loopster.wav`
+with the ffmpeg that comes with Remotion, and `node render.js` runs that if the file is missing. It is longer than the video; `Demo.tsx`
+fades it in and out and ducks it under each narrated line.
 
-- `music.py` synthesises beds (`python music.py <name>`; `node render.js` makes the default if it is missing): `bed` (the default), `alt`,
-  and `up1` to `up3`. Nothing is sampled, so no licence applies.
-- `node fetch-music.js` downloads four tracks by Kevin MacLeod from [incompetech.com](https://incompetech.com) and levels them to
-  -23 LUFS as `track-<name>.wav`: `track-loopster` (Loopster, funk, 108 BPM), `track-eternity` (Eternity, 100 BPM),
-  `track-groundwork` (Groundwork, 102 BPM) and `track-funky-chunk` (Funky Chunk, 115 BPM). The catalogue is
-  <https://incompetech.com/music/royalty-free/pieces.json> (each track's file is its title under `/music/royalty-free/mp3-royaltyfree/`).
-  Licence, from <https://incompetech.com/music/royalty-free/licenses/> and the site's `llms.txt`: Creative Commons Attribution 4.0
-  (<https://creativecommons.org/licenses/by/4.0/>), free for any use, commercial too, with this credit. When `MUSIC` is one of the
-  tracks the end card prints it, so use the clean render only with that credit:
-  `"<Title>" by Kevin MacLeod (incompetech.com), licensed under Creative Commons: By Attribution 4.0`.
-  (FreePD, the first choice, has closed.) Track volume is set higher in `Demo.tsx` because they are levelled; they are all longer than the video.
+Licence, from <https://incompetech.com/music/royalty-free/licenses/> (and the site's `llms.txt`, which links the catalogue at
+<https://incompetech.com/music/royalty-free/pieces.json>): Creative Commons Attribution 4.0
+(<https://creativecommons.org/licenses/by/4.0/>), free for any use, commercial too, with credit. The end card prints it:
+`"Loopster" by Kevin MacLeod (incompetech.com), licensed under Creative Commons: By Attribution 4.0`. Keep that credit wherever the video
+is shown. Set `MUSIC` in `src/Demo.tsx` to `null` for no music.
 
 `src/layout.ts` keeps each scene (footage, still or drawn diagram, caption, narration, and a note of what is on screen) in
 `SCENE_DEFS`; `FULL` lists the scenes of the full video, and `makeDemo(ids)` / `totalFor(ids)` (in `src/Demo.tsx`) build a shorter
