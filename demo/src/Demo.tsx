@@ -1,58 +1,68 @@
 import React from 'react';
-import {
-  AbsoluteFill, Audio, Img, Sequence, interpolate, spring, staticFile, useCurrentFrame, useVideoConfig, Easing,
-} from 'remotion';
+import { AbsoluteFill, Audio, Img, Sequence, interpolate, spring, staticFile, useCurrentFrame, useVideoConfig } from 'remotion';
 import durations from './durations.json';
+import browse from '../public/frames/browse.json';
+import chat from '../public/frames/chat.json';
+import answer from '../public/frames/answer.json';
+import working from '../public/frames/working.json';
+import voice from '../public/frames/voice.json';
+import themes from '../public/frames/themes.json';
 
 // The Clay theme, the watch's default (app/src/main/java/dev/cuffcode/CuffTheme.kt).
 const C = { accent: '#D97757', light: '#F2B49C', surface: '#2A201C', bg: '#140E0B', text: '#F5EDE8', dim: '#B8A79E' };
 const FONT = "'Segoe UI', 'Roboto', 'Helvetica Neue', Arial, sans-serif";
 
 export const FPS = 30;
-const LEAD = 12; // frames before a line starts
-const TAIL = 16; // frames after it ends
-const XFADE = 10; // frames screens overlap
+const CUT = 8; // frames two scenes overlap, fading one into the next
 
-type Tap = { x: number; y: number; at: number }; // in the 480 px screen, at a second into the line
-type Scene = { screen: string; caption: string; lines: string[]; tap?: Tap };
+type Tap = { frame: number; x: number; y: number }; // x, y in the 480 px screen
+type Footage = { frames: number; taps: Tap[] };
+type Line = { id: string; at: number }; // a narration line, starting at a frame of its scene
 
-// The story: the README's "build conversationally on the go", on the guide's made-up trail-map chats.
-// a* lines are read in the Flash voice, b* in the Natural voice: the switch happens on the Model screen.
+// Footage: the real watch app, recorded frame by frame by demo/android/DemoFrames.kt.
+// Stills: the guide's pictures, for dictation (it needs a microphone, so it isn't recorded).
+type Scene = { caption: string; lines: Line[] } & (
+  | { clip: string; footage: Footage }
+  | { stills: { screen: string; from: number }[]; taps: Tap[] }
+);
+
+// a* lines are read in the Flash voice, b* in the Natural voice: the switch comes with the tap on Arthur.
 const SCENES: Scene[] = [
-  { screen: 'home', caption: 'Claude Code, on your wrist.', lines: ['a1'] },
-  { screen: 'chat-top', caption: 'Catch up on any session', lines: ['a2'] },
-  { screen: 'dictation-listening', caption: 'Say what you want changed', lines: ['a3'] },
-  { screen: 'dictation-review', caption: 'Check it, then send', lines: ['a4'], tap: { x: 240, y: 254, at: 1.3 } },
-  { screen: 'chat-working', caption: 'Claude keeps working on your computer', lines: ['a5'] },
-  { screen: 'voices', caption: 'Replies, read aloud', lines: ['a6', 'b1'], tap: { x: 240, y: 210, at: 3.4 } },
-  { screen: 'chat-question', caption: 'It tells you when it needs you', lines: ['b2'] },
-  { screen: 'chat-cards', caption: 'Follow the plan, step by step', lines: ['b3'] },
-  { screen: 'chat-reply', caption: 'Hear the result', lines: ['b4'] },
-  { screen: 'themes', caption: 'Six colour themes', lines: ['b5'] },
+  { clip: 'browse', footage: browse, caption: 'Claude Code, on your wrist.', lines: [{ id: 'a1', at: 12 }] },
+  { clip: 'chat', footage: chat, caption: 'Catch up on any session', lines: [{ id: 'a2', at: 10 }] },
+  {
+    stills: [{ screen: 'dictation-listening', from: 0 }, { screen: 'dictation-review', from: 84 }],
+    taps: [{ frame: 132, x: 240, y: 254 }],
+    caption: 'Talk the change through', lines: [{ id: 'a3', at: 8 }, { id: 'a4', at: 92 }],
+  },
+  { clip: 'working', footage: working, caption: 'Claude keeps working on your computer', lines: [{ id: 'a5', at: 8 }] },
+  { clip: 'voice', footage: voice, caption: 'Replies, read aloud', lines: [{ id: 'a6', at: 30 }, { id: 'b1', at: 246 }] },
+  { clip: 'answer', footage: answer, caption: 'Answer its questions with a tap', lines: [{ id: 'b2', at: 14 }] },
+  { clip: 'themes', footage: themes, caption: 'Six colour themes', lines: [{ id: 'b5', at: 60 }] },
 ];
 const END_LINE = 'b6';
 
 const dur = (id: string) => Math.ceil((durations as Record<string, number>)[id] * FPS);
-const sceneLen = (s: Scene) => LEAD + s.lines.reduce((n, l) => n + dur(l) + 6, 0) + TAIL;
+const own = (s: Scene) => ('clip' in s ? s.footage.frames : 170);
+// A scene lasts as long as its footage, or until its last line has been said, whichever is longer.
+const sceneLen = (s: Scene) => Math.max(own(s), ...s.lines.map((l) => l.at + dur(l.id) + 14));
 
 const starts: number[] = [];
 let at = 0;
-for (const s of SCENES) { starts.push(at); at += sceneLen(s) - XFADE; }
+for (const s of SCENES) { starts.push(at); at += sceneLen(s) - CUT; }
 const END_START = at;
-const END_LEN = LEAD + dur(END_LINE) + 60;
+const END_LEN = 12 + dur(END_LINE) + 60;
 export const totalFrames = END_START + END_LEN;
 
 const WATCH = 640; // screen diameter on the canvas
 
 const Watch: React.FC<{ children: React.ReactNode }> = ({ children }) => (
   <div style={{ position: 'absolute', left: 260, top: (1080 - WATCH) / 2, width: WATCH, height: WATCH }}>
-    {/* bezel */}
     <div style={{
       position: 'absolute', inset: -34, borderRadius: '50%',
       background: 'radial-gradient(circle at 30% 25%, #5a5552, #2b2827 45%, #121110 100%)',
       boxShadow: '0 40px 90px rgba(0,0,0,0.65), inset 0 2px 3px rgba(255,255,255,0.25)',
     }} />
-    {/* crown */}
     <div style={{
       position: 'absolute', right: -58, top: WATCH / 2 - 42, width: 30, height: 84, borderRadius: 10,
       background: 'linear-gradient(90deg, #2b2827, #6a6460, #2b2827)',
@@ -65,54 +75,64 @@ const Watch: React.FC<{ children: React.ReactNode }> = ({ children }) => (
 
 const Screen: React.FC<{ s: Scene; len: number }> = ({ s, len }) => {
   const f = useCurrentFrame();
-  const opacity = interpolate(f, [0, XFADE, len - XFADE, len], [0, 1, 1, 0], { extrapolateLeft: 'clamp', extrapolateRight: 'clamp' });
-  const zoom = interpolate(f, [0, len], [1, 1.035], { easing: Easing.inOut(Easing.quad) });
+  const opacity = interpolate(f, [0, CUT, len - CUT, len], [0, 1, 1, 0], { extrapolateLeft: 'clamp', extrapolateRight: 'clamp' });
+  let src: string;
+  if ('clip' in s) {
+    // Past the end of its footage, a scene holds the last frame.
+    const n = Math.min(Math.max(f, 0), s.footage.frames - 1);
+    src = staticFile(`frames/${s.clip}/${String(n).padStart(4, '0')}.png`);
+  } else {
+    const still = [...s.stills].reverse().find((x) => f >= x.from) ?? s.stills[0];
+    src = staticFile(`screens/${still.screen}.png`);
+  }
+  const taps = 'clip' in s ? s.footage.taps : s.taps;
   const scale = WATCH / 480;
   return (
     <AbsoluteFill style={{ opacity }}>
-      <Img src={staticFile(`screens/${s.screen}.png`)} style={{ width: WATCH, height: WATCH, transform: `scale(${zoom})` }} />
-      {s.tap && <TapMark x={s.tap.x * scale} y={s.tap.y * scale} at={LEAD + Math.round(s.tap.at * FPS)} />}
+      <Img src={src} style={{ width: WATCH, height: WATCH }} />
+      {taps.map((t, i) => <TapMark key={i} x={t.x * scale} y={t.y * scale} at={t.frame} />)}
     </AbsoluteFill>
   );
 };
 
+/** A fingertip: it comes down where the tap lands, presses, and lifts away. */
 const TapMark: React.FC<{ x: number; y: number; at: number }> = ({ x, y, at }) => {
   const f = useCurrentFrame() - at;
-  if (f < 0 || f > 24) return null;
-  const r = interpolate(f, [0, 24], [18, 70]);
-  const o = interpolate(f, [0, 6, 24], [0, 0.85, 0]);
+  if (f < -6 || f > 16) return null;
+  const o = interpolate(f, [-6, 0, 6, 16], [0, 0.9, 0.9, 0], { extrapolateLeft: 'clamp', extrapolateRight: 'clamp' });
+  const r = interpolate(f, [-6, 0, 4, 16], [44, 30, 26, 40], { extrapolateLeft: 'clamp', extrapolateRight: 'clamp' });
   return <div style={{
     position: 'absolute', left: x - r, top: y - r, width: r * 2, height: r * 2, borderRadius: '50%',
-    background: `rgba(255,255,255,${o * 0.35})`, border: `3px solid rgba(255,255,255,${o})`,
+    background: `rgba(255,255,255,${o * 0.3})`, border: `3px solid rgba(255,255,255,${o})`,
   }} />;
 };
 
-const Caption: React.FC<{ text: string; len: number; index: number }> = ({ text, len, index }) => {
+const Caption: React.FC<{ text: string; len: number }> = ({ text, len }) => {
   const f = useCurrentFrame();
   const { fps } = useVideoConfig();
   const enter = spring({ frame: f - 4, fps, config: { damping: 200 } });
-  const leave = interpolate(f, [len - XFADE, len], [1, 0], { extrapolateLeft: 'clamp', extrapolateRight: 'clamp' });
+  const leave = interpolate(f, [len - CUT, len], [1, 0], { extrapolateLeft: 'clamp', extrapolateRight: 'clamp' });
   return (
     <div style={{
       position: 'absolute', left: 1060, top: 0, bottom: 0, width: 720, display: 'flex', flexDirection: 'column',
       justifyContent: 'center', opacity: enter * leave, transform: `translateY(${(1 - enter) * 30}px)`,
     }}>
-      <div style={{ color: C.accent, fontSize: 30, fontWeight: 600, letterSpacing: 2, marginBottom: 18 }}>
-        {String(index + 1).padStart(2, '0')}
-      </div>
       <div style={{ color: C.text, fontSize: 68, fontWeight: 650, lineHeight: 1.12 }}>{text}</div>
     </div>
   );
 };
 
+const switchAt = (() => {
+  const i = SCENES.findIndex((s) => s.lines.some((l) => l.id === 'b1'));
+  return starts[i] + SCENES[i].lines.find((l) => l.id === 'b1')!.at;
+})();
+
 const VoiceChip: React.FC = () => {
-  // Which voice is reading, so the switch mid-way is seen as well as heard.
+  // Which voice is reading, so the switch is seen as well as heard.
   const f = useCurrentFrame();
-  const v = SCENES.findIndex((s) => s.lines.includes('b1'));
-  const switchAt = starts[v] + LEAD + dur('a6') + 6;
+  if (f >= END_START) return null;
   const natural = f >= switchAt;
   const pop = natural ? spring({ frame: f - switchAt, fps: FPS, config: { damping: 12 } }) : 1;
-  if (f >= END_START) return null;
   return (
     <div style={{
       position: 'absolute', right: 80, top: 60, padding: '12px 26px', borderRadius: 40, fontSize: 26,
@@ -147,28 +167,23 @@ export const Demo: React.FC = () => (
   <AbsoluteFill style={{ background: `radial-gradient(circle at 30% 50%, #2e211b 0%, ${C.bg} 65%)`, fontFamily: FONT }}>
     <Watch>
       {SCENES.map((s, i) => (
-        <Sequence key={s.screen} from={starts[i]} durationInFrames={sceneLen(s)} layout="none">
+        <Sequence key={i} from={starts[i]} durationInFrames={sceneLen(s)} layout="none">
           <Screen s={s} len={sceneLen(s)} />
         </Sequence>
       ))}
     </Watch>
     {SCENES.map((s, i) => (
-      <Sequence key={'c' + s.screen} from={starts[i]} durationInFrames={sceneLen(s)}>
-        <Caption text={s.caption} len={sceneLen(s)} index={i} />
+      <Sequence key={'c' + i} from={starts[i]} durationInFrames={sceneLen(s)}>
+        <Caption text={s.caption} len={sceneLen(s)} />
       </Sequence>
     ))}
-    {SCENES.map((s, i) => {
-      let t = starts[i] + LEAD;
-      return s.lines.map((l) => {
-        const from = t;
-        t += dur(l) + 6;
-        return <Sequence key={l} from={from}><Audio src={staticFile(`voice/${l}.wav`)} /></Sequence>;
-      });
-    })}
+    {SCENES.flatMap((s, i) => s.lines.map((l) => (
+      <Sequence key={l.id} from={starts[i] + l.at}><Audio src={staticFile(`voice/${l.id}.wav`)} /></Sequence>
+    )))}
     <VoiceChip />
     <Sequence from={END_START} durationInFrames={END_LEN}>
       <EndCard />
-      <Sequence from={LEAD}><Audio src={staticFile(`voice/${END_LINE}.wav`)} /></Sequence>
+      <Sequence from={12}><Audio src={staticFile(`voice/${END_LINE}.wav`)} /></Sequence>
     </Sequence>
   </AbsoluteFill>
 );
