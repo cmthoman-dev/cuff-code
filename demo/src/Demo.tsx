@@ -17,41 +17,71 @@ const CUT = 8; // frames two scenes overlap, fading one into the next
 
 type Tap = { frame: number; x: number; y: number }; // x, y in the 480 px screen
 type Footage = { frames: number; taps: Tap[] };
-type Line = { id: string; at: number }; // a narration line, starting at a frame of its scene
+// A narration line: at a frame of its scene, or just after one of the footage's taps. It waits for the line before it to finish.
+type Line = { id: string; at?: number; tap?: number };
 
 // Footage: the real watch app, recorded frame by frame by demo/android/DemoFrames.kt.
 // Stills: the guide's pictures, for dictation (it needs a microphone, so it isn't recorded).
 type Scene = { caption: string; lines: Line[] } & (
   | { clip: string; footage: Footage }
-  | { stills: { screen: string; from: number }[]; taps: Tap[] }
+  | { stills: { screen: string; from: number }[]; taps: Tap[]; frames: number }
 );
 
-// a* lines are read in the Flash voice, b* in the Natural voice: the switch comes with the tap on Arthur.
-const SCENES: Scene[] = [
-  { clip: 'browse', footage: browse, caption: 'Claude Code, on your wrist.', lines: [{ id: 'a1', at: 12 }] },
-  { clip: 'chat', footage: chat, caption: 'Catch up on any session', lines: [{ id: 'a2', at: 10 }] },
-  {
-    stills: [{ screen: 'dictation-listening', from: 0 }, { screen: 'dictation-review', from: 84 }],
-    taps: [{ frame: 132, x: 240, y: 254 }],
-    caption: 'Talk the change through', lines: [{ id: 'a3', at: 8 }, { id: 'a4', at: 92 }],
-  },
-  { clip: 'working', footage: working, caption: 'Claude keeps working on your computer', lines: [{ id: 'a5', at: 8 }] },
-  { clip: 'voice', footage: voice, caption: 'Replies, read aloud', lines: [{ id: 'a6', at: 30 }, { id: 'b1', at: 246 }] },
-  { clip: 'answer', footage: answer, caption: 'Answer its questions with a tap', lines: [{ id: 'b2', at: 14 }] },
-  { clip: 'themes', footage: themes, caption: 'Six colour themes', lines: [{ id: 'b5', at: 60 }] },
-];
-const END_LINE = 'b6';
-
 const dur = (id: string) => Math.ceil((durations as Record<string, number>)[id] * FPS);
-const own = (s: Scene) => ('clip' in s ? s.footage.frames : 170);
-// A scene lasts as long as its footage, or until its last line has been said, whichever is longer.
-const sceneLen = (s: Scene) => Math.max(own(s), ...s.lines.map((l) => l.at + dur(l.id) + 14));
+const GAP = 5; // frames between one line and the next
 
+// Dictation, cut to the words: it starts listening, you speak (u1, a voice that isn't the narrator's), the review comes up, send.
+const D_SAY = 4 + dur('a3') + GAP;
+const D_REVIEW = D_SAY + dur('u1') + 8;
+const D_SEND = D_REVIEW + 4 + dur('a4') + 10;
+
+// a* lines are read in the Flash voice, the rest in Natural: the switch comes with the first voice picked (t1).
+// t1 to t3 are the voices introducing themselves as they are tapped; the narrator goes on in the last one (Daniel).
+const SCENES: Scene[] = [
+  { clip: 'browse', footage: browse, caption: 'Claude Code, on your wrist.', lines: [{ id: 'a1', at: 6 }] },
+  { clip: 'chat', footage: chat, caption: 'Catch up on any session', lines: [{ id: 'a2', at: 6 }] },
+  {
+    stills: [{ screen: 'dictation-starting', from: 0 }, { screen: 'dictation-listening', from: 8 }, { screen: 'dictation-review', from: D_REVIEW }],
+    taps: [{ frame: D_SEND, x: 240, y: 254 }], frames: D_SEND + 8,
+    caption: 'Talk the change through', lines: [{ id: 'a3', at: 4 }, { id: 'u1', at: D_SAY }, { id: 'a4', at: D_REVIEW + 4 }],
+  },
+  { clip: 'working', footage: working, caption: 'Claude keeps working on your computer', lines: [{ id: 'a5', at: 6 }] },
+  {
+    clip: 'voice', footage: voice, caption: 'Pick a voice and a style',
+    lines: [{ id: 'a6', at: 6 }, { id: 't1', tap: 0 }, { id: 't2', tap: 1 }, { id: 't3', tap: 2 }],
+  },
+  { clip: 'answer', footage: answer, caption: 'Answer its questions with a tap', lines: [{ id: 'b2', at: 6 }] },
+  { clip: 'themes', footage: themes, caption: 'Six colour themes', lines: [{ id: 'b3', at: 6 }] },
+];
+const END_LINE = 'b4';
+
+const own = (s: Scene) => ('clip' in s ? s.footage.frames : s.frames);
+
+// Where everything lands. Each scene lasts as long as its footage, or until its last line is said, whichever is longer;
+// lines never overlap, so a line waits for the one before it.
 const starts: number[] = [];
+const placed: { id: string; at: number }[][] = []; // per scene, a line's frame within the scene
+const lens: number[] = [];
 let at = 0;
-for (const s of SCENES) { starts.push(at); at += sceneLen(s) - CUT; }
-const END_START = at;
-const END_LEN = 12 + dur(END_LINE) + 60;
+let spoken = -GAP; // absolute frame the last line ends
+for (const s of SCENES) {
+  starts.push(at);
+  const taps = 'clip' in s ? s.footage.taps : s.taps;
+  const here: { id: string; at: number }[] = [];
+  for (const l of s.lines) {
+    const want = l.tap !== undefined ? taps[l.tap].frame + 4 : l.at!;
+    const when = Math.max(want, spoken + GAP - at);
+    here.push({ id: l.id, at: when });
+    spoken = at + when + dur(l.id);
+  }
+  placed.push(here);
+  const len = Math.max(own(s), ...here.map((l) => l.at + dur(l.id) + 10));
+  lens.push(len);
+  at += len - CUT;
+}
+const END_START = Math.max(at, spoken + GAP);
+const END_LINE_AT = 6;
+const END_LEN = END_LINE_AT + dur(END_LINE) + 24;
 export const totalFrames = END_START + END_LEN;
 
 const WATCH = 640; // screen diameter on the canvas
@@ -123,8 +153,8 @@ const Caption: React.FC<{ text: string; len: number }> = ({ text, len }) => {
 };
 
 const switchAt = (() => {
-  const i = SCENES.findIndex((s) => s.lines.some((l) => l.id === 'b1'));
-  return starts[i] + SCENES[i].lines.find((l) => l.id === 'b1')!.at;
+  const i = SCENES.findIndex((s) => s.lines.some((l) => l.id === 't1'));
+  return starts[i] + placed[i].find((l) => l.id === 't1')!.at;
 })();
 
 const VoiceChip: React.FC = () => {
@@ -167,23 +197,23 @@ export const Demo: React.FC = () => (
   <AbsoluteFill style={{ background: `radial-gradient(circle at 30% 50%, #2e211b 0%, ${C.bg} 65%)`, fontFamily: FONT }}>
     <Watch>
       {SCENES.map((s, i) => (
-        <Sequence key={i} from={starts[i]} durationInFrames={sceneLen(s)} layout="none">
-          <Screen s={s} len={sceneLen(s)} />
+        <Sequence key={i} from={starts[i]} durationInFrames={lens[i]} layout="none">
+          <Screen s={s} len={lens[i]} />
         </Sequence>
       ))}
     </Watch>
     {SCENES.map((s, i) => (
-      <Sequence key={'c' + i} from={starts[i]} durationInFrames={sceneLen(s)}>
-        <Caption text={s.caption} len={sceneLen(s)} />
+      <Sequence key={'c' + i} from={starts[i]} durationInFrames={lens[i]}>
+        <Caption text={s.caption} len={lens[i]} />
       </Sequence>
     ))}
-    {SCENES.flatMap((s, i) => s.lines.map((l) => (
+    {SCENES.flatMap((s, i) => placed[i].map((l) => (
       <Sequence key={l.id} from={starts[i] + l.at}><Audio src={staticFile(`voice/${l.id}.wav`)} /></Sequence>
     )))}
     <VoiceChip />
     <Sequence from={END_START} durationInFrames={END_LEN}>
       <EndCard />
-      <Sequence from={12}><Audio src={staticFile(`voice/${END_LINE}.wav`)} /></Sequence>
+      <Sequence from={END_LINE_AT}><Audio src={staticFile(`voice/${END_LINE}.wav`)} /></Sequence>
     </Sequence>
   </AbsoluteFill>
 );

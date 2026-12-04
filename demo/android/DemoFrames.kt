@@ -92,7 +92,7 @@ class DemoFrames {
 
     /**
      * Scrolls the list on screen by [screens] screen heights (positive: down the list) over [frames] frames,
-     * easing in and out as a finger's scroll and its glide do. (Injected swipes land all at once while the
+     * as a flick and its glide do: quick to start, slow to stop. (Injected swipes land all at once while the
      * test holds the clock, so the list would jump; a scroll by the list's own action moves a little each frame.)
      */
     private fun scroll(screens: Float, frames: Int = 24) {
@@ -104,7 +104,10 @@ class DemoFrames {
         var done = 0f
         for (i in 1..frames) {
             val t = i.toFloat() / frames
-            val eased = if (t < 0.5f) 2 * t * t else 1 - (-2 * t + 2).let { it * it } / 2
+            // A fling: a quick pick-up, then a long glide to a stop.
+            val glide = 1 - (1 - t) * (1 - t) * (1 - t)
+            val smooth = t * t * (3 - 2 * t)
+            val eased = 0.35f * smooth + 0.65f * glide
             val by = total * eased - done
             done += by
             compose.onNode(hasScrollAction() and SemanticsMatcher("node ${list.id}") { it.id == list.id })
@@ -113,16 +116,25 @@ class DemoFrames {
         }
     }
 
-    /** Scrolls until [label]'s button sits in the middle of the screen. */
+    /**
+     * Scrolls down (or up) to [label]'s button as one glide: a steady pace while it is far off, then slowing,
+     * as a flick does, until the button sits in the middle of the screen.
+     */
     private fun bringUp(label: String, exact: Boolean = false) {
         val button = hasText(label, substring = !exact) and hasClickAction()
-        repeat(30) {
-            val found = compose.onAllNodes(button).fetchSemanticsNodes().firstOrNull()
-            if (found == null) { scroll(0.25f, 8); return@repeat }
-            val root = compose.onRoot().fetchSemanticsNode().boundsInRoot
-            val at = (found.boundsInRoot.center.y - root.top) / root.height
-            if (at in 0.3f..0.7f) return
-            scroll((at - 0.5f) * 0.9f, 12)
+        val root = compose.onRoot().fetchSemanticsNode().boundsInRoot
+        val list = compose.onAllNodes(hasScrollAction()).fetchSemanticsNodes()
+            .lastOrNull { androidx.compose.ui.semantics.SemanticsProperties.VerticalScrollAxisRange in it.config && it.boundsInRoot.width > 0f && it.boundsInRoot.center.x in 0f..root.right } ?: error("$clip: nothing to scroll")
+        var i = 0
+        repeat(400) {
+            val found = compose.onAllNodes(button).fetchSemanticsNodes().firstOrNull { it.boundsInRoot.height > 0f }
+            val remaining = if (found == null) 9f * root.height else found.boundsInRoot.center.y - (root.top + root.height / 2)
+            if (found != null && kotlin.math.abs(remaining) < 3f) return
+            val pace = (remaining * 0.26f).coerceIn(-0.13f * root.height, 0.13f * root.height) * minOf(1f, ++i / 7f)
+            val by = if (kotlin.math.abs(pace) < 2f) kotlin.math.sign(remaining) * 2f else pace
+            compose.onNode(hasScrollAction() and SemanticsMatcher("node ${list.id}") { it.id == list.id })
+                .performSemanticsAction(SemanticsActions.ScrollBy) { it(0f, by) }
+            tick()
         }
         error("$clip: \"$label\" never came to the middle")
     }
@@ -142,63 +154,63 @@ class DemoFrames {
 
     @Test fun browse() {
         begin("browse", Screen.Home, ready = "Trailhead")
-        hold(24)
-        scroll(0.6f, 30); hold(20)
-        scroll(-0.6f, 26); hold(10)
+        hold(10)
+        bringUp("Trailhead"); hold(6)
         tap("Trailhead"); settle("release notes"); hold(30)
-        scroll(-0.5f, 30); hold(24)
         end()
     }
 
     @Test fun chat() {
         begin("chat", Screen.Home, Screen.Chat(GuideScreens.PROJECT, "s-trail", "Trail map offline mode", helpers = 2), ready = "Next step")
-        hold(20)
-        scroll(-0.7f, 34); hold(20)
-        scroll(-0.7f, 34); hold(20)
-        scroll(-0.7f, 34); hold(24)
-        scroll(2.1f, 50); hold(30)
+        hold(10)
+        scroll(-1.6f, 64); hold(24)
         end()
     }
 
     @Test fun answer() {
         begin("answer", Screen.Home, Screen.Chat(GuideScreens.PROJECT, "s-answer", "Trail page"), ready = "Which layout?")
-        hold(30)
+        hold(8)
         bringUp("Roomy", exact = true); hold(12)
-        tap("Roomy", exact = true); hold(20)
+        tap("Roomy", exact = true); hold(8)
         settle("Which extras?"); hold(10)
         bringUp("Map", exact = true); hold(10)
-        tap("Map", exact = true); hold(12)
-        bringUp("Photos", exact = true); hold(6)
-        tap("Photos", exact = true); hold(16)
+        tap("Map", exact = true); hold(10)
         bringUp("Send answer"); hold(10)
-        tap("Send answer"); hold(10)
-        settle("Answer sent"); hold(36)
+        tap("Send answer"); hold(4)
+        settle("Answer sent"); hold(22)
         end()
     }
 
     @Test fun working() {
         begin("working", Screen.Home, Screen.Chat(GuideScreens.PROJECT, "s-busy", "Fix the sync test"), ready = "working")
-        hold(110)
+        hold(75)
         end()
     }
 
+    /** A tour of the voices: a style, then another, then another voice (the bridge pretends to be on Natural). */
     @Test fun voice() {
+        GuideScreens.voiceList = listOf(
+            Triple("arthur", "Arthur", "agentic"), Triple("clara", "Clara", "agentic"), Triple("daniel", "Daniel", "agentic"),
+            Triple("eleanor", "Eleanor", "agentic"), Triple("hannah", "Hannah", "conversational"), Triple("nora", "Nora", "agentic"))
+        GuideScreens.voiceCurrent = "nora"; GuideScreens.voiceStyle = "conversational"
         begin("voice", Screen.Home, Screen.Display, Screen.Voices, ready = "Natural")
-        hold(20)
-        bringUp("Arthur", exact = true); hold(14)
-        tap("Arthur", exact = true); hold(40)
+        hold(46)
+        bringUp("Conversational"); hold(4)
+        tap("Conversational"); hold(96)   // "Hi, I'm Nora, speaking in the conversational style."
+        tap("Agentic"); hold(8)
+        bringUp("Daniel", exact = true); hold(6)        // (the scroll runs while the line before finishes)
+        tap("Daniel", exact = true); hold(30)           // "Or there's me: Daniel, in the agentic style..."
         end()
+        GuideScreens.voiceList = listOf(Triple("nora", "Nora", "conversational"), Triple("arthur", "Arthur", "agentic"), Triple("clara", "Clara", "agentic"))
     }
 
     @Test fun themes() {
         begin("themes", Screen.Home, Screen.Display, ready = "Theme")
-        hold(16)
-        tap("Theme"); settle("Amber"); hold(20)
-        tap("Indigo", exact = true); hold(30)
-        bringUp("Mint", exact = true); hold(8)
-        tap("Mint", exact = true); hold(30)
-        bringUp("Clay", exact = true); hold(8)
-        tap("Clay", exact = true); hold(30)
+        hold(10)
+        tap("Theme"); settle("Amber"); hold(10)
+        tap("Indigo", exact = true); hold(22)
+        bringUp("Mint", exact = true); hold(6)
+        tap("Mint", exact = true); hold(26)
         end()
     }
 

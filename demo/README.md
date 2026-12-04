@@ -13,9 +13,17 @@ with `-Pdemo`). Record it before rendering, from the repository's root:
 
 Each clip lands in `public/frames/<clip>/`, with `<clip>.json` (its length and where each tap is, for the
 fingertip drawn over it). Dictation needs a microphone, so it is shown with the guide's pictures, copied
-into `public/screens/` before each render. The narration in `public/voice/` was
-made with the app's own read-aloud voice: the `a*` lines in Flash, the `b*` lines in Natural, so the
-voice changes when another voice is picked. `src/durations.json` holds each line's length in seconds.
+into `public/screens/` before each render.
+
+The narration in `public/voice/` is made with the app's own read-aloud voice server by `voice.js`. The `a*`
+lines are in Flash (the first half, on the CPU). From the first voice picked on the Voices screen, the
+voices are Natural (on the graphics card): `t1` to `t3` are Nora (conversational), Nora (agentic) and Daniel
+(agentic) introducing themselves as they are tapped, and the `b*` lines go on in Daniel's voice. `u1` is
+the dictated request, in another Natural voice (Hannah, conversational). Natural lines use the style controls
+(`rate` 3 and `pitch_range` 4 of the server's `/controls`) and a fixed seed, so they come out the same each
+time. `src/durations.json` holds each line's length in seconds, and the scenes wait for one line to finish
+before the next. To make them again, set the voice to Flash (or Natural) in the app and run `node voice.js flash`
+(or `node voice.js natural`) while that server is up; then set the voice back.
 
 ```sh
 npm install
