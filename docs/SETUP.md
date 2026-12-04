@@ -6,8 +6,10 @@ Two ways: the **[quick start](#quick-start)** below, which uses the setup script
 under it, which do by hand what the scripts do. Both end the same way.
 
 ```
-Watch app ──Bluetooth──► phone relay ──home Wi-Fi, or the phone's tunnel home──► bridge ──► claude CLI
+Watch app → phone relay → bridge → claude CLI
 ```
+
+Bluetooth from the watch to the phone; home Wi-Fi, or the phone's tunnel home, from the phone to the bridge.
 
 ## Contents
 
