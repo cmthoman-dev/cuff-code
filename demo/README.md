@@ -16,13 +16,16 @@ fingertip drawn over it). Dictation needs a microphone, so it is shown with the 
 into `public/screens/` before each render.
 
 The narration in `public/voice/` is made by `voice.js` with the app's own read-aloud voice server, in the Natural voice
-(on the graphics card; set the voice to Natural, run `node voice.js`, then set it back). The story is told by Graham
-(`g*`, conversational) until the voice tour on the Voices screen; there Nora (`t1`, conversational) and Daniel (`t3`, agentic)
-introduce themselves as they are tapped, and Daniel goes on (`d*`). `u1` is the dictated request, in another voice (Hannah).
-Each line is made with two seeds and the briefer take is kept; the style controls are `rate` 3 and `pitch_range` 4 (of the
-server's `/controls`), temperature 0.9. `src/durations.json` holds each line's length in seconds; scenes place the lines
-so that they never overlap, and a line may run on into the next scene. The Voices screen's pick list is a stand-in in
-`android/DemoFrames.kt`, in front of the guide's pretend bridge.
+(on the graphics card: set the voice to Natural in the app, run `node voice.js`, then set it back). Keith (conversational) tells
+the story until the voice tour on the Voices screen; there Nora (conversational) and Daniel (agentic) introduce themselves as
+they are tapped, and Daniel goes on. The dictated request is Hannah. Each line is made with two seeds and the briefer take is
+kept; the style controls are `rate` 3 and `pitch_range` 4 (of the server's `/controls`), temperature 0.9.
+`src/durations.json` holds each line's length in seconds. The Voices screen's pick list is a stand-in in `android/DemoFrames.kt`,
+in front of the guide's pretend bridge.
+
+`src/Demo.tsx` keeps each scene (footage, still or drawn diagram, caption, narration) in `SCENE_DEFS`; `FULL` lists the scenes of the
+full video, and `makeDemo(ids)` / `totalFor(ids)` build a shorter cut from any list of them (register it in `src/Root.tsx`).
+Lines never overlap: a line waits for the one before it, and may run on into the next scene.
 
 ```sh
 npm install

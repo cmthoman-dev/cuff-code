@@ -12,6 +12,9 @@ import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.down
+import androidx.compose.ui.test.moveBy
+import androidx.compose.ui.test.up
 import androidx.test.core.app.ApplicationProvider
 import com.github.takahirom.roborazzi.captureRoboImage
 import java.io.File
@@ -47,7 +50,7 @@ class DemoFrames {
     private var frame = 0
     private val taps = JSONArray()
 
-    private fun begin(name: String, vararg screens: Screen, ready: String) {
+    private fun begin(name: String, vararg screens: Screen, ready: String, fiveHour: Int = -1) {
         clip = name; frame = 0
         File(out, clip).apply { deleteRecursively(); mkdirs() }
         val settings = Settings(context).apply {
@@ -56,8 +59,8 @@ class DemoFrames {
             viaPhone = false
         }
         CuffThemes.current = CuffThemes.default
-        Rings.passiveSec = 0; Rings.onUseSec = 0; Rings.weekly = 42; Rings.textWidth = 1; Rings.fiveHour = -1
-        GuideScreens.fiveHour = -1
+        Rings.passiveSec = 0; Rings.onUseSec = 0; Rings.weekly = 42; Rings.textWidth = 1; Rings.fiveHour = fiveHour
+        GuideScreens.fiveHour = fiveHour
         val stack = mutableStateListOf(*screens)
         compose.mainClock.autoAdvance = false
         GuideScreens.answers = java.util.concurrent.CountDownLatch(1)
@@ -120,7 +123,7 @@ class DemoFrames {
      * Scrolls down (or up) to [label]'s button as one glide: a steady pace while it is far off, then slowing,
      * as a flick does, until the button sits in the middle of the screen.
      */
-    private fun bringUp(label: String, exact: Boolean = false) {
+    private fun bringUp(label: String, exact: Boolean = false, up: Boolean = false, centre: Boolean = true) {
         val button = hasText(label, substring = !exact) and hasClickAction()
         val root = compose.onRoot().fetchSemanticsNode().boundsInRoot
         val list = compose.onAllNodes(hasScrollAction()).fetchSemanticsNodes()
@@ -128,8 +131,8 @@ class DemoFrames {
         var i = 0
         repeat(400) {
             val found = compose.onAllNodes(button).fetchSemanticsNodes().firstOrNull { it.boundsInRoot.height > 0f }
-            val remaining = if (found == null) 9f * root.height else found.boundsInRoot.center.y - (root.top + root.height / 2)
-            if (found != null && kotlin.math.abs(remaining) < 3f) return
+            val remaining = if (found == null) (if (up) -9f else 9f) * root.height else found.boundsInRoot.center.y - (root.top + root.height / 2)
+            if (found != null && (kotlin.math.abs(remaining) < 3f || (!centre && found.boundsInRoot.top >= root.top && found.boundsInRoot.bottom <= root.bottom))) return
             val pace = (remaining * 0.26f).coerceIn(-0.13f * root.height, 0.13f * root.height) * minOf(1f, ++i / 7f)
             val by = if (kotlin.math.abs(pace) < 2f) kotlin.math.sign(remaining) * 2f else pace
             compose.onNode(hasScrollAction() and SemanticsMatcher("node ${list.id}") { it.id == list.id })
@@ -137,6 +140,24 @@ class DemoFrames {
             tick()
         }
         error("$clip: \"$label\" never came to the middle")
+    }
+
+    /** A swipe across to the page beside this one (or back), a finger dragging frame by frame. */
+    private fun swipeSideways(frames: Int = 10, back: Boolean = false) {
+        val w = compose.onRoot().fetchSemanticsNode().boundsInRoot.width
+        val from = if (back) 0.15f else 0.85f
+        val dx = (if (back) 1 else -1) * w * 0.7f / frames
+        compose.onRoot().performTouchInput { down(Offset(w * from, height * 0.5f)) }
+        tick()
+        repeat(frames) { compose.onRoot().performTouchInput { moveBy(Offset(dx, 0f)) }; tick() }
+        compose.onRoot().performTouchInput { up() }
+        hold(14)
+    }
+
+    /** The Updates page lists chats the watch hasn't seen change. */
+    private fun seedSeen() {
+        context.getSharedPreferences("seen", android.content.Context.MODE_PRIVATE).edit().clear()
+            .putLong("_base", System.currentTimeMillis() - 2000 * 60_000L).putLong("s-icons", System.currentTimeMillis() - 100 * 60_000L).apply()
     }
 
     /** Taps what says [label] and notes where (in 480 px picture coordinates), for the video's tap mark. */
@@ -156,14 +177,69 @@ class DemoFrames {
         begin("browse", Screen.Home, ready = "Trailhead")
         hold(4)
         bringUp("Trailhead"); hold(2)
-        tap("Trailhead"); settle("release notes"); hold(10)
+        tap("Trailhead"); settle("release notes"); hold(20)
         end()
     }
 
-    @Test fun chat() {
-        begin("chat", Screen.Home, Screen.Chat(GuideScreens.PROJECT, "s-trail", "Trail map offline mode", helpers = 2), ready = "Next step")
-        hold(3)
-        scroll(-1.6f, 48); hold(6)
+    /** Starting a chat, or a Claude Code session in one of the computer's folders. */
+    @Test fun newchat() {
+        begin("newchat", Screen.Home, ready = "New chat")
+        hold(6)
+        tap("New chat"); settle("Account"); hold(16)
+        bringUp("Claude Code", exact = true); hold(4)
+        tap("Claude Code", exact = true); settle("trailhead-app"); hold(14)
+        tap("trailhead-app"); settle("New thread"); hold(28)
+        end()
+    }
+
+    /** What comes back: a plan and a file as cards. */
+    @Test fun plan() {
+        begin("plan", Screen.Home, Screen.Chat(GuideScreens.PROJECT, "s-plan", "Offline maps plan"), ready = "Plan")
+        hold(16)
+        scroll(-0.9f, 44); hold(30)
+        end()
+    }
+
+    /** The tasks page beside a chat. */
+    @Test fun tasks() {
+        begin("tasks", Screen.Home, Screen.Chat(GuideScreens.PROJECT, "s-trail", "Trail map offline mode", helpers = 2), ready = "Next step")
+        hold(8)
+        swipeSideways(); settle("Update the guide"); hold(22)
+        scroll(0.9f, 40); hold(22)
+        end()
+    }
+
+    /** Usage and the model: a chat's rings and the badge at its top, the badge's page, then Max. */
+    @Test fun model() {
+        begin("model", Screen.Home, Screen.Chat(GuideScreens.PROJECT, "s-trail", "Trail map offline mode", helpers = 2), ready = "Next step", fiveHour = 40)
+        hold(8)
+        scroll(-1.5f, 170); hold(24)   // up the chat, rings around the edge, while the rings are explained
+        val badge = androidx.compose.ui.test.hasContentDescription("Opus", substring = true) and hasClickAction()
+        val root = compose.onRoot().fetchSemanticsNode().boundsInRoot
+        val c = compose.onAllNodes(badge).fetchSemanticsNodes().first().boundsInRoot.center
+        taps.put(JSONObject().put("frame", frame).put("x", (c.x * 480f / root.width).toInt()).put("y", (c.y * 480f / root.width).toInt()))
+        hold(4); compose.onAllNodes(badge)[0].performClick(); tick()
+        settle("Context"); hold(40)
+        bringUp("Max", exact = true); hold(4)
+        tap("Max", exact = true); hold(30)
+        end()
+    }
+
+    /** The settings behind the rings (and the tile). */
+    @Test fun settings() {
+        begin("settings", Screen.Home, Screen.Display, ready = "Weekly usage ring")
+        hold(30)
+        scroll(0.9f, 40); hold(34)
+        end()
+    }
+
+    /** Two pages across from a chat: the Updates page, and what needs you on it. */
+    @Test fun updates() {
+        seedSeen()
+        begin("updates", Screen.Home, Screen.Chat(GuideScreens.PROJECT, "s-trail", "Trail map offline mode", helpers = 2), ready = "Next step")
+        hold(4)
+        swipeSideways(8); settle("Update the guide"); swipeSideways(8); settle("Pick a map style"); hold(30)
+        tap("Pick a map style"); settle("Needs your answer"); hold(24)
         end()
     }
 
@@ -177,13 +253,13 @@ class DemoFrames {
         tap("Map", exact = true); hold(2)
         bringUp("Send answer"); hold(2)
         tap("Send answer"); hold(4)
-        settle("Answer sent"); hold(12)
+        settle("Answer sent"); hold(24)
         end()
     }
 
     @Test fun working() {
         begin("working", Screen.Home, Screen.Chat(GuideScreens.PROJECT, "s-busy", "Fix the sync test"), ready = "working")
-        hold(50)
+        hold(66)
         end()
     }
 
@@ -207,9 +283,9 @@ class DemoFrames {
         begin("themes", Screen.Home, Screen.Display, ready = "Theme")
         hold(3)
         tap("Theme"); settle("Amber"); hold(3)
-        tap("Indigo", exact = true); hold(14)
+        tap("Indigo", exact = true); hold(22)
         bringUp("Mint", exact = true); hold(2)
-        tap("Mint", exact = true); hold(18)
+        tap("Mint", exact = true); hold(30)
         end()
     }
 

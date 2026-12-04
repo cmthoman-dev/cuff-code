@@ -1,23 +1,31 @@
 // Makes the narration with the app's read-aloud voice server (the bridge starts it; see ../docs/BRIDGE.md).
 const fs = require('fs');
 const path = require('path');
-// The narration, all in Natural (the graphics card). g* is the first narrator, d* the second (after the voice tour), u1 the
+// The narration, all in Natural (the graphics card). g* is the first narrator (Keith), d* the second (Daniel) (after the voice tour), u1 the
 // person dictating, t1 and t3 the voices introducing themselves as they are tapped (the second narrator is the last of them).
-const G = { voice: 'samples/Graham.mp3', tag: 'conversational' };
+const G = { voice: 'samples/Keith.mp3', tag: 'conversational' };
 const D = { voice: 'samples/Daniel.mp3', tag: 'agentic' };
 const LINES = {
   g1: { text: "Away from your desk? Claude Code is right on your wrist.", ...G },
-  g2: { text: "Open any chat, and you're caught up.", ...G },
-  g3: { text: "Say what's next.", ...G },
+  g2: { text: "Start a chat, or a Claude Code session in any folder.", ...G },
+  g3: { text: "Then just say what's next.", ...G },
   u1: { text: "Yes, go ahead and commit it, then push.", voice: 'samples/Hannah.mp3', tag: 'conversational' },
   g4: { text: "Claude takes it from there.", ...G },
   g5: { text: "It keeps working on your computer.", ...G },
-  g6: { text: "When it needs a decision, you answer with a tap.", ...G },
-  g7: { text: "Then hear the reply, in any voice you like.", ...G },
+  g6: { text: "Follow every step on the tasks page.", ...G },
+  g7: { text: "Plans and files come back as cards, easy to read at a glance.", ...G },
+  g8: { text: "Up top, rings track your usage: weekly, context and, where your plan has one, the five-hour window.", ...G },
+  g9: { text: "Tap the badge for the numbers, and to choose the model and effort.", ...G },
+  g10: { text: "Choose what the rings show, and the tile on your watch face follows.", ...G },
+  g11: { text: "When another chat needs you, it's waiting on Updates.", ...G },
+  g12: { text: "Answer with a tap, and it carries on.", ...G },
+  g13: { text: "Then hear the reply, in any voice you like.", ...G },
   t1: { text: "Hi, I'm Nora, speaking in the conversational style.", voice: 'samples/Nora.mp3', tag: 'conversational' },
   t3: { text: "And I'm Daniel, in the agentic style. What would you like to build?", ...D },
-  d1: { text: "Make it yours, in six colours.", ...D },
-  d2: { text: "Cuff Code. Build conversationally, on the go.", ...D },
+  d1: { text: "Out and about? Your watch talks to your phone, and your phone reaches your own computer, over home Wi-Fi or a private network.", ...D },
+  d2: { text: "It's private, too. The bridge, dictation and the voices all run on your computer. There's no Cuff Code server, no telemetry, and you bring your own Claude account. Or several.", ...D },
+  d3: { text: "And make it yours, in six colours.", ...D },
+  d4: { text: "Cuff Code. Build conversationally, on the go.", ...D },
 };
 // Usage: node voice.js [--seeds 11,23] [--temperature 0.9] [ids...]
 // Makes each line with every seed and keeps the shortest take (the brisker one).
