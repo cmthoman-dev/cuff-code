@@ -18,11 +18,11 @@ function Open-Setup {
 }
 $start = Join-Path $PSScriptRoot 'start.ps1'
 
-# A small round icon in teal, with a white watch face.
+# A small round icon in indigo, with a white watch face.
 $bmp = New-Object System.Drawing.Bitmap 32, 32
 $g = [System.Drawing.Graphics]::FromImage($bmp)
 $g.SmoothingMode = 'AntiAlias'
-$g.FillEllipse((New-Object System.Drawing.SolidBrush ([System.Drawing.Color]::FromArgb(43, 179, 163))), 1, 1, 30, 30)
+$g.FillEllipse((New-Object System.Drawing.SolidBrush ([System.Drawing.Color]::FromArgb(140, 158, 255))), 1, 1, 30, 30)
 $pen = New-Object System.Drawing.Pen ([System.Drawing.Color]::White), 3
 $g.DrawEllipse($pen, 8, 8, 16, 16)
 $g.DrawLine($pen, 16, 16, 16, 11)

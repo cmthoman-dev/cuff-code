@@ -123,6 +123,8 @@ sealed interface Screen {
     class PairConfirm(val address: BridgeUrl.Address, val accept: () -> Unit) : Screen
     /** Settings: the rings, chat text width, voices, archived chats and the bridge. */
     data object Display : Screen
+    /** The colour schemes to pick from (a row of Settings). */
+    data object Themes : Screen
     /** The open-source licences of the libraries in the app (the last row of Settings). */
     data object Licences : Screen
     /** Asks before archiving a chat (a long press on its row). */
@@ -229,6 +231,7 @@ class MainActivity : ComponentActivity() {
         // A "Waiting for the reply" notice left by a run of the app that was ended has nothing behind it.
         if (!Showing.awaitingVoice && !Voice.busy()) Waiting.clear(this)
         if (Voice.on) Voice.speaker(this).warm()
+        CuffThemes.current = CuffThemes.byId(settings.theme)
         Rings.showWeekly = settings.weeklyRing
         Rings.showContext = settings.contextRing
         Rings.textWidth = settings.textWidth
@@ -376,7 +379,7 @@ private val readFromUsed = HashSet<String>()
  */
 @Composable
 fun WatchApp(stack: SnapshotStateList<Screen>, api: Api, settings: Settings, exit: () -> Unit) {
-    MaterialTheme(colors = CuffColors) {
+    MaterialTheme(colors = CuffThemes.current.colors) {
         val go: (Screen) -> Unit = { next ->
             // A helper agent's chat opened from its parent chat (its tasks page) leaves the parent on
             // that page, so Back lands there again. (From Helpers, the screen below is Helpers.)
@@ -607,6 +610,7 @@ fun UsageRings(weekly: Int, context: Int) {
     if ((weekly < 0 && context < 0) || !LocalConfiguration.current.isScreenRound) return
     val primary = MaterialTheme.colors.primary
     val background = MaterialTheme.colors.background
+    val scheme = CuffThemes.current
     Canvas(Modifier.fillMaxSize()) {
         val radius = size.minDimension / 2
         val inner = radius - (if (context >= 0) 8.dp else 4.dp).toPx()
@@ -619,8 +623,8 @@ fun UsageRings(weekly: Int, context: Int) {
         )
         fun ring(inset: Float, width: Float, percent: Int, base: Color, dash: PathEffect?) {
             val color = when {
-                percent >= 90 -> Color(0xFFE5484D)
-                percent >= 75 -> Color(0xFFF5A524)
+                percent >= 90 -> Color(scheme.alert)
+                percent >= 75 -> Color(scheme.warn)
                 else -> base
             }
             val edge = inset + width / 2
@@ -653,6 +657,7 @@ fun Render(screen: Screen, api: Api, settings: Settings, homePager: PagerState, 
         Screen.Setup -> SetupScreen(settings, back)
         is Screen.PairConfirm -> PairConfirmScreen(screen, back)
         Screen.Display -> DisplayScreen(settings, api, go)
+        Screen.Themes -> ThemesScreen(settings)
         Screen.Licences -> LicencesScreen()
         Screen.Voices -> VoicesScreen(api)
         is Screen.Archive -> ArchiveScreen(api, screen, back)
@@ -728,6 +733,8 @@ fun RowChip(
     secondary: String? = null,
     primary: Boolean = false,
     enabled: Boolean = true,
+    /** A colour scheme's swatch at the row's start (the Theme rows). */
+    swatch: CuffScheme? = null,
     /** A long press, when the row has one. */
     onLong: (() -> Unit)? = null,
     onClick: () -> Unit,
@@ -763,8 +770,41 @@ fun RowChip(
         interactionSource = source,
         enabled = enabled,
         colors = if (primary) ChipDefaults.primaryChipColors() else ChipDefaults.secondaryChipColors(),
+        icon = swatch?.let { { ThemeSwatch(it) } },
         modifier = Modifier.fillMaxWidth(),
     )
+}
+
+/** A round swatch of a colour scheme: its accent, and its raised surface as the other half, ringed so the surface shows on black. */
+@Composable
+fun ThemeSwatch(scheme: CuffScheme) {
+    Canvas(Modifier.size(24.dp)) {
+        val ring = 1.5.dp.toPx()
+        val box = Size(size.width - ring, size.height - ring)
+        val at = Offset(ring / 2, ring / 2)
+        drawArc(Color(scheme.accent), 90f, 180f, true, at, box)
+        drawArc(Color(scheme.surface), 270f, 180f, true, at, box)
+        drawArc(Color(scheme.accentLight), 0f, 360f, false, at, box, style = Stroke(ring))
+    }
+}
+
+/** The colour schemes: a tap picks one, and the whole app (and the tile) takes it at once. */
+@Composable
+fun ThemesScreen(settings: Settings) {
+    val context = LocalContext.current
+    ListScreen {
+        item { Header("Theme") }
+        CuffThemes.all.forEach { scheme ->
+            item {
+                RowChip(scheme.name, if (scheme === CuffThemes.current) "Current" else null, primary = scheme === CuffThemes.current, swatch = scheme) {
+                    settings.theme = scheme.id
+                    CuffThemes.current = scheme
+                    // The tile is drawn by the system from what it was last given: ask for it again in the new colours.
+                    TileService.getUpdater(context).requestUpdate(SessionsTileService::class.java)
+                }
+            }
+        }
+    }
 }
 
 @Composable
@@ -1088,6 +1128,9 @@ fun DisplayScreen(settings: Settings, api: Api, go: (Screen) -> Unit) {
     ListScreen {
         item { Header("Settings") }
         item { Header("Display") }
+        item {
+            RowChip("Theme", CuffThemes.current.name) { go(Screen.Themes) }
+        }
         item {
             RowChip("Weekly usage ring", if (Rings.showWeekly) "On, app and tile" else "Off") {
                 settings.weeklyRing = !Rings.showWeekly
@@ -1415,7 +1458,7 @@ fun BoxScope.ModelBadge(line: String, onClick: (() -> Unit)?) {
                 Canvas(Modifier.size(width = 34.dp, height = 2.dp)) {
                     drawRect(off, Offset.Zero, size)
                     val used = size.width * five.coerceIn(0, 100) / 100f
-                    drawRect(if (five >= 90) Color(0xFFFF6E6E) else on, Offset.Zero, Size(used, size.height))
+                    drawRect(if (five >= 90) Color(CuffThemes.current.alert) else on, Offset.Zero, Size(used, size.height))
                 }
             }
         }
@@ -1489,7 +1532,7 @@ fun BoxScope.EdgeButton(action: EdgeAction) {
 private val EDGE_DEPTH = 17.dp
 
 /** The edge caps' resting colour: solid, so the rings don't show through. */
-private val EDGE_BAND = Color(CuffPalette.SLATE_RAISED)
+private val EDGE_BAND get() = Color(CuffThemes.current.surface)
 
 /** A button that stays at the bottom (or top) of the screen, over a scrolling list. */
 @Composable

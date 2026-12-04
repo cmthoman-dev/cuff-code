@@ -198,7 +198,8 @@ class VoiceActivity : ComponentActivity() {
             // Opened when a reply read aloud ends, the screen may have dimmed meanwhile: turn it on to listen.
             if (android.os.Build.VERSION.SDK_INT >= 27) { setTurnScreenOn(true); setShowWhenLocked(true) }
         }
-        setContent { MaterialTheme(colors = CuffColors) { Screen() } }
+        CuffThemes.current = CuffThemes.byId(Settings(this).theme)
+        setContent { MaterialTheme(colors = CuffThemes.current.colors) { Screen() } }
         if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) start()
         else { askingMic = true; askMic.launch(Manifest.permission.RECORD_AUDIO) }
     }
@@ -688,7 +689,7 @@ class VoiceActivity : ComponentActivity() {
                 } else Box(Modifier.fillMaxSize()) {
                     EdgeWave(Modifier.fillMaxSize())
                     // Two short lines tucked just under the wave; the transcript moves down to make room.
-                    if (autoOff) Text("Auto-send paused\nhold ➤ to resume", fontSize = 9.sp, lineHeight = 11.sp, color = Color(CuffPalette.TEAL), textAlign = TextAlign.Center,
+                    if (autoOff) Text("Auto-send paused\nhold ➤ to resume", fontSize = 9.sp, lineHeight = 11.sp, color = MaterialTheme.colors.primary, textAlign = TextAlign.Center,
                         modifier = Modifier.align(Alignment.TopCenter).padding(top = 17.dp))
                     Column(Modifier.fillMaxSize().padding(start = 18.dp, end = 18.dp, top = if (autoOff) 41.dp else 24.dp, bottom = 84.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                         val shown = listOf(text, edited(live)).filter { it.isNotEmpty() }.joinToString(" ")
@@ -752,15 +753,15 @@ class VoiceActivity : ComponentActivity() {
                     Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 28.dp),
                     horizontalAlignment = Alignment.CenterHorizontally,
                 ) {
-                    if (note.isNotEmpty()) Text(note, fontSize = 11.sp, color = Color(CuffPalette.TEAL), textAlign = TextAlign.Center, modifier = Modifier.padding(bottom = 4.dp))
+                    if (note.isNotEmpty()) Text(note, fontSize = 11.sp, color = MaterialTheme.colors.primary, textAlign = TextAlign.Center, modifier = Modifier.padding(bottom = 4.dp))
                     // Tap the text to fix it with the keyboard.
                     androidx.compose.foundation.text.BasicTextField(
                         value = text,
                         onValueChange = { text = it },
                         textStyle = androidx.compose.ui.text.TextStyle(color = Color.White, fontSize = 14.sp),
-                        cursorBrush = androidx.compose.ui.graphics.SolidColor(Color(CuffPalette.TEAL)),
+                        cursorBrush = androidx.compose.ui.graphics.SolidColor(MaterialTheme.colors.primary),
                         modifier = Modifier.fillMaxWidth().clip(androidx.compose.foundation.shape.RoundedCornerShape(8.dp))
-                            .background(Color(CuffPalette.SLATE_RAISED)).padding(8.dp),
+                            .background(MaterialTheme.colors.surface).padding(8.dp),
                     )
                     Text("Tap the text to edit", fontSize = 10.sp, color = Color.Gray, modifier = Modifier.padding(top = 2.dp))
                     Spacer(Modifier.height(10.dp))
@@ -838,13 +839,13 @@ class VoiceActivity : ComponentActivity() {
     /**
      * The Send button. In the last seconds before a pause sends the message it pulses, a ring around it
      * runs out, and it shows the seconds left. Tap: send (the first tap in a countdown instead resets it to
-     * 10 seconds, once per message). Hold: pause sending by itself for this message (a teal ring shows it);
+     * 10 seconds, once per message). Hold: pause sending by itself for this message (a ring in the accent colour shows it);
      * hold again to resume, with the quiet counted afresh.
      */
     @OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
     @androidx.compose.runtime.Composable
     private fun SendButton(onClick: () -> Unit) {
-        val accent = Color(CuffPalette.TEAL)
+        val accent = MaterialTheme.colors.primary
         val counting = countdownMs > 0
         val left by androidx.compose.animation.core.animateFloatAsState(
             countdownMs / countdownSpan.toFloat(), androidx.compose.animation.core.tween(100, easing = androidx.compose.animation.core.LinearEasing), label = "left",
@@ -854,7 +855,7 @@ class VoiceActivity : ComponentActivity() {
             1f, 1.12f, androidx.compose.animation.core.infiniteRepeatable(androidx.compose.animation.core.tween(400), androidx.compose.animation.core.RepeatMode.Reverse), label = "scale",
         ) else null
         val haptics = androidx.compose.ui.platform.LocalHapticFeedback.current
-        // Paused (held): a dark button with a teal arrow inside a full, still teal ring.
+        // Paused (held): a dark button with an accent arrow inside a full, still accent ring.
         val paused = autoOff
         Box(Modifier.size(42.dp), contentAlignment = Alignment.Center) {
             if (counting || paused) androidx.compose.foundation.Canvas(Modifier.fillMaxSize()) {
@@ -871,7 +872,7 @@ class VoiceActivity : ComponentActivity() {
                 Modifier.size(34.dp)
                     .graphicsLayer { pulse?.value?.let { scaleX = it; scaleY = it } }
                     .clip(CircleShape)
-                    .background(if (paused) Color(CuffPalette.SLATE_RAISED) else MaterialTheme.colors.primary)
+                    .background(if (paused) MaterialTheme.colors.surface else MaterialTheme.colors.primary)
                     .combinedClickable(
                         onClick = onClick,
                         // Hold: pause sending by itself for this message; hold again to resume.
@@ -902,7 +903,7 @@ class VoiceActivity : ComponentActivity() {
      */
     @androidx.compose.runtime.Composable
     private fun EdgeWave(modifier: Modifier) {
-        val accent = Color(CuffPalette.TEAL)
+        val accent = MaterialTheme.colors.primary
         androidx.compose.foundation.Canvas(modifier) {
             val r = size.minDimension / 2
             val c = androidx.compose.ui.geometry.Offset(size.width / 2, size.height / 2)

@@ -14,7 +14,6 @@ import androidx.wear.protolayout.ResourceBuilders
 import androidx.wear.protolayout.TimelineBuilders
 import androidx.wear.protolayout.material.Chip
 import androidx.wear.protolayout.material.ChipColors
-import androidx.wear.protolayout.material.Colors
 import androidx.wear.protolayout.material.CompactChip
 import androidx.wear.protolayout.material.Text
 import androidx.wear.protolayout.material.Typography
@@ -53,7 +52,7 @@ class SessionsTileService : TileService() {
                     if (settings.configured) kotlinx.coroutines.withContext(Dispatchers.IO) { Live.snapshot(applicationContext, api.homeSavedAt()) }
                     val fresh = if (settings.configured) withTimeoutOrNull(20_000) { runCatching { api.home() }.getOrNull() } else null
                     val home = fresh ?: api.savedHome()?.let { runCatching { Parse.home(it) }.getOrNull() }
-                    val layout = layout(this@SessionsTileService, requestParams.deviceConfiguration, home, settings.configured, fresh != null, settings.weeklyRing)
+                    val layout = layout(this@SessionsTileService, requestParams.deviceConfiguration, home, settings.configured, fresh != null, settings.weeklyRing, CuffThemes.byId(settings.theme))
                     completer.set(
                         TileBuilders.Tile.Builder()
                             .setResourcesVersion(RESOURCES)
@@ -77,7 +76,7 @@ class SessionsTileService : TileService() {
 
     private data class Entry(val title: String, val detail: String, val updated: Long, val extras: Map<String, String>)
 
-    private fun layout(context: Context, device: DeviceParameters, home: Home?, configured: Boolean, live: Boolean, ring: Boolean): LayoutElementBuilders.LayoutElement {
+    private fun layout(context: Context, device: DeviceParameters, home: Home?, configured: Boolean, live: Boolean, ring: Boolean, scheme: CuffScheme): LayoutElementBuilders.LayoutElement {
         val entries = home?.let { h ->
             val sessions = h.sessions.map {
                 val extras = mapOf(
@@ -103,6 +102,7 @@ class SessionsTileService : TileService() {
             live -> "Cuff Code"
             else -> "Cuff Code offline"
         }
+        val tileColors = scheme.tileColors
         val content = LayoutElementBuilders.Column.Builder().setWidth(expand())
         entries.forEachIndexed { i, e ->
             if (i > 0) content.addContent(LayoutElementBuilders.Spacer.Builder().setHeight(dp(4f)).build())
@@ -110,7 +110,7 @@ class SessionsTileService : TileService() {
                 Chip.Builder(context, launch("open:${e.extras.values.joinToString(":")}", e.extras), device)
                     .setPrimaryLabelContent(e.title)
                     .setSecondaryLabelContent(e.detail)
-                    .setChipColors(ChipColors.secondaryChipColors(TILE_COLORS))
+                    .setChipColors(ChipColors.secondaryChipColors(tileColors))
                     .setWidth(expand())
                     .build(),
             )
@@ -119,7 +119,7 @@ class SessionsTileService : TileService() {
             content.addContent(
                 Text.Builder(context, if (configured) "Nothing yet" else "Open Cuff Code")
                     .setTypography(Typography.TYPOGRAPHY_CAPTION1)
-                    .setColor(argb(TILE_COLORS.onSurface))
+                    .setColor(argb(tileColors.onSurface))
                     .build(),
             )
         }
@@ -130,7 +130,7 @@ class SessionsTileService : TileService() {
             .setPrimaryLabelTextContent(
                 Text.Builder(context, label)
                     .setTypography(Typography.TYPOGRAPHY_CAPTION1)
-                    .setColor(argb(TILE_COLORS.primary))
+                    .setColor(argb(tileColors.primary))
                     // A tap on the title opens the app on Home, whatever was open in it before.
                     .setModifiers(
                         ModifiersBuilders.Modifiers.Builder()
@@ -143,7 +143,7 @@ class SessionsTileService : TileService() {
             .setContent(content.build())
             .setPrimaryChipContent(
                 CompactChip.Builder(context, if (home != null) "New chat" else "Open", launch("new", newChat), device)
-                    .setChipColors(ChipColors.primaryChipColors(TILE_COLORS))
+                    .setChipColors(ChipColors.primaryChipColors(tileColors))
                     .build(),
             )
             .build()
@@ -167,9 +167,9 @@ class SessionsTileService : TileService() {
                 .build()
         }
         val used = when {
-            weekly >= 90 -> 0xFFE5484D.toInt() // nearly out
-            weekly >= 75 -> 0xFFF5A524.toInt()
-            else -> TILE_COLORS.primary
+            weekly >= 90 -> scheme.alert.toInt() // nearly out
+            weekly >= 75 -> scheme.warn.toInt()
+            else -> tileColors.primary
         }
         val box = LayoutElementBuilders.Box.Builder().setWidth(expand()).setHeight(expand())
             .addContent(ring(360f, 0x33FFFFFF))
@@ -206,8 +206,5 @@ class SessionsTileService : TileService() {
 
     private companion object {
         const val RESOURCES = "1"
-
-        /** Teal on dark slate, like the app (see [CuffPalette]); chip text on the teal is dark. */
-        val TILE_COLORS = Colors(CuffPalette.TEAL.toInt(), CuffPalette.ON_TEAL.toInt(), CuffPalette.SLATE_RAISED.toInt(), 0xFFE6ECF2.toInt())
     }
 }

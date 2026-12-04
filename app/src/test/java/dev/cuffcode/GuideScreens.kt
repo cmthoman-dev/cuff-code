@@ -46,6 +46,7 @@ class GuideScreens {
             token = "guide"
             viaPhone = false
         }
+        CuffThemes.current = CuffThemes.default
         Rings.passiveSec = 0
         Rings.onUseSec = 0
         Rings.weekly = 42
@@ -621,18 +622,41 @@ class GuideScreens {
     @Test fun account() = shot("account", Screen.Home, Screen.Display, Screen.Accounts, Screen.Account("a1", "Personal"), ready = "Uses this account")
     @Test fun accountLower() = shot("account-lower", Screen.Home, Screen.Display, Screen.Accounts, Screen.Account("a1", "Personal"), ready = "Uses this account", scroll = 2, nudge = 0.2f)
     @Test fun voices() = shot("voices", Screen.Home, Screen.Display, Screen.Voices, ready = "Natural", scroll = 1, nudge = 0.2f)
-    @Test fun settings1() = shot("settings-1", Screen.Home, Screen.Display, ready = "Weekly usage ring", scroll = 2)
-    @Test fun settings2() = shot("settings-2", Screen.Home, Screen.Display, ready = "Weekly usage ring", scroll = 6, nudge = 0.12f)
-    @Test fun settings3() = shot("settings-3", Screen.Home, Screen.Display, ready = "Weekly usage ring", scroll = 12)
-    @Test fun settings4() = shot("settings-4", Screen.Home, Screen.Display, ready = "Weekly usage ring", scroll = 16)
-    @Test fun settings5() = shot("settings-5", Screen.Home, Screen.Display, ready = "Weekly usage ring", scroll = 20)
-    @Test fun settings6() = shot("settings-6", Screen.Home, Screen.Display, ready = "Weekly usage ring", scroll = 24, nudge = 0.12f)
-    @Test fun settings7() = shot("settings-7", Screen.Home, Screen.Display, ready = "Weekly usage ring", scroll = 29)
-    @Test fun settings8() = shot("settings-8", Screen.Home, Screen.Display, ready = "Weekly usage ring", scroll = 33)
-    @Test fun settings9() = shot("settings-9", Screen.Home, Screen.Display, ready = "Weekly usage ring", scroll = 38)
-    @Test fun settings10() = shot("settings-10", Screen.Home, Screen.Display, ready = "Weekly usage ring", scroll = 42)
-    @Test fun settings11() = shot("settings-11", Screen.Home, Screen.Display, ready = "Weekly usage ring", scroll = 44)
-    @Test fun settings12() = shot("settings-12", Screen.Home, Screen.Display, ready = "Weekly usage ring", scroll = 48)
+    @Test fun settings1() = shot("settings-1", Screen.Home, Screen.Display, ready = "Weekly usage ring", scroll = 3)
+    @Test fun settings2() = shot("settings-2", Screen.Home, Screen.Display, ready = "Weekly usage ring", scroll = 7, nudge = 0.12f)
+    @Test fun settings3() = shot("settings-3", Screen.Home, Screen.Display, ready = "Weekly usage ring", scroll = 13)
+    @Test fun settings4() = shot("settings-4", Screen.Home, Screen.Display, ready = "Weekly usage ring", scroll = 17)
+    @Test fun settings5() = shot("settings-5", Screen.Home, Screen.Display, ready = "Weekly usage ring", scroll = 21)
+    @Test fun settings6() = shot("settings-6", Screen.Home, Screen.Display, ready = "Weekly usage ring", scroll = 26, nudge = 0.12f)
+    @Test fun settings7() = shot("settings-7", Screen.Home, Screen.Display, ready = "Weekly usage ring", scroll = 30)
+    @Test fun settings8() = shot("settings-8", Screen.Home, Screen.Display, ready = "Weekly usage ring", scroll = 34)
+    @Test fun settings9() = shot("settings-9", Screen.Home, Screen.Display, ready = "Weekly usage ring", scroll = 39)
+    @Test fun settings10() = shot("settings-10", Screen.Home, Screen.Display, ready = "Weekly usage ring", scroll = 43)
+    @Test fun settings11() = shot("settings-11", Screen.Home, Screen.Display, ready = "Weekly usage ring", scroll = 45)
+    @Test fun settings12() = shot("settings-12", Screen.Home, Screen.Display, ready = "Weekly usage ring", scroll = 49)
+
+    /** The theme picker, and a chat in each colour scheme (the default first): the rings, bubbles, badge and buttons all follow it. */
+    @Test fun themes() = shot("themes", Screen.Home, Screen.Display, Screen.Themes, ready = "Mint", scroll = 1)
+    @Test fun themeIndigo() = shot("theme-indigo", Screen.Home, chat, ready = "Next step", scroll = -20)
+    @Test fun themeAmber() { CuffThemes.current = CuffThemes.AMBER; shot("theme-amber", Screen.Home, chat, ready = "Next step", scroll = -20) }
+    @Test fun themeMint() { CuffThemes.current = CuffThemes.MINT; shot("theme-mint", Screen.Home, chat, ready = "Next step", scroll = -20) }
+
+    /** The settings row names the scheme in use, and a tap in the picker picks one: kept, and drawn at once. */
+    @Test fun pickingATheme() {
+        val settings = Settings(context)
+        check(settings.theme == "indigo") { "the default is ${settings.theme}" }
+        val stack = mutableStateListOf<Screen>(Screen.Home, Screen.Display)
+        compose.mainClock.autoAdvance = false
+        compose.setContent { WatchApp(stack, Api(settings, context), settings) {} }
+        until("the Theme row did not show") { shows("Indigo") }
+        compose.onNode(hasText("Theme") and androidx.compose.ui.test.hasClickAction()).performClick()
+        until("the picker did not open") { stack.last() == Screen.Themes }
+        until("the schemes did not show") { shows("Amber") && shows("Mint") }
+        compose.onNode(hasText("Mint") and androidx.compose.ui.test.hasClickAction()).performClick()
+        until("the pick did not take") { CuffThemes.current === CuffThemes.MINT }
+        check(Settings(context).theme == "mint") { "not kept: ${Settings(context).theme}" }
+        compose.onRoot().captureRoboImage("build/theme-picked.png")
+    }
 
     companion object {
         const val PROJECT = "D--code-trailhead-app"

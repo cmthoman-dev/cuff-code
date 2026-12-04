@@ -287,6 +287,11 @@ class Settings(context: Context) {
         get() = prefs.getInt("ringOnUse", 30)
         set(value) = prefs.edit().putInt("ringOnUse", value).apply()
 
+    /** The id of the colour scheme chosen in Settings (see [CuffThemes]); the default when none is saved or the one saved is not known. */
+    var theme: String
+        get() = CuffThemes.byId(prefs.getString("theme", null)).id
+        set(value) = prefs.edit().putString("theme", CuffThemes.byId(value).id).apply()
+
     val configured get() = url.isNotEmpty() && hasToken()
 }
 
