@@ -60,36 +60,6 @@ function Get-StateDir {
     return [IO.Path]::GetFullPath((Join-Path $HOME '.cuffcode'))
 }
 
-# An install from before the rename (Claude Watch) keeps its files in ~/.claude-watch. Status:
-#   none      no old folder
-#   pending   only the old folder, a real one: the migration has not run
-#   linked    the old name is a link (the migration left it)
-#   conflict  both are real folders
-function Get-LegacyState {
-    param([string]$HomeDir = $HOME)
-    $old = Join-Path $HomeDir '.claude-watch'
-    $new = Join-Path $HomeDir '.cuffcode'
-    $item = Get-Item -LiteralPath $old -Force -ErrorAction SilentlyContinue
-    $status = 'none'
-    if ($item) {
-        if ($item.Attributes -band [IO.FileAttributes]::ReparsePoint) { $status = 'linked' }
-        elseif (-not $item.PSIsContainer) { $status = 'none' }
-        elseif (Test-Path -LiteralPath $new -PathType Container) { $status = 'conflict' }
-        else { $status = 'pending' }
-    }
-    return [pscustomobject]@{ Old = $old; New = $new; Status = $status }
-}
-
-# What to say when the settings are still in the old folder, or $null (also when the person chose a folder
-# of their own with -StateDir or CUFF_STATE_DIR).
-function Get-LegacyNotice {
-    param([string]$StateOverride = '', [string]$HomeDir = $HOME)
-    if ($StateOverride -or $env:CUFF_STATE_DIR) { return $null }
-    $s = Get-LegacyState -HomeDir $HomeDir
-    if ($s.Status -ne 'pending') { return $null }
-    return ('Your settings and logins are still in ' + $s.Old + ' (Claude Watch, the name before Cuff Code). Cuff Code keeps them in ' + $s.New + ' and will not start a fresh install next to the old one. With the bridge and Claude''s background services stopped, run: node bridge\migrate-from-claude-watch.js   (or: node bridge\restart-sessions.js --migrate, which stops and restarts them for you). See docs\SETUP.md, "Upgrading from Claude Watch".')
-}
-
 function Test-IsAdmin {
     try {
         $p = New-Object Security.Principal.WindowsPrincipal([Security.Principal.WindowsIdentity]::GetCurrent())
@@ -203,10 +173,7 @@ function Set-OwnerOnlyAcl {
 # ---- the firewall rule (only for -Lan) ------------------------------------------------------------------
 
 $script:FirewallRuleName = 'Cuff Code bridge (LAN)'
-# The names before the rename (Claude Watch): the uninstaller removes a rule or task under these too.
-$script:OldFirewallRuleName = 'Claude Watch bridge (LAN)'
 $script:TaskName = 'Cuff Code bridge'
-$script:OldTaskName = 'Claude Watch bridge'
 
 function Get-FirewallSpec {
     param([Parameter(Mandatory)][int]$Port, [Parameter(Mandatory)][string]$Node)

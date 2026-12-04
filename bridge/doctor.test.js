@@ -46,7 +46,6 @@ function machine(o = {}) {
     quick: !!o.quick,
     stateDir: STATE,
     repoDir: ROOT,
-    legacy: o.legacy || null,
     hfCacheDir: HUB,
     now: () => Date.UTC(2030, 0, 1),
     randomHex: (n) => 'ab'.repeat(n),
@@ -180,31 +179,6 @@ test('0.0.0.0 behind a Private, LocalSubnet, program-and-port rule is fine', asy
   assert.strictEqual(r.firewall.status, 'OK');
   assert.strictEqual(r.bind.status, 'OK');
   assert.match(r.bind.text, /plain HTTP/);
-});
-
-test('an install not yet moved from the Claude Watch folder fails and names the command; once moved it is only noted', async () => {
-  const OLD = path.join(path.sep, 'fake', 'home', '.claude-watch');
-  const pending = await run({ ports: bridgeUp, legacy: { oldDir: OLD, newDir: STATE, status: 'pending' } });
-  assert.strictEqual(pending['legacy-state'].status, 'FAIL');
-  assert.match(pending['legacy-state'].fix, /migrate-from-claude-watch\.js/);
-  assert.match(pending['legacy-state'].fix, /Upgrading from Claude Watch/);
-  const both = await run({ ports: bridgeUp, legacy: { oldDir: OLD, newDir: STATE, status: 'conflict' } });
-  assert.strictEqual(both['legacy-state'].status, 'WARN');
-  const linked = await run({ ports: bridgeUp, legacy: { oldDir: OLD, newDir: STATE, status: 'linked' } });
-  assert.strictEqual(linked['legacy-state'].status, 'OK');
-  assert.match(linked['legacy-state'].text, /is a link to/);
-  const none = await run({ ports: bridgeUp, legacy: { oldDir: OLD, newDir: STATE, status: 'none' } });
-  assert.strictEqual(none['legacy-state'], undefined, 'a fresh install has nothing to say');
-});
-
-test('a firewall rule still under its old name is found and the way to rename it is given', async () => {
-  const old = { ...OUR_RULE, name: 'Claude Watch bridge (LAN)' };
-  const r = await run({ files: config({ CUFF_HOST: '0.0.0.0' }), ports: bridgeUp, firewallRules: [old] });
-  assert.strictEqual(r.firewall.status, 'WARN');
-  assert.match(r.firewall.text, /old name, "Claude Watch bridge \(LAN\)"/);
-  assert.match(r.firewall.fix, /Set-NetFirewallRule -DisplayName "Claude Watch bridge \(LAN\)" -NewDisplayName "Cuff Code bridge \(LAN\)"/);
-  const both = await run({ files: config({ CUFF_HOST: '0.0.0.0' }), ports: bridgeUp, firewallRules: [old, OUR_RULE] });
-  assert.strictEqual(both.firewall.status, 'OK');
 });
 
 test('a rule that is too broad is called out, field by field', async () => {

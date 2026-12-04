@@ -43,8 +43,6 @@ for (const k of Object.keys(process.env)) {
 // CUFF_STATE_DIR moves all of the bridge's own files (default ~/.cuffcode), e.g. to try a
 // second bridge without touching the first one's state.
 const STATE_DIR = process.env.CUFF_STATE_DIR || path.join(os.homedir(), '.cuffcode');
-// An install from before the rename is still in the old folder: say so, rather than start a fresh one.
-{ const pending = require('./legacy-state.js').pendingNotice(); if (pending) { console.error(pending); process.exit(1); } }
 try { fs.mkdirSync(STATE_DIR, { recursive: true }); } catch {}
 try {
   const saved = JSON.parse(fs.readFileSync(path.join(STATE_DIR, 'config.json'), 'utf8').replace(/^﻿/, ''));

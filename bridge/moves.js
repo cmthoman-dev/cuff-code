@@ -37,7 +37,6 @@ function apply(input) {
     if (i <= 0 || !cwd) return;
     moves[id] = { cwd, dir, project: dir.slice(0, i), at: now };
   } else return;
-  if (require('./legacy-state.js').pendingNotice()) return; // the install is still in the old folder: no new one beside it
   fs.mkdirSync(STATE_DIR, { recursive: true });
   const tmp = FILE + '.' + process.pid + '.tmp';
   fs.writeFileSync(tmp, JSON.stringify(moves));

@@ -242,7 +242,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\uninstall.ps1 -WhatIf
 ```
 
 It stops the bridge and the dictation server; removes the firewall rule "Cuff Code bridge (LAN)"
-and the scheduled task "Cuff Code bridge" (or either under the name from before 2.0.0, "Claude Watch bridge (LAN)" and "Claude Watch bridge") if you made them; and, only when you add the switch for
+and the scheduled task "Cuff Code bridge" if you made them; and, only when you add the switch for
 each, deletes the bridge's folder (`-RemoveState`: token, voiceprint, logs, extra accounts' sign-ins),
 the speech environment, the speaker model and the speech models in the Hugging Face cache
 (`-RemoveSpeech`; other programs may use the same cached models) and the `tontaube` WSL distro

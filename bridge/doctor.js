@@ -17,10 +17,8 @@ const net = require('net');
 const os = require('os');
 const path = require('path');
 const { execFile } = require('child_process');
-const legacy = require('./legacy-state.js');
 
 const FIREWALL_RULE = 'Cuff Code bridge (LAN)'; // the name install.ps1 gives its rule (uninstall.ps1 removes only that name)
-const OLD_FIREWALL_PREFIX = /^Claude Watch bridge/i; // what the rule was called before the rename
 const MIN_NODE = 18;
 const NODE_LINK = 'https://nodejs.org/en/download';
 const CLAUDE_LINK = 'https://claude.com/claude-code';
@@ -87,10 +85,6 @@ function evaluateFirewall(rules, { port, node, exposed }) {
   const wider = live.filter((r) => r.name !== FIREWALL_RULE && same(r.program, node) && widths(r).length);
   const widerText = [...new Set(wider.map((r) => '"' + r.name + '" (' + widths(r).join(', ') + ')'))].join('; ');
   const fix = 'run install.ps1 -Lan (it asks first), or in an elevated PowerShell: New-NetFirewallRule -DisplayName "' + FIREWALL_RULE + '" -Direction Inbound -Action Allow -Profile Private -Protocol TCP -LocalPort ' + port + ' -Program "' + node + '" -RemoteAddress LocalSubnet';
-  const before = (rules || []).filter((r) => OLD_FIREWALL_PREFIX.test(String(r.name)));
-  if (!ours.length && before.length) {
-    return warn(id, 'the firewall rule is still under its old name, "' + before[0].name + '" (Claude Watch, before Cuff Code)', 'rename it: node bridge/migrate-from-claude-watch.js (or in an administrator PowerShell: Set-NetFirewallRule -DisplayName "' + before[0].name + '" -NewDisplayName "' + FIREWALL_RULE + '")');
-  }
   if (!ours.length) {
     if (wider.length) return warn(id, 'Windows allows this program in more widely than the home network: ' + widerText, 'narrow it to the Private profile and the local subnet, or delete it and use the rule from install.ps1 -Lan');
     return warn(id, 'no firewall rule lets the phone in on port ' + port + ' (Windows blocks it until one exists)', fix);
@@ -156,14 +150,6 @@ async function runChecks(d) {
     else add(fail('claude', 'Claude Code ("' + claudeBin + '") ran but failed', 'run "' + claudeBin + ' --version" yourself; reinstall from ' + CLAUDE_LINK));
   } catch (e) {
     add(fail('claude', 'Claude Code ("' + claudeBin + '") was not found', 'install it from ' + CLAUDE_LINK + ' and sign in, or set CUFF_CLAUDE_BIN'));
-  }
-
-  // An install from before the rename (Claude Watch): is it moved?
-  if (d.legacy && d.legacy.status !== 'none') {
-    const l = d.legacy;
-    if (l.status === 'pending') add(fail('legacy-state', 'your settings and logins are still in ' + l.oldDir + ' (Claude Watch, the name before Cuff Code); Cuff Code looks in ' + l.newDir, 'with the bridge and Claude\'s background services stopped, run: node bridge/migrate-from-claude-watch.js (or: node bridge/restart-sessions.js --migrate); see docs/SETUP.md, "Upgrading from Claude Watch"'));
-    else if (l.status === 'conflict') add(warn('legacy-state', 'both ' + l.oldDir + ' (Claude Watch) and ' + l.newDir + ' exist as folders: the old one is not used', 'look at what the old one holds; if you want it, move it over by hand (the migration will not merge them), then delete it'));
-    else add(ok('legacy-state', l.oldDir + ' is a link to ' + l.newDir + ' (left by the migration, so paths saved elsewhere keep working)'));
   }
 
   // The bridge's folder and token: who can read them
@@ -338,7 +324,6 @@ const FIREWALL_SCRIPT = [
   "$ErrorActionPreference = 'SilentlyContinue'",
   '$found = @()',
   "$found += Get-NetFirewallRule -DisplayName 'Cuff Code bridge*'",
-  "$found += Get-NetFirewallRule -DisplayName 'Claude Watch bridge*'", // the name before the rename
   'Get-NetFirewallApplicationFilter | Where-Object { $_.Program -and $_.Program -ieq $env:CUFF_NODE } | ForEach-Object { $found += Get-NetFirewallRule -AssociatedNetFirewallApplicationFilter $_ }',
   '$rows = @($found | Sort-Object -Property Name -Unique | ForEach-Object { $a = $_ | Get-NetFirewallApplicationFilter; $p = $_ | Get-NetFirewallPortFilter; $r = $_ | Get-NetFirewallAddressFilter; [pscustomobject]@{ name = [string]$_.DisplayName; enabled = [string]$_.Enabled; direction = [string]$_.Direction; action = [string]$_.Action; profile = [string]$_.Profile; program = [string]$a.Program; protocol = [string]$p.Protocol; localPort = (@($p.LocalPort) -join \',\'); remoteAddress = (@($r.RemoteAddress) -join \',\') } })',
   "if ($rows.Count -eq 0) { '[]' } else { ConvertTo-Json -InputObject $rows -Compress -Depth 4 }",
@@ -356,8 +341,7 @@ function realDeps(args = []) {
     execPath: process.execPath,
     env: process.env,
     quick: args.includes('--fast'),
-    stateDir: legacy.stateDir(), // the old folder until the migration has moved it
-    legacy: process.env.CUFF_STATE_DIR ? null : legacy.legacyState(),
+    stateDir: process.env.CUFF_STATE_DIR || path.join(os.homedir(), '.cuffcode'),
     repoDir: path.resolve(__dirname, '..'),
     hfCacheDir: hf,
     readFile,

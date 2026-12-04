@@ -55,21 +55,11 @@ Initialize-Steps -Yes ([bool]$Yes) -WhatIf ([bool]$WhatIfPreference)
 
 $state = Get-StateDir -Override $StateDir
 if ($StateDir) { $env:CUFF_STATE_DIR = $state }
-# An install from before the rename (Claude Watch) not yet moved: its folder is the bridge's, so that is
-# the one to stop the bridge by and to delete. The migration (bridge\migrate-from-claude-watch.js) is for
-# keeping it; this is for removing it.
-$legacy = Get-LegacyState
-if (-not $StateDir -and -not $env:CUFF_STATE_DIR -and $legacy.Status -eq 'pending') {
-    $state = $legacy.Old
-    Write-Host ('Found the folder from before the rename (Claude Watch): ' + $state + '. That is the one this removes.')
-}
 $sttDir = Join-Path $root 'bridge\stt'
 $config = Read-ConfigFile -StateDir $state
 $cfgGet = {
     param($k)
-    $names = @($k)
-    if ($legacy.Status -eq 'pending') { $names += ($k -replace '^CUFF_', 'CLAUDE_WATCH_') }  # a config.json not yet migrated
-    foreach ($n in $names) { if ($config.Valid -and ($config.Data.PSObject.Properties.Name -contains $n)) { return [string]$config.Data.$n } }
+    if ($config.Valid -and ($config.Data.PSObject.Properties.Name -contains $k)) { return [string]$config.Data.$k }
     return ''
 }
 $port = 8477
@@ -127,8 +117,7 @@ if ($sttPid -gt 0) {
 }
 
 # ---- 2. the firewall rule -----------------------------------------------------------------------------------------------
-# The rule under its name now, and under the one before the rename (Claude Watch).
-$ruleNames = @($script:FirewallRuleName, $script:OldFirewallRuleName)
+$ruleNames = @($script:FirewallRuleName)
 if ($KeepFirewallRule) {
     Write-Done 'Leaving the firewall rule alone (-KeepFirewallRule).'
 } else {
@@ -154,11 +143,10 @@ if ($KeepFirewallRule) {
 }
 
 # ---- 3. the logon task from the docs ------------------------------------------------------------------------------
-# The task under its name now, and under the one before the rename (Claude Watch).
 if ($KeepTask) {
     Write-Done 'Leaving the scheduled task alone (-KeepTask).'
 } else {
-    foreach ($taskName in @($script:TaskName, $script:OldTaskName)) {
+    foreach ($taskName in @($script:TaskName)) {
         $task = Get-ScheduledTask -TaskName $taskName -ErrorAction SilentlyContinue | Where-Object { $_.TaskName -eq $taskName } | Select-Object -First 1
         if (-not $task) {
             Write-Done ('No scheduled task named "' + $taskName + '".')
@@ -180,7 +168,7 @@ if (-not (Test-Path -LiteralPath $state)) {
     Write-Done 'There is no bridge folder.'
 } elseif (-not $stateCheck.Ok) {
     Write-Problem ('The bridge folder is not deleted: ' + $stateCheck.Reason)
-} elseif ((Split-Path $state -Leaf) -notin @('.cuffcode', '.claude-watch') -and -not $hasMarker) {
+} elseif ((Split-Path $state -Leaf) -ne '.cuffcode' -and -not $hasMarker) {
     Write-Problem ('The bridge folder is not deleted: ' + $state + ' has no token, config.json or setup-key in it and is not named .cuffcode, so it does not look like the bridge''s.')
 } else {
     $links = @(Find-Links -Path $state)
@@ -190,12 +178,6 @@ if (-not (Test-Path -LiteralPath $state)) {
         foreach ($m in (Remove-OwnedFolder -Path $state -Expected $state)) { Write-Host ('   ' + $m) }
         Write-Done 'Deleted.'
         Complete-Step
-        # The link the migration left at the old name now leads nowhere: remove the link itself.
-        $leftOver = Get-Item -LiteralPath $legacy.Old -Force -ErrorAction SilentlyContinue
-        if ($legacy.Status -eq 'linked' -and $leftOver -and ($leftOver.Attributes -band [IO.FileAttributes]::ReparsePoint) -and -not (Test-Path -LiteralPath $state)) {
-            [IO.Directory]::Delete($legacy.Old)
-            Write-Done ('Removed the link ' + $legacy.Old + ' (it led to the folder just deleted).')
-        }
     }
 }
 

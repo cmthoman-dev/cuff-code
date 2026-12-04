@@ -31,9 +31,6 @@ if (Test-Path $configFile) {
 }
 if ($env:CUFF_PORT) { $port = [int]$env:CUFF_PORT }
 $tokenFile = Join-Path $state 'token'
-if (-not (Test-Path $tokenFile) -and -not $env:CUFF_STATE_DIR -and (Test-Path -LiteralPath (Join-Path $HOME '.claude-watch\token'))) {
-    throw 'Your settings are still in the folder from before the rename (Claude Watch). Move them first: node bridge\migrate-from-claude-watch.js (docs\SETUP.md, "Upgrading from Claude Watch").'
-}
 if (-not (Test-Path $tokenFile)) { throw "No token yet: start the bridge once first (.\bridge\start.ps1)." }
 $token = (Get-Content $tokenFile -Raw).Trim()
 

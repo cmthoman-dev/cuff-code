@@ -68,7 +68,6 @@ function count(session, file) {
 }
 function save(session, list) {
   try {
-    if (require('./legacy-state.js').pendingNotice()) return; // the install is still in the old folder: no new one beside it
     fs.mkdirSync(RUNNING_DIR, { recursive: true });
     fs.writeFileSync(path.join(RUNNING_DIR, session + '.json'), JSON.stringify(list));
   } catch {}

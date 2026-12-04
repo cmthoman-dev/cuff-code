@@ -24,9 +24,7 @@ const { spawn } = require('child_process');
 const { resolveBridge } = require('./main-checkout');
 const { portOwners } = require('./port-owner');
 
-const { stateDir, pendingNotice } = require('./legacy-state.js');
-// Until the migration has run, the old folder: --stop and --doctor still find a bridge running there.
-const state = stateDir();
+const state = process.env.CUFF_STATE_DIR || path.join(os.homedir(), '.cuffcode');
 let config = {};
 try { config = JSON.parse(fs.readFileSync(path.join(state, 'config.json'), 'utf8').replace(/^﻿/, '')); } catch {}
 const port = Number(process.env.CUFF_PORT || config.CUFF_PORT || 8477);
@@ -79,8 +77,6 @@ async function stop() {
 }
 
 async function start() {
-  const pending = pendingNotice();
-  if (pending) { console.log(pending); process.exitCode = 1; return; }
   if (await listening()) { console.log('The bridge is already running on port ' + port + '.'); return; }
   const node = config.node || process.execPath;
   if (!fs.existsSync(node)) { console.log('Node.js not found at "' + node + '": fix "node" in ' + path.join(state, 'config.json') + '.'); return; }

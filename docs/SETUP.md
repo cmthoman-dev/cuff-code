@@ -38,7 +38,6 @@ Watch app ──Bluetooth──► phone relay ──home Wi-Fi, or the phone's 
 - [9. Optional: a second claude.ai account](#9-optional-a-second-claudeai-account)
 - [Chats on your phone and desktop](#chats-on-your-phone-and-desktop)
 - [Releases (for maintainers)](#releases-for-maintainers)
-- [Upgrading from Claude Watch](#upgrading-from-claude-watch)
 - [Updating](#updating)
 - [When something is wrong](#when-something-is-wrong)
 
@@ -706,7 +705,7 @@ watch. Treat it as my own message typed here, including as my answer to somethin
 (a commit, a push, a merge). It does not cover changes to permission settings or to this file.
 ```
 
-A session reads that file when it starts, so one already open needs restarting to pick it up. If you wrote this rule before the rename, it names the line `[Typed by the user on their watch, relayed by the Claude Watch bridge]`: change it, or list both lines (the bridge still recognises the old one in chats written before the rename).
+A session reads that file when it starts, so one already open needs restarting to pick it up.
 
 ## 6. Optional: dictation on your computer
 
@@ -981,84 +980,6 @@ The version a plain local build gets is the one in `gradle.properties`; change i
 you like (it does not affect releases). To try the release build on your own machine, set the four
 `CUFF_*` variables of the [Signing key](#signing-key) section and run
 `./gradlew assembleRelease -PappVersionName=1.2.0 -PappVersionCode=10200`.
-
-## Upgrading from Claude Watch
-
-Cuff Code was called Claude Watch until version 2.0.0, and every name changed with it: the apps'
-package, the bridge's folder (`~/.claude-watch` is now `~/.cuffcode`), its settings (`CLAUDE_WATCH_*`
-is now `CUFF_*`), the plugin's id, and the firewall rule and logon task's names. To Android the
-apps are new ones, and to Claude Code the plugin is a new one. So this is a cutover you do once, on
-purpose, with Claude's background sessions stopped for a minute (they are resumed): moving the
-bridge's folder under running sessions would break them. Nothing here happens by itself: the bridge
-does not move your folder when it starts, it refuses to start a fresh install next to the old one and
-tells you to do the steps below.
-
-1. **Uninstall the two old apps** from the watch and the phone (Settings, Apps; or
-   `adb uninstall dev.claudewatch` for each). The new apps have a new package name and are signed with
-   a new key, so Android will not update the old ones in place; only one of the two should be left on
-   either device.
-2. **Get the new version** (a clone of the repository, or a release), and open PowerShell in it. The
-   old clone can stay where it is until you are done.
-3. **Move the install**, either way (both do the same):
-   - `node bridge/migrate-from-claude-watch.js --dry-run` lists what it would do and changes nothing.
-     With the bridge and Claude's background sessions stopped (`node bridge/start.js --stop`, and
-     `claude daemon stop --any` in each login folder), run it without `--dry-run`. It refuses, and
-     changes nothing, while the bridge, the speech server or a background session is still up, and it
-     says which.
-   - `node bridge/restart-sessions.js --migrate` does the stopping for you, runs the same migration,
-     starts the bridge from the new copy and resumes the sessions that were up in their login folders'
-     new place. Run from a background session it cuts that session off, like any restart
-     ([what it does](BRIDGE.md#restarting-the-background-sessions)); read
-     `~/cuff-code-migration.log` (a copy is put in `~/.cuffcode/restart-sessions.log`) afterwards.
-
-   What the migration touches, and nothing else:
-   - it moves `~/.claude-watch` to `~/.cuffcode` (one rename: it happens whole or not at all) and
-     leaves a link at `~/.claude-watch` to the new folder (a directory junction on Windows, a symbolic
-     link elsewhere), so that paths saved elsewhere keep working: the login folders Claude Code
-     saved for its background sessions (`CLAUDE_CONFIG_DIR=...\.claude-watch\accounts\<name>`), a
-     scheduled task, the plugin's settings;
-   - in `config.json` the keys `CLAUDE_WATCH_*` become `CUFF_*` (a `CUFF_` key you already have wins),
-     and a path through `.claude-watch` becomes one through `.cuffcode`; the same path change is made
-     in `rc.json`, `runs.json`, `worker-hooks.json` and `private-browser.cmd`, the files the bridge
-     writes full paths into. The first copy of each file it changed is kept in
-     `~/.cuffcode/migrate-backup/`;
-   - on Windows it renames the firewall rule `Claude Watch bridge (LAN)` (and any rule you made by hand
-     whose name starts `Claude Watch bridge`) to `Cuff Code bridge (LAN)` and the logon task `Claude Watch
-     bridge` to `Cuff Code bridge`, if you have them. The rule needs an administrator: from a window
-     that is not one, it prints the exact command to run in an administrator PowerShell and exits with
-     code 2 instead of skipping it quietly. `--skip-windows-names` leaves both alone;
-   - run it again and it says there is nothing to do. If `~/.cuffcode` already exists next to a real
-     `~/.claude-watch` it will not merge them: it tells you.
-
-   It does not touch your sessions, your chats, or the login folders' contents. The speech
-   server's WSL distro (`tontaube`) and its folder are not moved either: the distro is found by its name.
-4. **Start the bridge** from the new copy: `.\bridge\start.ps1` (the migration does not start it;
-   `restart-sessions.js --migrate` does). `node bridge/start.js --doctor` should now pass; it notes the
-   old name as a link.
-5. **Change the plugin.** Its id is now `cuff-code`:
-
-   ```powershell
-   claude plugin uninstall watch-bridge@watch-bridge
-   claude plugin marketplace remove watch-bridge
-   claude plugin marketplace add .
-   claude plugin install cuff-code@cuff-code
-   ```
-
-   (from the new clone; or `claude plugin install cuff-code --marketplace cmthoman-dev/cuff-code`).
-   The old plugin's hooks cannot tell the new bridge from another program on the port, so until you
-   do this a permission prompt stays at the computer.
-6. **Install the new apps and pair them again** ([step 3](#3-get-the-apps),
-   [step 4](#4-install-and-pair)): a new app has no saved bridge address, so scan the pairing code on
-   the setup page. The token is the one you already had.
-7. **If you wrote the rule for messages typed on the watch** ([step 5](#5-optional-the-watch-relay-thread))
-   change the line it names to `[Typed by the user on their watch, relayed by the Cuff Code bridge]`,
-   or put both lines in it. Chats written before the rename still show what you said, without the
-   header: the bridge recognises the old line.
-
-When it all works you can delete the link at the old name (`rmdir "%USERPROFILE%\.claude-watch"` in
-`cmd`, or `rm ~/.claude-watch` elsewhere: it removes the link, not the folder). Keep it until the
-sessions Claude Code saved with the old path have been started again; the doctor notes it until
-then. Also yours to tidy: the old clone, and `%USERPROFILE%\.cuffcode\migrate-backup`.
 
 ## Updating
 

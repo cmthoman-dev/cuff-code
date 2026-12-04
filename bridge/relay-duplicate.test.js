@@ -19,7 +19,7 @@ const path = require('path');
 const crypto = require('crypto');
 const http = require('http');
 const { spawn } = require('child_process');
-const { WATCH_MARK, OLD_WATCH_MARK, WATCH_ACK, unmark, chatLine, directLines } = require('./chat-lines.js');
+const { WATCH_MARK, WATCH_ACK, unmark, chatLine, directLines } = require('./chat-lines.js');
 
 const marked = (text) => WATCH_MARK + '\n' + WATCH_ACK + '\n' + text;
 const when = '2026-11-30T20:20:19.463Z';
@@ -178,13 +178,4 @@ test('a thread\'s chat shows what you sent from the watch as typed, however the 
   const yours = j.messages.filter((m) => m.role === 'user').map((m) => m.text);
   assert.deepStrictEqual(yours, ['Do the first thing.', 'Do the second thing.', 'Then the third.']);
   assert.ok(!JSON.stringify(j.messages).includes('Typed by the user'));
-});
-
-test('a chat written before the rename (the Claude Watch header) still shows what you said', () => {
-  assert.strictEqual(OLD_WATCH_MARK, '[Typed by the user on their watch, relayed by the Claude Watch bridge]');
-  assert.notStrictEqual(OLD_WATCH_MARK, WATCH_MARK);
-  assert.strictEqual(unmark(OLD_WATCH_MARK + '\n' + WATCH_ACK + '\nhello'), 'hello');
-  assert.strictEqual(unmark(OLD_WATCH_MARK + '\nno ack line'), 'no ack line');
-  assert.strictEqual(chatLine({ author: 'user', body: OLD_WATCH_MARK + '\n' + WATCH_ACK + '\nhello', created_at: when }).text, 'hello');
-  assert.deepStrictEqual(directLines(userEvent(OLD_WATCH_MARK + '\n' + WATCH_ACK + '\nhello')).map((l) => [l.kind, l.text]), [['sent', 'hello']]);
 });

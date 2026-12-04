@@ -83,18 +83,6 @@ Control, but not a name given with `--remote-control <name>`.
 Don't run `claude daemon stop` from inside a session: it ends that session too, and nothing starts
 it again.
 
-`node bridge/restart-sessions.js --migrate` is the same restart with a cutover in the middle, for an
-install from before the rename (Claude Watch): after the services are stopped it stops the bridge, runs
-`bridge/migrate-from-claude-watch.js` (what it moves, rewrites and renames:
-[Upgrading from Claude Watch](SETUP.md#upgrading-from-claude-watch)), starts the bridge from the new
-folder and resumes each session in its login folder's new place. Its log is kept beside the folder
-while it is moved, in `~/cuff-code-migration.log`, and a copy goes into the new folder. If the
-migration refuses (something still holds the folder), nothing is moved: the sessions are resumed where
-they were, the bridge stays stopped, and the log says why. `--skip-windows-names` leaves the firewall
-rule and logon task alone. Until the migration has run, the bridge, `start.js`, `start.ps1` and the
-installer refuse to start a fresh install next to the old folder, and say so; `start.js --stop` and
-`--doctor` still work on it.
-
 ### Chats across a restart
 
 A restart or stop doesn't cut off chats the bridge is running. Each chat's `claude` process runs
@@ -555,7 +543,6 @@ All under `%USERPROFILE%\.cuffcode\` (`~/.cuffcode/`):
 | `bridge.pid` | The running bridge's process number, for `start.ps1` and `start.js` to stop it (removed when the bridge exits normally). |
 | `node-path` | The Node.js the bridge runs with (its path, one line, written at each start), for the plugin's hooks when a session's PATH has no `node` ([the plugin](#the-cuff-code-plugin-and-its-hooks)). |
 | `restart-sessions.log` | What `node bridge/restart-sessions.js` did, each time it ran. |
-| `migrate-backup/` | Only after `bridge/migrate-from-claude-watch.js` has run: the first copy of each file it rewrote. |
 | `private-browser.cmd` | A two-line launcher for your default browser's private window, made when the setup page's Add account opens the sign-in (Windows). |
 | `quick-chat/` | The folder quick chats run in. |
 | `session-models.json` | Model and effort of chats the bridge runs. |

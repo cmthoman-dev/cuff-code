@@ -9,15 +9,11 @@
 // message once more than the bridge's own log of what it sent: one delivery, written down twice. The
 // watch shows what you said, without the header, so the two copies read as one.
 const WATCH_MARK = "[Typed by the user on their watch, relayed by the Cuff Code bridge]";
-// What the bridge wrote before it was renamed (Claude Watch). Chats already holding it must still show
-// what you said, without the header, so it is still recognised on the way back in.
-const OLD_WATCH_MARK = "[Typed by the user on their watch, relayed by the Claude Watch bridge]";
 // The second line: a short acknowledgement first, so the watch shows the message arrived.
 const WATCH_ACK = '(Start your reply with one short line acknowledging this, before any tool call.)';
 const unmark = (text) => {
-  const mark = [WATCH_MARK, OLD_WATCH_MARK].find((m) => text.startsWith(m));
-  if (!mark) return text;
-  const rest = text.slice(mark.length).trim();
+  if (!text.startsWith(WATCH_MARK)) return text;
+  const rest = text.slice(WATCH_MARK.length).trim();
   return rest.startsWith(WATCH_ACK) ? rest.slice(WATCH_ACK.length).trim() : rest;
 };
 
@@ -74,4 +70,4 @@ function directLines(e) {
   return l ? [l] : [];
 }
 
-module.exports = { WATCH_MARK, OLD_WATCH_MARK, WATCH_ACK, CARD_NOTE, unmark, chatLine, directLines };
+module.exports = { WATCH_MARK, WATCH_ACK, CARD_NOTE, unmark, chatLine, directLines };

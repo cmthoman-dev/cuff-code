@@ -60,10 +60,7 @@ the bridge noted in `~/.cuffcode/node-path`.
   commit messages. Tests and guide pictures use made-up chats.
 - **The bridge's state is the user's:** `~/.cuffcode` holds the access token, accounts and
   settings. Read it to diagnose; don't change it unless asked. Tests use their own state folder
-  (`CUFF_STATE_DIR`, or a made-up home for the migration's tests). A machine that still has the
-  folder from before the rename (`~/.claude-watch`) is moved by the owner, once, with
-  `bridge/migrate-from-claude-watch.js` or `restart-sessions.js --migrate`: never run either against
-  the real folder yourself (`--dry-run` only reads, and is fine).
+  (`CUFF_STATE_DIR`).
 - **Speech runs on the CPU by default.** Don't make a graphics card a requirement or the fix for
   slowness.
 - **Keep latency in mind:** the watch waits on the bridge for every screen and every reply read

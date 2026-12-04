@@ -45,12 +45,6 @@ fi
 case "$(uname -s)" in Darwin|Linux) ;; *) echo "install.sh is for macOS and Linux; on Windows use install.ps1." >&2; exit 1 ;; esac
 
 STATE="${STATE_ARG:-${CUFF_STATE_DIR:-$HOME/.cuffcode}}"
-# An install from before the rename (Claude Watch) is still in ~/.claude-watch: do not start a fresh one beside it.
-if [ -z "${STATE_ARG:-}${CUFF_STATE_DIR:-}" ] && [ -d "$HOME/.claude-watch" ] && [ ! -L "$HOME/.claude-watch" ] && [ ! -e "$HOME/.cuffcode" ]; then
-  echo "Your settings and logins are still in $HOME/.claude-watch (Claude Watch, the name before Cuff Code). Cuff Code keeps them in $HOME/.cuffcode and will not start a fresh install next to the old one." >&2
-  echo "With the bridge and Claude's background services stopped, run: node bridge/migrate-from-claude-watch.js   (or: node bridge/restart-sessions.js --migrate). See docs/SETUP.md, \"Upgrading from Claude Watch\"." >&2
-  exit 1
-fi
 export CUFF_STATE_DIR="$STATE"
 CHANGED=0; SKIPPED=""
 

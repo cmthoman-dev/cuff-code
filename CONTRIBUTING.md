@@ -33,10 +33,8 @@ CI runs the same on every push and pull request.
 
 ## Internal names
 
-The project was called Claude Watch before version 2.0.0, and every name changed with it: the
-Android package `dev.cuffcode`, the `~/.cuffcode` state folder, the `CUFF_*` settings, the
-`cuffcode://` pairing link and so on. [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md#internal-names)
-lists them; `bridge/migrate-from-claude-watch.js` is the only code that still knows the old ones.
+The Android package is `dev.cuffcode`, the state folder `~/.cuffcode`, the settings `CUFF_*` and the
+pairing link `cuffcode://`. [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md#internal-names) lists them.
 
 ## Conduct
 

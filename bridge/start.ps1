@@ -21,20 +21,6 @@ param([switch]$Stop, [switch]$Restart, [switch]$Setup, [switch]$Here)
 
 # CUFF_STATE_DIR moves the bridge's folder (as it does for the bridge itself and start.js).
 $state = if ($env:CUFF_STATE_DIR) { $env:CUFF_STATE_DIR } else { Join-Path $HOME '.cuffcode' }
-# An install from before the rename (Claude Watch) is still in ~/.claude-watch, and not moved yet: it is
-# used only to stop the bridge that runs from it. A fresh folder is never made beside it.
-if (-not $env:CUFF_STATE_DIR -and -not (Test-Path -LiteralPath $state)) {
-    $oldState = Join-Path $HOME '.claude-watch'
-    $oldItem = Get-Item -LiteralPath $oldState -Force -ErrorAction SilentlyContinue
-    if ($oldItem -and $oldItem.PSIsContainer -and -not ($oldItem.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
-        if ($Stop) { $state = $oldState }
-        else {
-            Write-Host "Your settings and logins are still in $oldState (Claude Watch, the name before Cuff Code). Cuff Code keeps them in $state and will not start a fresh install next to the old one."
-            Write-Host 'With the bridge and Claude''s background services stopped, run: node bridge\migrate-from-claude-watch.js   (or: node bridge\restart-sessions.js --migrate, which stops and restarts them for you). See docs\SETUP.md, "Upgrading from Claude Watch".'
-            exit 1
-        }
-    }
-}
 New-Item -ItemType Directory -Force $state | Out-Null
 $log = Join-Path $state 'bridge.log'
 

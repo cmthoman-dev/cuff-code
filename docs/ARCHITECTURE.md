@@ -297,8 +297,7 @@ needs it and stops it after 10 minutes without use (Flash or Natural (CPU), when
 
 ## Internal names
 
-Cuff Code was called Claude Watch before version 2.0.0. Everything now says Cuff Code, inside as well
-as outside. These are the identifiers, so you can find them:
+These are the identifiers, so you can find them:
 
 | Name | Where |
 | --- | --- |
@@ -308,11 +307,6 @@ as outside. These are the identifiers, so you can find them:
 | `~/.cuffcode` | The bridge's state folder (`%USERPROFILE%\.cuffcode` on Windows). |
 | `CUFF_*` | The bridge's settings (environment variables, or keys of `config.json`); `CUFF_STATE_DIR` moves the state folder. The setup page's header is `X-Cuff-Setup`. |
 | `cuff-code` | The Claude Code plugin's id and its marketplace's name (`claude plugin install cuff-code@cuff-code`). |
-| "Cuff Code bridge (LAN)", "Cuff Code bridge" | The firewall rule the installer makes and the logon task the docs make. `uninstall.ps1` and the doctor find them by these names, and by the old ones. |
-| `[Typed by the user on their watch, relayed by the Cuff Code bridge]` | The line the bridge puts before a message typed on the watch, so Claude (and your `CLAUDE.md` rule) can tell it from your own typing. The bridge still recognises the old line, `...relayed by the Claude Watch bridge]`, in chats written before the rename. |
+| "Cuff Code bridge (LAN)", "Cuff Code bridge" | The firewall rule the installer makes and the logon task the docs make. `uninstall.ps1` and the doctor find them by these names. |
+| `[Typed by the user on their watch, relayed by the Cuff Code bridge]` | The line the bridge puts before a message typed on the watch, so Claude (and your `CLAUDE.md` rule) can tell it from your own typing. |
 | `CuffCode`, `cuff-code-apks` | The Gradle project name and the CI artifact name. |
-
-The old names live in one place only: `bridge/migrate-from-claude-watch.js`, and the few places that point
-to it (the bridge, installer, doctor and uninstaller, which also look for the old firewall rule and
-task). It moves an existing install over and leaves a link at `~/.claude-watch` so that paths saved
-elsewhere keep working; see [Upgrading from Claude Watch](SETUP.md#upgrading-from-claude-watch).

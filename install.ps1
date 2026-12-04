@@ -87,11 +87,6 @@ if ($WhatIfPreference) { Write-Host '(-WhatIf: showing what would happen; nothin
 
 # ---- where things go ------------------------------------------------------------------------------------
 $state = Get-StateDir -Override $StateDir
-$legacyNotice = Get-LegacyNotice -StateOverride $StateDir
-if ($legacyNotice) {
-    Write-Problem $legacyNotice
-    exit 1
-}
 if ($StateDir) { $env:CUFF_STATE_DIR = $state }
 $config = Read-ConfigFile -StateDir $state
 if (-not $config.Valid) {

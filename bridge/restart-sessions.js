@@ -8,11 +8,8 @@
 //   node bridge/restart-sessions.js              do it in the background and return at once
 //   node bridge/restart-sessions.js --dry-run    only list what it would stop and resume
 //   node bridge/restart-sessions.js --no-bridge  leave the bridge as it is
-//   node bridge/restart-sessions.js --migrate    also move an install from before the rename (Claude
-//                                                Watch, ~/.claude-watch) to Cuff Code: see below
 //
-// What it does, logged to ~/.cuffcode/restart-sessions.log (with --migrate, to ~/cuff-code-migration.log,
-// because the folder is being moved, and copied into the new folder at the end):
+// What it does, logged to ~/.cuffcode/restart-sessions.log:
 //   1. Notes the background sessions that are up in each login folder (~/.claude and each account
 //      folder under ~/.cuffcode/accounts, as the bridge finds them), and which are mid-turn.
 //   2. Waits a few seconds, so the command that started it can return to its session.
@@ -21,10 +18,6 @@
 //   5. Resumes each noted session (`claude --bg --resume <id>`, which keeps its own saved options:
 //      name, model, Remote Control) and tells each one that was mid-turn to carry on, so a session
 //      that asked for the restart picks up where it was and reports back.
-// With --migrate, between 3 and 4 it stops the bridge and runs bridge/migrate-from-claude-watch.js
-// (what it moves and rewrites is listed there), then starts the bridge and resumes each session in its
-// login folder's new place, ~/.cuffcode/accounts/<name>. If the migration refuses, nothing is moved:
-// the sessions are resumed where they were, the bridge stays stopped, and the log says why.
 // On Windows the PATH is read afresh from the registry first, so the new services, and every
 // session they start, get the current PATH rather than the one the old service was started with.
 'use strict';
@@ -33,18 +26,12 @@ const os = require('os');
 const path = require('path');
 const { spawn, spawnSync } = require('child_process');
 
-const { stateDir, legacyState } = require('./legacy-state.js');
-const { migrate } = require('./migrate-from-claude-watch.js');
 
-let STATE_DIR = stateDir(); // until the migration has run, the old folder: it is where the login folders are
+const STATE_DIR = process.env.CUFF_STATE_DIR || path.join(os.homedir(), '.cuffcode');
 const args = process.argv.slice(2);
 const DRY = args.includes('--dry-run');
 const NO_BRIDGE = args.includes('--no-bridge');
-const MIGRATE = args.includes('--migrate');
-const SKIP_WINDOWS_NAMES = args.includes('--skip-windows-names'); // with --migrate: leave the firewall rule and task
-// The folder is moved by --migrate, so its log lives beside it, and is copied in when it is done.
-const HOME_LOG = path.join(os.homedir(), 'cuff-code-migration.log');
-const LOG = MIGRATE ? HOME_LOG : path.join(STATE_DIR, 'restart-sessions.log');
+const LOG = path.join(STATE_DIR, 'restart-sessions.log');
 const NOW = args.includes('--now'); // the detached run itself
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const NOTE = 'Claude\'s background service was just restarted (bridge/restart-sessions.js), which cut off your last turn. Carry on where you left off; if you were the one restarting it, check that it worked and report back.';
@@ -57,14 +44,10 @@ for (const k of Object.keys(process.env)) {
 
 let config = {};
 try { config = JSON.parse(fs.readFileSync(path.join(STATE_DIR, 'config.json'), 'utf8').replace(/^﻿/, '')); } catch {}
-// An install that is not migrated yet has the old key names in its config.json: read them as the new ones.
-for (const k of Object.keys(config)) if (/^CLAUDE_WATCH_/.test(k) && config[k.replace(/^CLAUDE_WATCH_/, 'CUFF_')] === undefined) config[k.replace(/^CLAUDE_WATCH_/, 'CUFF_')] = config[k];
 const CLAUDE_BIN = process.env.CUFF_CLAUDE_BIN || config.CUFF_CLAUDE_BIN || 'claude';
 
-const logged = []; // what was logged, for --migrate to leave a copy in the moved folder
 function log(msg) {
   const line = `[${new Date().toISOString()}] ${msg}`;
-  logged.push(line);
   console.log(line);
 }
 
@@ -132,7 +115,7 @@ function typeInto(s, text) {
 }
 
 async function run() {
-  if (!MIGRATE) fs.mkdirSync(STATE_DIR, { recursive: true });
+  fs.mkdirSync(STATE_DIR, { recursive: true });
   const dirs = loginDirs();
   const noted = [];
   for (const dir of dirs) {
@@ -141,10 +124,6 @@ async function run() {
   }
   log(`login folders: ${dirs.join(', ')}`);
   log(noted.length ? `background sessions up: ${noted.map((s) => `${s.short} (${s.busy ? 'mid-turn' : 'idle'}, ${s.name || s.cwd})`).join('; ')}` : 'no background sessions up');
-  if (MIGRATE) {
-    log(legacyState(os.homedir()).status === 'pending' ? 'migration: the old folder would be moved to the new one:' : 'migration: the old folder is not waiting to be moved; what is left to do:');
-    await migrate({ dryRun: true, skipRunningCheck: true, skipWindowsNames: SKIP_WINDOWS_NAMES, deps: { log } });
-  }
   if (DRY) { log('dry run: nothing stopped'); return; }
 
   await sleep(4000); // let the command that started this return to its session first
@@ -166,24 +145,7 @@ async function run() {
     const r = spawnSync(node, [path.join(__dirname, 'start.js'), arg], { encoding: 'utf8', windowsHide: true, timeout: 120_000 });
     return ((r.stdout || '') + (r.stderr || '')).trim().split(/\r?\n/).filter((l) => /Stopped|Started|not running|already running|Could not|not answering|still in|listening/.test(l)).join(' ');
   };
-  let migrationFailed = false;
-  let remap = (p) => p;
-  if (MIGRATE) {
-    if (!NO_BRIDGE) log(`bridge: ${startJs('--stop') || 'stop ran'}`);
-    const r = await migrate({ skipWindowsNames: SKIP_WINDOWS_NAMES, deps: { log } });
-    if (!r.ok) {
-      migrationFailed = true;
-      log('the migration did not run, so nothing was moved; the sessions are resumed where they were and the bridge stays stopped. Fix what it says, then run this again.');
-    } else {
-      const st = legacyState(os.homedir());
-      const from = st.oldDir.toLowerCase();
-      remap = (p) => (typeof p === 'string' && p.toLowerCase().startsWith(from) && /^[\\/]|^$/.test(p.slice(from.length)) ? st.newDir + p.slice(from.length) : p);
-      STATE_DIR = st.newDir;
-      for (const s of noted) s.dir = remap(s.dir);
-      log('migration done: the login folders are now under ' + st.newDir);
-    }
-  }
-  if (!NO_BRIDGE && !migrationFailed) log(`bridge: ${startJs('--restart') || 'restart ran'}`);
+  if (!NO_BRIDGE) log(`bridge: ${startJs('--restart') || 'restart ran'}`);
 
   for (const s of noted) {
     const r = claude(['--bg', '--resume', s.sessionId], s.dir, s.cwd, 90_000);
@@ -196,17 +158,13 @@ async function run() {
     log(ok ? `told ${s.short} to carry on` : `${s.short} is resumed but could not be told to carry on`);
   }
   log('done');
-  if (MIGRATE && !migrationFailed) {
-    // The log was kept beside the folder while it moved; a copy goes in with the rest.
-    try { fs.writeFileSync(path.join(STATE_DIR, 'restart-sessions.log'), logged.join('\n') + '\n'); } catch {}
-  }
 }
 
 if (NOW || DRY) {
   run().catch((e) => { log('failed: ' + (e && e.stack || e)); process.exitCode = 1; });
 } else {
   // Run detached, with its output in the log, so it outlives the session that started it.
-  if (!MIGRATE) fs.mkdirSync(STATE_DIR, { recursive: true });
+  fs.mkdirSync(STATE_DIR, { recursive: true });
   const out = fs.openSync(LOG, 'w');
   const child = spawn(process.execPath, [__filename, '--now', ...args], { detached: true, stdio: ['ignore', out, out], windowsHide: true, cwd: os.homedir() });
   child.unref();
