@@ -278,15 +278,29 @@ class DemoFrames {
         end()
     }
 
-    /** Background workers: the model menu's helpers and their limits, then the helpers themselves. */
+    /** The model screen, reached as in the usage clip: the model and effort lists (an effort is picked), then Background workers and their limits. */
     @Test fun workers() {
-        begin("workers", Screen.Home, Screen.Chat(GuideScreens.PROJECT, "s-trail", "Trail map offline mode", helpers = 2),
-            Screen.Model(GuideScreens.PROJECT, "s-trail", "Trail map offline mode", helpers = 2), ready = "Opus 5.5 · high")
-        hold(10)
-        bringUp("Helpers", exact = false); hold(10)
-        scroll(0.7f, 50); hold(70)
-        bringUp("Helpers", up = true); hold(6)
-        tap("Helpers"); settle("Explore the map tile cache"); hold(50)
+        begin("workers", Screen.Home, Screen.Chat(GuideScreens.PROJECT, "s-trail", "Trail map offline mode", helpers = 2), ready = "Next step", fiveHour = 40)
+        hold(4)
+        val badge = androidx.compose.ui.test.hasContentDescription("Opus", substring = true) and hasClickAction()
+        compose.onAllNodes(badge)[0].performClick(); tick()
+        settle("Context"); hold(10)
+        scroll(1.0f, 120)
+        bringUp("Xhigh", exact = true); hold(4)
+        tap("Xhigh", exact = true); hold(24)
+        bringUp("Helpers", exact = false); hold(8)
+        scroll(0.7f, 50); hold(90)
+        scroll(0.5f, 40); hold(60)
+        end()
+    }
+
+    /** The tasks page, down to a background job, and the helper's own chat (read only). */
+    @Test fun jobs2() {
+        begin("jobs2", Screen.Home, Screen.Chat(GuideScreens.PROJECT, "s-trail", "Trail map offline mode", helpers = 2), ready = "Next step")
+        hold(6)
+        swipeSideways(); settle("Update the guide"); hold(8)
+        bringUp("Review the download", centre = true); hold(60)
+        tap("Review the download"); settle("easy to hit"); hold(70)
         end()
     }
 

@@ -8,7 +8,7 @@ import plan from '../public/frames/plan.json';
 import model from '../public/frames/model.json';
 import settings from '../public/frames/settings.json';
 import workers from '../public/frames/workers.json';
-import jobs from '../public/frames/jobs.json';
+import jobs2 from '../public/frames/jobs2.json';
 import updates from '../public/frames/updates.json';
 import answer from '../public/frames/answer.json';
 import voice from '../public/frames/voice.json';
@@ -28,7 +28,7 @@ export type Diagram = 'relay' | 'privacy' | 'plugin';
 
 // A scene is self-contained: its picture (footage of the real watch app; stills of the guide's pictures; a drawn diagram; or the end
 // card), a caption and its narration. `hold` frames of the first picture come before footage starts; `trim` cuts footage short.
-export type Scene = { caption: string; sub?: string[]; lines: Line[]; shows: string } & (
+export type Scene = { caption: string; sub?: string[]; lines: Line[]; shows: string; whole?: boolean } & (
   | { clip: string; footage: Footage; hold?: number; trim?: number; from?: number }
   | { tour: 'rings'; frames: number }
   | { stills: { screen: string; from: number }[]; taps: Tap[]; frames: number; listen?: { id: string; screen: string } }
@@ -74,33 +74,34 @@ export const SCENE_DEFS: Record<string, Scene> = {
   },
   working: { clip: 'working', footage: working, caption: 'Claude keeps working on your computer', lines: [{ id: 'g5', at: 0 }], shows: 'A chat marked as working' },
   tasks: {
-    clip: 'jobs', footage: jobs, trim: 150, caption: 'Follow along on the tasks page', sub: ['Every step, in order', 'Helpers and commands running in the background'],
-    lines: [{ id: 'g6', at: 4 }, { id: 'gj1', at: 46 }], shows: 'Swipe to the tasks page, then scroll to Background jobs: a helper agent and a command, running',
+    clip: 'jobs2', footage: jobs2, hold: 18, caption: 'Tasks and background helpers', sub: ['What Claude is working on', 'Helpers and commands in the background', "Read a helper's history"],
+    lines: [{ id: 'gnw', at: 6 }, { id: 'gw2', tap: 0, lead: 6 }],
+    shows: 'Swipe to the tasks page, scroll to Background jobs, tap a helper agent and read its chat (read only)',
   },
   plan: { clip: 'plan', footage: plan, caption: 'Plans and files, as cards', lines: [{ id: 'g7', at: 0 }], shows: 'A plan card in a chat, scrolled up' },
   ringtour: {
     tour: 'rings', frames: 60, caption: 'Your usage, at a glance', sub: ['Weekly usage', 'Context', 'Some Claude Code plans: 5-hour limit'],
-    lines: [{ id: 'g8', at: 4 }, { id: 'g8w' }, { id: 'g8c' }, { id: 'g8f' }],
+    lines: [{ id: 'g8', at: 4, after: 30 }, { id: 'g8w' }, { id: 'g8c' }, { id: 'g8f' }],
     shows: 'A chat on the watch; the outer weekly ring, the dashed context ring and the five-hour bar under the badge are highlighted in turn',
   },
   usage: {
-    clip: 'model', footage: model, from: 224, caption: 'The numbers, the model, the effort', sub: ['Tap the badge', 'Model and effort'],
-    lines: [{ id: 'g9', tap: 0 }, { id: 'g9b' }],
-    shows: 'Tap the badge; the numbers; the model and effort lists; an effort is picked',
+    clip: 'model', footage: model, from: 224, hold: 90, trim: 60, caption: 'The model badge', sub: ['Model and effort', 'Tap for usage in numbers'],
+    lines: [{ id: 'g9', at: 0 }],
+    shows: 'The chat on the watch, then the badge is tapped and the usage in numbers shows',
   },
-  rings: { clip: 'settings', footage: settings, caption: 'Rings and tile, your way', lines: [{ id: 'g10', at: 0 }], shows: 'Display settings: which rings and tile to show' },
+  rings: { clip: 'settings', footage: settings, whole: true, caption: 'Rings and tile, your way', lines: [{ id: 'g10', at: 0 }], shows: 'Display settings: which rings and tile to show' },
   workers: {
-    clip: 'workers', footage: workers, caption: 'Background helpers', sub: ['Side jobs Claude hands off', 'Limits you set', 'Read what each one did'],
-    lines: [{ id: 'gw1', at: 8 }, { id: 'gw3' }, { id: 'gw2', tap: 0, lead: 8 }],
-    shows: 'Model menu scrolls to Background workers (Helpers, At once, Strongest model, Highest effort); Helpers is tapped and listed',
+    clip: 'workers', footage: workers, from: 14, whole: true, caption: 'Model, effort and helpers', sub: ['Pick a model and effort', 'Helpers and their limits'],
+    lines: [{ id: 'gw1', at: 8 }, { id: 'g9b', tap: 0, lead: 54 }, { id: 'gw3' }],
+    shows: 'The model screen: model and effort lists (an effort is tapped), then Background workers: Helpers, At once, Strongest model, Highest effort',
   },
-  updates: { clip: 'updates', footage: updates, caption: 'See what needs you', lines: [{ id: 'g11', at: 0 }], shows: 'Swipe to Updates; tap the chat that is waiting' },
+  updates: { clip: 'updates', footage: updates, caption: 'See what needs you', lines: [{ id: 'g11', at: 0, after: 30 }], shows: 'Swipe to Updates; tap the chat that is waiting' },
   answer: {
     clip: 'answer', footage: answer, caption: 'Answer with a tap', lines: [{ id: 'gq', at: 2 }, { id: 'g12', tap: 0, lead: 27 }],
     shows: 'Claude asks two questions; options are tapped, then Send answer',
   },
   voice: {
-    clip: 'voice', footage: voice, caption: 'Hear replies in any voice',
+    clip: 'voice', footage: voice, hold: 95, caption: 'Hear replies in any voice',
     lines: [{ id: 'g13', endTap: 0 }, { id: 't1', tap: 0, lead: -2 }, { id: 't3', tap: 1, lead: -2 }],
     shows: 'Voices screen: pick Daniel (agentic), then Nora (conversational)',
   },
@@ -110,36 +111,40 @@ export const SCENE_DEFS: Record<string, Scene> = {
     shows: 'The watch dimmed in conversation mode: Your turn, Reading (Claude, William), the microphone opens by itself (Listening), Hannah answers (words as said), Sending, Claude is working, Reading, Your turn',
   },
   match: {
-    clip: 'match', footage: match, trim: 235, caption: 'Voice match', sub: ['Only your voice counts', 'Strictness is yours to set'],
-    lines: [{ id: 'm1', at: 56 }, { id: 'm4', at: 176 }], shows: 'Settings scrolls to Voice match, then Match strictness',
+    clip: 'match', footage: match, trim: 170, caption: 'Voice match', sub: ['Only your voice counts', 'Record a sample once', 'Strictness is yours to set'],
+    lines: [{ id: 'm1', at: 30 }], shows: 'Settings scrolls to Voice match',
   },
   enrol: {
-    stills: [{ screen: 'dictation-enroll', from: 0 }], taps: [], frames: 60, caption: 'Record your voice once', sub: ['Read the passage aloud', 'The voiceprint stays on your computer'],
-    lines: [{ id: 'm2', at: 4 }, { id: 'm3' }], shows: 'The recording screen: the passage to read, Cancel and Send',
+    stills: [{ screen: 'dictation-enroll', from: 0 }], taps: [], frames: 60, caption: 'Record your voice once', sub: ['Read the passage aloud', 'About 15 seconds'],
+    lines: [{ id: 'm2', at: 4 }], shows: 'The recording screen: the passage to read, Cancel and Send',
+  },
+  match2: {
+    clip: 'match', footage: match, from: 150, trim: 130, caption: 'Voice match', sub: ['Strictness is yours to set', 'The voiceprint stays on your computer'],
+    lines: [{ id: 'm4', at: 20 }, { id: 'm3' }], shows: 'Settings: Match strictness',
   },
   plugin: {
     diagram: 'plugin', frames: 60, caption: 'Your terminal sessions, too', sub: ['Permission prompts: allow or deny', "Claude's questions", 'Session start'],
-    lines: [{ id: 'p1', at: 4 }, { id: 'p2' }, { id: 'p3' }],
+    lines: [{ id: 'p1', at: 4, after: 30 }, { id: 'p2' }, { id: 'p3' }],
     shows: 'Diagram: Claude Code in a terminal, the plugin hooks, the bridge, the watch; permission prompts, questions, session start',
   },
   relay: {
     diagram: 'relay', frames: 60, caption: 'On the go', sub: ['Watch to phone', 'Phone to your computer', 'Home Wi-Fi or a private network'],
-    lines: [{ id: 'd1a', at: 4 }, { id: 'd1b' }], shows: 'Diagram: watch, phone, your computer',
+    lines: [{ id: 'd1a', at: 4, after: 30 }, { id: 'd1b' }], shows: 'Diagram: watch, phone, your computer',
   },
   privacy: {
     diagram: 'privacy', frames: 60, caption: 'Private, on your own computer',
     sub: ['Bridge, dictation and voices run locally', 'No Cuff Code server, no telemetry', 'Your own Claude account (or several)'],
-    lines: [{ id: 'd2a', at: 4 }, { id: 'd2b' }, { id: 'd2c' }], shows: 'Diagram: what runs on your computer; Anthropic; no Cuff Code server, no telemetry',
+    lines: [{ id: 'd2a', at: 4, after: 30 }, { id: 'd2b' }, { id: 'd2c' }], shows: 'Diagram: what runs on your computer; Anthropic; no Cuff Code server, no telemetry',
   },
-  themes: { clip: 'themes', footage: themes, caption: 'Six colour themes', lines: [{ id: 'd3', at: 0 }], shows: 'Theme picker: Indigo, then Mint' },
+  themes: { clip: 'themes', footage: themes, caption: 'Six colour themes', lines: [{ id: 'd3', at: 0, after: 30 }], shows: 'Theme picker: Indigo, then Mint' },
   creative: {
     dim: 'demo', frames: 60, caption: 'Not just for code', sub: ['Creative work, too', 'This video was made in a conversation'],
-    lines: [{ id: 'n1', at: 6 }], shows: 'A dimmed chat titled Demo video, Claude is working',
+    lines: [{ id: 'n1', at: 6, after: 30 }], shows: 'A dimmed chat titled Demo video, Claude is working',
   },
-  end: { end: true, caption: '', lines: [{ id: TAGLINE, at: 2 }], shows: 'End card: name, tagline, repository, small print' },
+  end: { end: true, caption: '', lines: [{ id: TAGLINE, at: 2, after: 30 }], shows: 'End card: name, tagline, repository, small print' },
 };
 
-export const FULL = ['browse', 'newchat', 'dictation', 'working', 'tasks', 'plan', 'ringtour', 'usage', 'rings', 'workers', 'updates', 'answer', 'voice', 'converse', 'match', 'enrol', 'plugin', 'relay', 'privacy', 'themes', 'creative', 'end'];
+export const FULL = ['browse', 'newchat', 'dictation', 'working', 'plan', 'ringtour', 'usage', 'rings', 'workers', 'tasks', 'updates', 'answer', 'voice', 'converse', 'match', 'enrol', 'match2', 'plugin', 'relay', 'privacy', 'themes', 'creative', 'end'];
 
 export const holdOf = (s: Scene) => ('clip' in s ? s.hold ?? 0 : 0);
 export const fromOf = (s: Scene) => ('clip' in s ? s.from ?? 0 : 0);
@@ -176,7 +181,7 @@ export const layout = (ids: string[]) => {
     placed.push(here);
     const last = here[here.length - 1];
     const len = 'end' in s ? last.at + dur(last.id) + 22
-      : Math.max(framesOf(s), last.at + Math.round(dur(last.id) * 0.6) + 6, ('diagram' in s || 'dim' in s || 'tour' in s) ? last.at + dur(last.id) + 10 : 0);
+      : Math.max(framesOf(s), last.at + Math.round(dur(last.id) * 0.6) + 6, ('diagram' in s || 'dim' in s || 'tour' in s) ? last.at + dur(last.id) + 10 : 0, s.whole ? last.at + dur(last.id) + 6 : 0);
     lens.push(len);
     at += len - CUT;
   });
