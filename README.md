@@ -75,8 +75,7 @@ the watch.
 ## How it works
 
 ```
-watch -----------> phone -----------------> bridge -----> claude CLI
-       Bluetooth          Wi-Fi or tunnel
+Watch app ──Bluetooth──► phone relay ──home Wi-Fi, or a tunnel home──► bridge ──► claude CLI
 ```
 
 The watch talks to the phone over the usual Wear OS link. The phone forwards requests to the bridge
