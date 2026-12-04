@@ -939,7 +939,7 @@ class VoiceActivity : ComponentActivity() {
         /** The sample stops by itself after this; about 15 seconds of reading is plenty. */
         private const val ENROLL_MS = 30_000
         /** What to read for the sample: a mix of sounds, in your usual voice. */
-        private const val PASSAGE = "Read this aloud in your normal voice:\n\nHi Claude, can you check the build and run the tests? If they pass, commit the changes and push them. Then tell me what you found, and read me the summary while I walk."
+        private const val PASSAGE = "Read this aloud in your normal voice:\n\nHi Claude, can you check the build and run the tests? If they pass, commit the changes and push them. Then give me a short summary of what changed and anything I should look at."
         /** The audio kept for a channel that isn't open yet is capped at this much; past it the watch's dictation is used. */
         private const val MAX_BUFFER_MS = 30_000
         /** Bytes of audio (16-bit mono) in a millisecond. */
