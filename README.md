@@ -2,9 +2,9 @@
 
 Claude Code on your wrist.
 
-Cuff Code is unofficial and not affiliated with or endorsed by Anthropic. "Claude" and "Claude Code" are
-Anthropic's trademarks, used here only to say what it works with. You need your own Claude Code and
-Anthropic account.
+> **Unofficial.** Cuff Code is not affiliated with or endorsed by Anthropic. "Claude" and "Claude Code"
+> are Anthropic's trademarks, used here only to say what it works with. You need your own Claude Code
+> and Anthropic account.
 
 A Wear OS watch app, an Android phone app and a small Node.js program on your computer, the bridge,
 let you work with Claude Code sessions from your wrist. Claude Code keeps running on the computer. The
@@ -17,6 +17,8 @@ latest chats. The watch has three colour themes, chosen in Settings.
 <img src="docs/guide/annotated/chat-reply.png" width="220" alt="A chat">
 <img src="docs/guide/annotated/dictation-listening.png" width="220" alt="Dictation: your words as you speak">
 </p>
+
+## What it does
 
 Beyond reading and replying, you can:
 
