@@ -29,7 +29,10 @@ CI runs the same on every push and pull request.
 - The bridge has no dependencies, and that is on purpose. Speech runs on the CPU by default; do not make
   a graphics card a requirement.
 - Keep latency in mind: the watch waits on the bridge for every screen.
-- Work in a branch and open a pull request; do not touch your real `~/.cuffcode` folder in tests.
+- Work in a branch named `<your GitHub username>/<type>/<what it does>` and open a pull request. The type is
+  one of `feature`, `fix`, `docs`, `refactor`, `test` or `chore`; the last part is a few words joined by
+  hyphens, e.g. `cmthoman-dev/feature/add-demo-video-render`. Do not touch your real `~/.cuffcode`
+  folder in tests.
 
 ## Internal names
 
