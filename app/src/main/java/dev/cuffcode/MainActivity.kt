@@ -1485,7 +1485,7 @@ fun BoxScope.TopCap(label: String, onClick: () -> Unit) {
 
 /**
  * What the bottom edge button does. [voice] is null where there is no voice mode; otherwise
- * [onLong] switches it and a speaker shows beside the label, filled when it is on.
+ * [onLong] switches it and a [VoiceMark] shows beside the label, full strength when it is on.
  */
 class EdgeAction(val label: String, val enabled: Boolean, val onClick: () -> Unit, val onLong: (() -> Unit)? = null, val voice: Boolean? = null)
 
@@ -1500,22 +1500,7 @@ fun BoxScope.EdgeButton(action: EdgeAction) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
             Text(action.label, maxLines = 1, fontWeight = FontWeight.Bold, style = MaterialTheme.typography.caption1, color = text)
             val voice = action.voice
-            if (voice != null) {
-                Canvas(Modifier.size(width = 13.dp, height = 11.dp)) {
-                    val h = size.height
-                    val u = size.width / 13
-                    val body = Path().apply {
-                        moveTo(0f, h * 0.32f); lineTo(3 * u, h * 0.32f); lineTo(7 * u, 0f)
-                        lineTo(7 * u, h); lineTo(3 * u, h * 0.68f); lineTo(0f, h * 0.68f); close()
-                    }
-                    if (voice) {
-                        drawPath(body, text)
-                        drawArc(text, -50f, 100f, useCenter = false, topLeft = Offset(5 * u, h * 0.1f), size = Size(7 * u, h * 0.8f), style = Stroke(1.4f * u, cap = StrokeCap.Round))
-                    } else {
-                        drawPath(body, text.copy(alpha = 0.55f), style = Stroke(1.2f * u))
-                    }
-                }
-            }
+            if (voice != null) VoiceMark(voice, text)
         }
     }
     Box(
@@ -1527,6 +1512,30 @@ fun BoxScope.EdgeButton(action: EdgeAction) {
                 onClick = { if (enabled) action.onClick() },
             ),
     )
+}
+
+/** How [VoiceMark] is drawn: four bars like a voice's level meter, each a share of the height. */
+object VoiceMarks {
+    val BARS = listOf(0.45f, 1f, 0.7f, 0.35f)
+
+    /** The bars at full strength when voice mode is on, dimmed when it is off. */
+    fun color(base: Color, on: Boolean) = if (on) base else base.copy(alpha = 0.55f)
+}
+
+/** The sign of voice mode beside the Reply label: four rounded bars, like the dictation screen's level meter. */
+@Composable
+fun VoiceMark(on: Boolean, color: Color) {
+    val tint = VoiceMarks.color(color, on)
+    Canvas(Modifier.size(width = 13.dp, height = 11.dp)) {
+        val stroke = 2.dp.toPx()
+        val gap = (size.width - stroke) / (VoiceMarks.BARS.size - 1)
+        VoiceMarks.BARS.forEachIndexed { i, share ->
+            // The round caps add half a stroke at each end, so the line is that much shorter.
+            val half = (share * size.height - stroke).coerceAtLeast(0f) / 2
+            val x = stroke / 2 + i * gap
+            drawLine(tint, Offset(x, size.height / 2 - half), Offset(x, size.height / 2 + half), stroke, StrokeCap.Round)
+        }
+    }
 }
 
 private val EDGE_DEPTH = 17.dp

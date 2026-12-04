@@ -94,7 +94,7 @@ class GuideScreens {
     }
 
     /** Shows [screens] (the last on top) and saves a picture once [ready] is on screen. */
-    private fun shot(name: String, vararg screens: Screen, ready: String, scroll: Int = 0, tap: String? = null, after: Int = 0, settle: Int = 0, nudge: Float = 0f, page: String? = null, pages: Int = 1, dim: Boolean = false) {
+    private fun shot(name: String, vararg screens: Screen, ready: String, scroll: Int = 0, tap: String? = null, after: Int = 0, settle: Int = 0, nudge: Float = 0f, page: String? = null, pages: Int = 1, dim: Boolean = false, voice: Boolean = false) {
         val settings = Settings(context)
         val stack = mutableStateListOf(*screens)
         // The clock moves only when told: a chat that is working polls forever, and with the clock
@@ -151,6 +151,11 @@ class GuideScreens {
             // (The state's change reaches the screen's effects through the main looper, which the test's clock doesn't run.)
             until("the dimmed chat never showed its words") { org.robolectric.shadows.ShadowLooper.idleMainLooper(); Dimmed.plain != null }
             repeat(10) { step() }
+        }
+        // Voice mode on, the chat still drawn: the Reply button's bars go from dim to full strength.
+        if (voice) {
+            Voice.on = true
+            repeat(6) { org.robolectric.shadows.ShadowLooper.idleMainLooper(); step() }
         }
         compose.onRoot().captureRoboImage("../docs/guide/screens/$name.png")
     }
@@ -579,6 +584,9 @@ class GuideScreens {
     @Test fun threads() = shot("threads", Screen.Home, project, Screen.Threads("chan_trail", "Trailhead"), ready = "Working")
     @Test fun chatReply() = shot("chat-reply", Screen.Home, chat, ready = "Next step", scroll = -12)
     @Test fun chatCards() = shot("chat-cards", Screen.Home, chat, ready = "Next step", scroll = -7)
+    /** The Reply button with voice mode off and on: four bars beside the label, dim and then at full strength. */
+    @Test fun chatVoiceOff() = shot("chat-voice-off", Screen.Home, chat, ready = "Next step", scroll = -12)
+    @Test fun chatVoiceOn() = shot("chat-voice-on", Screen.Home, chat, ready = "Next step", scroll = -12, voice = true)
     @Test fun chatTop() = shot("chat-top", Screen.Home, chat, ready = "Next step", scroll = -20)
     @Test fun needsAnswer() = shot("chat-question", Screen.Home, Screen.Chat(PROJECT, "s-ask", "Pick a map style"), ready = "Needs your answer")
     @Test fun planCards() = shot("chat-plan", Screen.Home, Screen.Chat(PROJECT, "s-plan", "Offline maps plan"), ready = "Plan", scroll = -6)
@@ -636,25 +644,29 @@ class GuideScreens {
     @Test fun settings12() = shot("settings-12", Screen.Home, Screen.Display, ready = "Weekly usage ring", scroll = 49)
 
     /** The theme picker, and a chat in each colour scheme (the default first): the rings, bubbles, badge and buttons all follow it. */
-    @Test fun themes() = shot("themes", Screen.Home, Screen.Display, Screen.Themes, ready = "Mint", scroll = 1)
-    @Test fun themeIndigo() = shot("theme-indigo", Screen.Home, chat, ready = "Next step", scroll = -20)
+    @Test fun themes() = shot("themes", Screen.Home, Screen.Display, Screen.Themes, ready = "Amber", scroll = 1)
+    @Test fun themeIndigo() { CuffThemes.current = CuffThemes.INDIGO; shot("theme-indigo", Screen.Home, chat, ready = "Next step", scroll = -20) }
     @Test fun themeAmber() { CuffThemes.current = CuffThemes.AMBER; shot("theme-amber", Screen.Home, chat, ready = "Next step", scroll = -20) }
     @Test fun themeMint() { CuffThemes.current = CuffThemes.MINT; shot("theme-mint", Screen.Home, chat, ready = "Next step", scroll = -20) }
+    @Test fun themeRose() { CuffThemes.current = CuffThemes.ROSE; shot("theme-rose", Screen.Home, chat, ready = "Next step", scroll = -20) }
+    @Test fun themeMono() { CuffThemes.current = CuffThemes.MONO; shot("theme-mono", Screen.Home, chat, ready = "Next step", scroll = -20) }
+    @Test fun themeClay() { CuffThemes.current = CuffThemes.CLAY; shot("theme-clay", Screen.Home, chat, ready = "Next step", scroll = -20) }
+    @Test fun themesLower() = shot("themes-2", Screen.Home, Screen.Display, Screen.Themes, ready = "Amber", scroll = 9)
 
     /** The settings row names the scheme in use, and a tap in the picker picks one: kept, and drawn at once. */
     @Test fun pickingATheme() {
         val settings = Settings(context)
-        check(settings.theme == "indigo") { "the default is ${settings.theme}" }
+        check(settings.theme == "clay") { "the default is ${settings.theme}" }
         val stack = mutableStateListOf<Screen>(Screen.Home, Screen.Display)
         compose.mainClock.autoAdvance = false
         compose.setContent { WatchApp(stack, Api(settings, context), settings) {} }
-        until("the Theme row did not show") { shows("Indigo") }
+        until("the Theme row did not show") { shows("Clay") }
         compose.onNode(hasText("Theme") and androidx.compose.ui.test.hasClickAction()).performClick()
         until("the picker did not open") { stack.last() == Screen.Themes }
-        until("the schemes did not show") { shows("Amber") && shows("Mint") }
-        compose.onNode(hasText("Mint") and androidx.compose.ui.test.hasClickAction()).performClick()
-        until("the pick did not take") { CuffThemes.current === CuffThemes.MINT }
-        check(Settings(context).theme == "mint") { "not kept: ${Settings(context).theme}" }
+        until("the schemes did not show") { shows("Indigo") && shows("Amber") }
+        compose.onNode(hasText("Amber") and androidx.compose.ui.test.hasClickAction()).performClick()
+        until("the pick did not take") { CuffThemes.current === CuffThemes.AMBER }
+        check(Settings(context).theme == "amber") { "not kept: ${Settings(context).theme}" }
         compose.onRoot().captureRoboImage("build/theme-picked.png")
     }
 

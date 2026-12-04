@@ -42,7 +42,18 @@ class CuffScheme(
 
 /** The colour schemes to choose from in Settings, and the one in use. */
 object CuffThemes {
-    /** Soft indigo on deep navy. The default. */
+    /**
+     * Clay orange on dark warm brown. The default. The rings warn in gold and turn crimson at 90%, since the usual
+     * amber and red sit too near the orange.
+     */
+    val CLAY = CuffScheme(
+        id = "clay", name = "Clay",
+        accent = 0xFFD97757, accentDeep = 0xFFC96A4E, accentLight = 0xFFF2B49C,
+        onAccent = 0xFF180A05, surface = 0xFF2A201C,
+        warn = 0xFFFFD23F, alert = 0xFFFF2D6A,
+    )
+
+    /** Soft indigo on deep navy. */
     val INDIGO = CuffScheme(
         id = "indigo", name = "Indigo",
         accent = 0xFF8C9EFF, accentDeep = 0xFF6B7BE8, accentLight = 0xFFC0C8FF,
@@ -64,8 +75,26 @@ object CuffThemes {
         onAccent = 0xFF04210F, surface = 0xFF232927,
     )
 
-    val all = listOf(INDIGO, AMBER, MINT)
-    val default = INDIGO
+    /**
+     * Soft pink on deep plum. The rings warn in gold and turn orange-red at 90%, since the usual amber
+     * and red sit too near the pink.
+     */
+    val ROSE = CuffScheme(
+        id = "rose", name = "Rose",
+        accent = 0xFFFF8FB1, accentDeep = 0xFFD9648C, accentLight = 0xFFFFC2D6,
+        onAccent = 0xFF2E0B1A, surface = 0xFF2A1A24,
+        warn = 0xFFFFD23F, alert = 0xFFF2541B,
+    )
+
+    /** Off-white on graphite: greyscale, so the rings' usual amber and red stand out. */
+    val MONO = CuffScheme(
+        id = "mono", name = "Mono",
+        accent = 0xFFE6E6E6, accentDeep = 0xFFA3A3A3, accentLight = 0xFFFFFFFF,
+        onAccent = 0xFF121212, surface = 0xFF262626,
+    )
+
+    val all = listOf(CLAY, INDIGO, AMBER, MINT, ROSE, MONO)
+    val default = CLAY
 
     /** The scheme with this [id], or the default for one that is not (or no longer) known. */
     fun byId(id: String?): CuffScheme = all.firstOrNull { it.id == id } ?: default
