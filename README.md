@@ -95,8 +95,9 @@ figures. Those endpoints are not documented public APIs and may change. Read Ant
 
 ## Status
 
-This is a beta from one developer, used on one setup: a Windows computer, one watch and one phone. The
-install and pairing steps have not been tried on many devices. The apps are not in the Play Store. Wear OS 2
+This is a beta from one developer, built and tested on one setup: Windows 11, a Pixel 9 Pro XL and a
+Pixel Watch 4. Much of it was developed through the app itself: each version was used from the watch to
+work with Claude Code on the next. The install and pairing steps have not been tried on many devices. The apps are not in the Play Store. Wear OS 2
 watches, macOS and Linux are untested. Between the phone and the bridge the traffic is plain HTTP, so
 keep it on a network you trust or go through a TLS tunnel.
 
