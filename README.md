@@ -6,8 +6,8 @@ Claude Code on your wrist.
 > are Anthropic's trademarks, used here only to say what it works with. You need your own Claude Code
 > and Anthropic account.
 
-A Wear OS watch app, an Android phone app and a small Node.js program on your computer, the bridge,
-let you work with Claude Code sessions from your wrist. Claude Code keeps running on the computer. The
+A Wear OS watch app, an Android phone app and a bridge on your computer let you work with Claude Code
+sessions from your wrist. Claude Code keeps running on the computer. The
 watch lists your projects and sessions, shows what Claude wrote, takes a reply by voice or keyboard, shows
 Claude's questions as options you tap, and lets you allow or deny a permission prompt. A tile shows your
 latest chats. The watch has three colour themes, chosen in Settings.
