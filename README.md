@@ -28,8 +28,8 @@ Beyond reading and replying, you can:
 - check weekly usage and the context window
 - use more than one claude.ai account
 
-Chats from the claude.ai chat app and the contents of cloud sessions are not included, because Anthropic
-has no public API for reading them. Every screen is covered in the [user guide](docs/GUIDE.md).
+Chats from the claude.ai chat app are not included, because Anthropic has no public API for reading
+them. Every screen is covered in the [user guide](docs/GUIDE.md).
 
 ## Requirements
 
