@@ -1,8 +1,8 @@
 """Synthesises the demo's background music (nothing is sampled or downloaded, so there is no licence to carry).
    python music.py        -> public/music/bed.wav  (a soft pad on four slow chords, a faint pulse)
    python music.py alt    -> public/music/alt.wav  (the same chords as a sparse, bell-like arpeggio)
-   python music.py up1|up2|up3 -> upbeat major-key beds, 104-118 BPM: up1 plucked arpeggio with a soft kick, up2 off-beat stabs and claps,
-                                  up3 sparkling sixteenth plucks
+   python music.py up1|up2|up3 -> warm, upbeat major-key beds with a motif, shaker, claps and a gentle bass, no pads:
+                                  up1 piano (108 BPM, C), up2 marimba (116 BPM, G), up3 plucked guitar-like (112 BPM, F)
 Both are 150 seconds at 22 kHz, stereo, quiet; the video lowers them further under each line of narration."""
 import sys
 import wave
@@ -44,54 +44,60 @@ def noise(d, decay, hp=True):
     if hp: n = np.diff(n, prepend=0)
     return n * np.exp(-x * decay)
 
+def piano(f, d=1.0):
+    x = np.arange(int(SR * d)) / SR
+    w = sum(a * np.sin(2 * np.pi * f * k * x) * np.exp(-x * (3 + 2.2 * k)) for k, a in ((1, 1), (2, .45), (3, .25), (4, .12)))
+    return w * np.minimum(1, x * 800)
+def marimba(f, d=0.4):
+    x = np.arange(int(SR * d)) / SR
+    return (np.sin(2 * np.pi * f * x) * np.exp(-x * 9) + 0.5 * np.sin(2 * np.pi * f * 4 * x) * np.exp(-x * 30)) * np.minimum(1, x * 900)
+def shaker(): return noise(0.06, 55)
+def clap():
+    return sum(noise(0.12, 38) * (np.arange(int(SR * 0.12)) > int(SR * dly)) for dly in (0, .008, .016)) / 3
+def tom(f=95, d=0.3):
+    x = np.arange(int(SR * d)) / SR
+    return np.sin(2 * np.pi * f * x * (1 + 0.3 * np.exp(-x * 25))) * np.exp(-x * 11)
+def both(at, sig, g, pan=0.5):
+    put(L, at, sig, g * (1 - pan) * 2 * 0.5 + g * 0.5 * (1 - pan)); put(R, at, sig, g * pan)
+
+# Warm, forward-moving beds: a bright motif over I - V - vi - IV, a shaker, soft claps, a gentle bass. No pads, no minor keys.
+# motif: 8 eighth-note steps per bar as semitone offsets above the chord's root (None is a rest); the chord is major or minor (vi).
 UP = {
-    # name: bpm, root midi, chord roots (semitones from root), minor flags per chord
-    'up1': dict(bpm=110, root=60, prog=[(0, 0), (7, 0), (9, 1), (5, 0)], style='arp'),
-    'up2': dict(bpm=118, root=67, prog=[(0, 0), (5, 0), (9, 1), (7, 0)], style='stab'),
-    'up3': dict(bpm=104, root=62, prog=[(0, 0), (9, 1), (5, 0), (7, 0)], style='spark'),
+    'up1': dict(bpm=108, root=60, prog=[(0, 0), (7, 0), (9, 1), (5, 0)], voice='piano',
+                motif=[12, None, 16, 19, None, 16, 14, None]),
+    'up2': dict(bpm=116, root=67, prog=[(0, 0), (5, 0), (9, 1), (7, 0)], voice='marimba',
+                motif=[12, 16, None, 19, 16, None, 24, 19]),
+    'up3': dict(bpm=112, root=65, prog=[(0, 0), (7, 0), (9, 1), (5, 0)], voice='pluck',
+                motif=[7, 12, 16, 12, 7, 12, 19, 16]),
 }
 if name in UP:
     u = UP[name]
     beat = 60.0 / u['bpm']; bar = beat * 4
-    nbars = int(SECS / bar) + 1
-    for b in range(nbars):
+    for b in range(int(SECS / bar) + 1):
         off, minor = u['prog'][b % 4]
         r = u['root'] + off
-        tri = [r, r + (3 if minor else 4), r + 7]
+        third = 3 if minor else 4
         t0 = b * bar
-        # a warm pad, one chord per bar
-        for n in tri:
-            for det, buf in ((0.998, L), (1.002, R)):
-                x = np.arange(int(SR * (bar + 0.4))) / SR
-                env = np.minimum(1, x / 0.15) * np.minimum(1, (bar + 0.4 - x) / 0.4)
-                put(buf, t0, np.sin(2 * np.pi * midi(n - 12) * det * x) * env, 0.07)
-        # bass on the beat's off-beats
-        for k in (0, 1.5, 2.5, 3):
-            put(L, t0 + k * beat, soft(midi(r - 24), 0.45), 0.26); put(R, t0 + k * beat, soft(midi(r - 24), 0.45), 0.26)
-        for k in range(4):
-            tk = t0 + k * beat
-            if u['style'] == 'arp':
-                if k in (0, 2):
-                    put(L, tk, kick(), 0.5); put(R, tk, kick(), 0.5)
-                for e in range(2):
-                    h = noise(0.05, 70); put(L, tk + e * beat / 2 + beat / 4, h, 0.035); put(R, tk + e * beat / 2 + beat / 4, h, 0.035)
-                for e in range(2):
-                    n = [tri[0] + 12, tri[1] + 12, tri[2] + 12, tri[1] + 12][(k * 2 + e) % 4]
-                    put(L if (k + e) % 2 else R, tk + e * beat / 2, pluck(midi(n), 0.4), 0.2)
-            elif u['style'] == 'stab':
-                put(L, tk, kick(), 0.45); put(R, tk, kick(), 0.45)
-                if k in (1, 3):
-                    c = noise(0.14, 30); put(L, tk, c, 0.06); put(R, tk, c, 0.06)
-                for e in (0.5,):
-                    for n in tri:
-                        put(L, tk + e * beat, pluck(midi(n + 12), 0.22, 0.2), 0.11); put(R, tk + e * beat, pluck(midi(n + 12), 0.22, 0.2), 0.11)
-                h = noise(0.04, 90); put(L, tk + beat / 2, h, 0.03); put(R, tk + beat / 2, h, 0.03)
-            else:
-                put(L, tk, kick(), 0.4); put(R, tk, kick(), 0.4)
-                for e in range(4):
-                    n = [tri[0] + 12, tri[2] + 12, tri[1] + 24, tri[2] + 12][e]
-                    put(R if e % 2 else L, tk + e * beat / 4, pluck(midi(n), 0.25, 0.5), 0.13)
-                h = noise(0.04, 90); put(L, tk + beat / 2, h, 0.04); put(R, tk + beat / 2, h, 0.04)
+        # gentle bass: the root on 1, and a lift on the "and" of 2 and on 4
+        for k, n in ((0, r - 24), (1.5, r - 24), (3, r - 24 + 7)):
+            both(t0 + k * beat, soft(midi(n), 0.5), 0.3)
+        for e in range(8):
+            te = t0 + e * beat / 2
+            both(te, shaker(), 0.05 if e % 2 == 0 else 0.03, 0.3 + 0.4 * (e % 2))
+            st = u['motif'][e]
+            if st is not None:
+                # the motif follows the chord: the third is minor or major, the rest as written
+                n = r + st - (1 if (minor and st % 12 == 4) else 0) + (0 if not minor else 0)
+                f = midi(n)
+                sig = piano(f) if u['voice'] == 'piano' else marimba(f) if u['voice'] == 'marimba' else pluck(f, 0.35, 0.5)
+                both(te, sig, 0.16 if e % 2 == 0 else 0.11, 0.35 + 0.3 * (e % 3) / 2)
+        for k in (1, 3):
+            both(t0 + k * beat, clap(), 0.07)
+        if u['voice'] != 'pluck' or b % 2 == 0:
+            both(t0, tom(), 0.22)
+        # a chord on the first beat, soft, so the motif has something to sit on
+        for n in (r, r + third, r + 7):
+            both(t0, piano(midi(n)) if u['voice'] == 'piano' else pluck(midi(n), 0.5, 0.25), 0.07)
 elif name == 'bed':
     for k in range(int(SECS / BAR) + 1):
         notes = CH[k % 4]
