@@ -5,8 +5,8 @@
   "scripts": {
     "prestudio": "node copy-screens.js",
     "studio": "remotion studio src/index.ts",
-    "prerender": "node copy-screens.js",
-    "render": "remotion render src/index.ts Demo out/cuff-code-demo.mp4"
+    "render": "node render.js",
+    "render:clean": "remotion render src/index.ts Demo out/cuff-code-demo.mp4"
   },
   "dependencies": {
     "@remotion/cli": "4.0.300",

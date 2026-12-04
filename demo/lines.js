@@ -1,0 +1,41 @@
+// The narration (read by voice.js, and by cues.js for the review notes), all in Natural (the graphics card). g* is the first narrator (Keith), d* the second (Daniel) (after the voice tour), u1 the
+// person dictating, t1 and t3 the voices introducing themselves as they are tapped (the second narrator is the last of them).
+const G = { voice: 'samples/Keith.mp3', tag: 'conversational' };
+const D = { voice: 'samples/Daniel.mp3', tag: 'agentic' };
+const LINES = {
+  g1: { text: "Away from your desk? Claude Code is right on your wrist.", ...G },
+  g2a: { text: "Start a chat.", ...G },
+  g2b: { text: "Or start a Claude Code session in any folder.", ...G },
+  g3: { text: "Then just say what's next.", ...G },
+  u1: { text: "Yes, go ahead and commit it, then push.", voice: 'samples/Hannah.mp3', tag: 'conversational' },
+  g4: { text: "Claude takes it from there.", ...G },
+  g5: { text: "It keeps working on your computer.", ...G },
+  g6: { text: "Follow every step on the tasks page.", ...G },
+  g7: { text: "Plans and files come back as cards, easy to read at a glance.", ...G },
+  g8: { text: "Rings around the edge show your usage.", ...G },
+  g8b: { text: "They track your week and your context. Some plans add a five-hour window.", ...G },
+  g9: { text: "Tap the badge for the numbers.", ...G },
+  g9b: { text: "Then choose a model and an effort.", ...G },
+  g10: { text: "Choose what the rings show. The tile on your watch face follows.", ...G },
+  gw1: { text: "Claude can hand side jobs to background helpers.", ...G },
+  gw3: { text: "You decide how many run at once, and how strong they can be. That keeps costs in check.", ...G },
+  gw2: { text: "Open Helpers to read what each one did.", ...G },
+  gj1: { text: "Helpers and commands that are running show up on the tasks page.", ...G },
+  g11: { text: "When another chat needs you, it waits on Updates.", ...G },
+  gq: { text: "Sometimes Claude needs a decision from you.", ...G },
+  g12: { text: "Answer with a tap, and Claude carries on.", ...G },
+  g13: { text: "Then hear the reply in any voice you like.", ...G },
+  t1: { text: "Hi, I'm Nora, speaking in the conversational style.", voice: 'samples/Nora.mp3', tag: 'conversational' },
+  t3: { text: "And I'm Daniel, in the agentic style. What would you like to build?", ...D },
+  p1: { text: "Already use Claude Code at your computer? The Cuff Code plugin brings those sessions to your watch too.", ...D },
+  p2: { text: "Its hooks send permission prompts to your watch. Allow or deny with a tap, or answer at the computer.", ...D },
+  p3: { text: "They pass on Claude's questions, and start the bridge when a session begins.", ...D },
+  d1a: { text: "Out and about? Your watch talks to your phone.", ...D },
+  d1b: { text: "Your phone reaches your own computer, over home Wi-Fi or a private network.", ...D },
+  d2a: { text: "It's private, too. The bridge, dictation and the voices all run on your computer.", ...D },
+  d2b: { text: "Only Claude Code talks to Anthropic, with your own Claude account.", ...D },
+  d2c: { text: "There's no Cuff Code server, and no telemetry.", ...D },
+  d3: { text: "And make it yours, in six colours.", ...D },
+  d4: { text: "Cuff Code. Build conversationally, on the go.", ...D },
+};
+module.exports = { LINES };

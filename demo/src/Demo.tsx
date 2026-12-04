@@ -1,120 +1,20 @@
 import React from 'react';
 import { AbsoluteFill, Audio, Img, Sequence, interpolate, spring, staticFile, useCurrentFrame, useVideoConfig } from 'remotion';
-import durations from './durations.json';
-import browse from '../public/frames/browse.json';
-import newchat from '../public/frames/newchat.json';
-import working from '../public/frames/working.json';
-import tasks from '../public/frames/tasks.json';
-import plan from '../public/frames/plan.json';
-import model from '../public/frames/model.json';
-import settings from '../public/frames/settings.json';
-import updates from '../public/frames/updates.json';
-import answer from '../public/frames/answer.json';
-import voice from '../public/frames/voice.json';
-import themes from '../public/frames/themes.json';
+import { CUT, FPS, FULL, SCENE_DEFS, holdOf, layout, tapsOf, totalFor } from './layout';
+import type { Diagram as DiagramKind, Scene, Tap } from './layout';
+
+export { FPS, FULL, SCENE_DEFS, layout, totalFor };
+export type { Scene };
+
+// Background music: 'bed' is synthesised by music.py (the default); 'alt' is its sparser arpeggio variant; null for none.
+// Both are made by the script, so neither needs a licence. See README.md.
+export const MUSIC: 'bed' | 'alt' | null = 'bed';
+const MUSIC_LEVEL = 0.1; // under silence
+const MUSIC_DUCKED = 0.035; // under a narrated line
 
 // The Clay theme, the watch's default (app/src/main/java/dev/cuffcode/CuffTheme.kt).
 const C = { accent: '#D97757', light: '#F2B49C', surface: '#2A201C', bg: '#140E0B', text: '#F5EDE8', dim: '#B8A79E' };
 const FONT = "'Segoe UI', 'Roboto', 'Helvetica Neue', Arial, sans-serif";
-
-export const FPS = 30;
-const CUT = 6; // frames two scenes overlap, fading one into the next
-const GAP = 3; // frames between one narration line and the next
-
-type Tap = { frame: number; x: number; y: number }; // x, y in the 480 px screen
-type Footage = { frames: number; taps: Tap[] };
-// A narration line: at a frame of its scene, or just after one of the footage's taps. It waits for the line before it to finish.
-type Line = { id: string; at?: number; tap?: number };
-
-// A scene is self-contained: its picture (footage of the real watch app, recorded frame by frame by demo/android/DemoFrames.kt;
-// stills of the guide's pictures; a drawn diagram; or the end card), a caption and its narration. Compositions pick scenes by id.
-export type Scene = { caption: string; sub?: string[]; lines: Line[] } & (
-  | { clip: string; footage: Footage }
-  | { stills: { screen: string; from: number }[]; taps: Tap[]; frames: number }
-  | { diagram: 'relay' | 'privacy'; frames: number }
-  | { end: true }
-);
-
-// Who reads each line: the voice chip follows it (u1 is you, dictating, so the chip stays as it was).
-const SPEAKER: Record<string, string> = { t1: 'Nora', t3: 'Daniel' };
-const speaker = (id: string) => (id === 'u1' ? '' : SPEAKER[id] ?? (id[0] === 'g' ? 'Keith' : 'Daniel'));
-
-export const dur = (id: string) => Math.ceil((durations as Record<string, number>)[id] * FPS);
-
-// Dictation, cut to the words: it starts, you speak (u1, a voice that isn't the narrator's), the review comes up, send.
-const D_SAY = 2 + dur('g3') + GAP;
-const D_REVIEW = D_SAY + dur('u1') + 4;
-const D_SEND = D_REVIEW + 24;
-
-export const SCENE_DEFS: Record<string, Scene> = {
-  browse: { clip: 'browse', footage: browse, caption: 'Claude Code, on your wrist', lines: [{ id: 'g1', at: 3 }] },
-  newchat: { clip: 'newchat', footage: newchat, caption: 'Start a chat, or a session in any folder', lines: [{ id: 'g2', at: 0 }] },
-  dictation: {
-    stills: [{ screen: 'dictation-starting', from: 0 }, { screen: 'dictation-countdown', from: 5 }, { screen: 'dictation-review', from: D_REVIEW }],
-    taps: [{ frame: D_SEND, x: 240, y: 254 }], frames: D_SEND + 8,
-    caption: 'Talk the change through', lines: [{ id: 'g3', at: 2 }, { id: 'u1', at: D_SAY }, { id: 'g4', at: D_REVIEW + 2 }],
-  },
-  working: { clip: 'working', footage: working, caption: 'Claude keeps working on your computer', lines: [{ id: 'g5', at: 0 }] },
-  tasks: { clip: 'tasks', footage: tasks, caption: 'Follow along on the tasks page', lines: [{ id: 'g6', at: 0 }] },
-  plan: { clip: 'plan', footage: plan, caption: 'Plans and files, as cards', lines: [{ id: 'g7', at: 0 }] },
-  usage: {
-    clip: 'model', footage: model, caption: 'Your usage, at a glance', sub: ['Weekly ring', 'Context ring', 'Five-hour window'],
-    lines: [{ id: 'g8', at: 0 }, { id: 'g9', tap: 0 }],
-  },
-  rings: { clip: 'settings', footage: settings, caption: 'Rings and tile, your way', lines: [{ id: 'g10', at: 0 }] },
-  updates: { clip: 'updates', footage: updates, caption: 'See what needs you', lines: [{ id: 'g11', at: 0 }] },
-  answer: { clip: 'answer', footage: answer, caption: 'Answer with a tap', lines: [{ id: 'g12', at: 0 }] },
-  voice: {
-    clip: 'voice', footage: voice, caption: 'Hear replies in any voice',
-    lines: [{ id: 'g13', at: 0 }, { id: 't1', tap: 0 }, { id: 't3', tap: 2 }],
-  },
-  relay: {
-    diagram: 'relay', frames: 150, caption: 'On the go', sub: ['Watch to phone', 'Phone to your computer', 'Home Wi-Fi or a private network'],
-    lines: [{ id: 'd1', at: 4 }],
-  },
-  privacy: {
-    diagram: 'privacy', frames: 150, caption: 'Private, on your own computer',
-    sub: ['Bridge, dictation and voices run locally', 'No Cuff Code server, no telemetry', 'Your own Claude account (or several)'],
-    lines: [{ id: 'd2', at: 4 }],
-  },
-  themes: { clip: 'themes', footage: themes, caption: 'Six colour themes', lines: [{ id: 'd3', at: 0 }] },
-  end: { end: true, caption: '', lines: [{ id: 'd4', at: 2 }] },
-};
-
-export const FULL = ['browse', 'newchat', 'dictation', 'working', 'tasks', 'plan', 'usage', 'rings', 'updates', 'answer', 'voice', 'relay', 'privacy', 'themes', 'end'];
-
-const own = (s: Scene) => ('clip' in s ? s.footage.frames : 'end' in s ? 0 : s.frames);
-
-/** Where everything lands for a list of scene ids. Each scene lasts as long as its footage, or until most of its last line is said
- *  (a line may run on into the next scene: the next feature starts while it lands); lines never overlap, so a line waits for the one before it. */
-export const layout = (ids: string[]) => {
-  const scenes = ids.map((id) => SCENE_DEFS[id]);
-  const starts: number[] = [];
-  const placed: { id: string; at: number }[][] = [];
-  const lens: number[] = [];
-  const talk: { at: number; name: string }[] = [];
-  let at = 0;
-  let spoken = -GAP;
-  for (const s of scenes) {
-    starts.push(at);
-    const taps = 'clip' in s ? s.footage.taps : 'taps' in s ? s.taps : [];
-    const here: { id: string; at: number }[] = [];
-    for (const l of s.lines) {
-      const want = l.tap !== undefined ? taps[l.tap].frame + 4 : l.at!;
-      const when = Math.max(want, spoken + GAP - at);
-      here.push({ id: l.id, at: when });
-      if (speaker(l.id)) talk.push({ at: at + when, name: speaker(l.id) });
-      spoken = at + when + dur(l.id);
-    }
-    placed.push(here);
-    const last = here[here.length - 1];
-    const len = 'end' in s ? last.at + dur(last.id) + 22 : Math.max(own(s), last.at + Math.round(dur(last.id) * 0.6) + 6);
-    lens.push(len);
-    at += len - CUT;
-  }
-  const total = Math.max(at + CUT, spoken + 20);
-  return { scenes, starts, placed, lens, talk, total };
-};
 
 const WATCH = 640; // screen diameter on the canvas
 
@@ -138,13 +38,13 @@ const Screen: React.FC<{ s: Scene; len: number }> = ({ s, len }) => {
   let src: string;
   if ('clip' in s) {
     // Past the end of its footage, a scene holds the last frame.
-    const n = Math.min(Math.max(f, 0), s.footage.frames - 1);
+    const n = Math.min(Math.max(f - (s.hold ?? 0), 0), Math.min(s.footage.frames, s.trim ?? 1e9) - 1);
     src = staticFile(`frames/${s.clip}/${String(n).padStart(4, '0')}.png`);
   } else {
     const still = [...(s as { stills: { screen: string; from: number }[] }).stills].reverse().find((x) => f >= x.from) ?? (s as { stills: { screen: string }[] }).stills[0];
     src = staticFile(`screens/${still.screen}.png`);
   }
-  const taps = 'clip' in s ? s.footage.taps : (s as { taps: Tap[] }).taps;
+  const taps = tapsOf(s);
   const scale = WATCH / 480;
   return (
     <AbsoluteFill style={{ opacity }}>
@@ -196,7 +96,7 @@ const Box: React.FC<{ x: number; y: number; w: number; h: number; title: string;
       background: C.surface, border: `3px ${dashed ? 'dashed' : 'solid'} ${hot ? C.accent : '#4a3c35'}`, color: C.text,
       display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: top ? 'flex-start' : 'center', paddingTop: top ? 22 : 0, boxSizing: 'border-box', textAlign: 'center', fontFamily: FONT,
     }}>
-      <div style={{ fontSize: 36, fontWeight: 650 }}>{title}</div>
+      <div style={{ fontSize: w < 250 ? 30 : 36, fontWeight: 650, whiteSpace: "nowrap" }}>{title}</div>
       {note && <div style={{ fontSize: 24, color: C.dim, marginTop: 8, padding: '0 14px' }}>{note}</div>}
     </div>
   );
@@ -213,31 +113,48 @@ const Link: React.FC<{ x: number; y: number; w: number; label: string; at: numbe
   );
 };
 
-/** The two drawn scenes: how the watch reaches your computer, and what stays on it. */
-const Diagram: React.FC<{ kind: 'relay' | 'privacy'; len: number }> = ({ kind, len }) => {
+/** The drawn scenes: how the watch reaches your computer, what stays on it, and what the plugin's hooks bring. Each step appears as
+ *  its line of narration starts (cues: where each line starts, in the scene's own frames). */
+const Diagram: React.FC<{ kind: DiagramKind; len: number; cues: number[] }> = ({ kind, len, cues }) => {
   const f = useCurrentFrame();
   const opacity = interpolate(f, [0, CUT, len - CUT, len], [0, 1, 1, 0], { extrapolateLeft: 'clamp', extrapolateRight: 'clamp' });
+  const c = (n: number) => (cues[Math.min(n, cues.length - 1)] ?? 0) + 2;
   return (
     <AbsoluteFill style={{ opacity }}>
-      {kind === 'relay' ? (
+      {kind === 'relay' && (
         <>
-          <Box x={60} y={420} w={160} h={150} title="Watch" at={4} hot />
-          <Link x={225} y={480} w={150} label="Bluetooth" at={30} />
-          <Box x={380} y={420} w={160} h={150} title="Phone" note="relay app" at={22} />
-          <Link x={545} y={480} w={230} label="Home Wi-Fi or a private network" at={52} />
-          <Box x={780} y={400} w={220} h={190} title="Your computer" note="the bridge" at={44} hot />
+          <Box x={60} y={420} w={160} h={150} title="Watch" at={c(0)} hot />
+          <Link x={225} y={480} w={150} label="Bluetooth" at={c(0) + 22} />
+          <Box x={380} y={420} w={160} h={150} title="Phone" note="relay app" at={c(0) + 14} />
+          <Link x={545} y={480} w={230} label="Home Wi-Fi or a private network" at={c(1) + 14} />
+          <Box x={780} y={400} w={220} h={190} title="Your computer" note="the bridge" at={c(1)} hot />
         </>
-      ) : (
+      )}
+      {kind === 'privacy' && (
         <>
-          <Box x={60} y={290} w={560} h={400} title="Your computer" at={4} hot top />
-          <Box x={85} y={380} w={150} h={90} title="Bridge" at={18} />
-          <Box x={255} y={380} w={170} h={90} title="Dictation" at={26} />
-          <Box x={445} y={380} w={150} h={90} title="Voices" at={34} />
-          <Box x={85} y={510} w={510} h={150} title="Claude Code" note="your own Claude account" at={44} />
-          <Link x={625} y={590} w={110} label="Claude Code only" at={60} />
-          <Box x={745} y={540} w={255} h={110} title="Anthropic" at={66} />
-          <Box x={700} y={290} w={300} h={110} title="Cuff Code server" note="none" at={74} dashed />
-          <Box x={700} y={415} w={300} h={110} title="Telemetry" note="none" at={84} dashed />
+          <Box x={60} y={290} w={560} h={400} title="Your computer" at={c(0)} hot top />
+          <Box x={85} y={380} w={150} h={90} title="Bridge" at={c(0) + 14} />
+          <Box x={255} y={380} w={170} h={90} title="Dictation" at={c(0) + 22} />
+          <Box x={445} y={380} w={150} h={90} title="Voices" at={c(0) + 30} />
+          <Box x={85} y={510} w={510} h={150} title="Claude Code" note="your own Claude account" at={c(1)} />
+          <Link x={625} y={590} w={110} label="Claude Code only" at={c(1) + 16} />
+          <Box x={745} y={540} w={255} h={110} title="Anthropic" at={c(1) + 22} />
+          <Box x={700} y={290} w={300} h={110} title="Cuff Code server" note="none" at={c(2)} dashed />
+          <Box x={700} y={415} w={300} h={110} title="Telemetry" note="none" at={c(2) + 12} dashed />
+        </>
+      )}
+      {kind === 'plugin' && (
+        <>
+          <Box x={40} y={300} w={210} h={140} title="Claude Code" note="in your terminal" at={c(0)} hot />
+          <Link x={255} y={355} w={50} label="" at={c(0) + 14} />
+          <Box x={310} y={300} w={200} h={140} title="Plugin hooks" note="cuff-code" at={c(0) + 12} hot />
+          <Link x={515} y={355} w={50} label="" at={c(0) + 26} />
+          <Box x={570} y={300} w={200} h={140} title="Bridge" note="on your computer" at={c(0) + 24} />
+          <Link x={775} y={355} w={50} label="" at={c(0) + 38} />
+          <Box x={830} y={300} w={170} h={140} title="Watch" note="through your phone" at={c(0) + 36} hot />
+          <Box x={50} y={520} w={300} h={120} title="Permissions" note="Allow or Deny" at={c(1)} />
+          <Box x={370} y={520} w={300} h={120} title="Questions" note="Claude asks, you tap" at={c(2)} />
+          <Box x={690} y={520} w={310} h={120} title="Session start" note="starts the bridge" at={c(2) + 20} />
         </>
       )}
     </AbsoluteFill>
@@ -291,11 +208,40 @@ const EndCard: React.FC = () => {
   );
 };
 
-/** A composition from a list of scene ids (SCENE_DEFS): the full video is FULL; shorter cuts pick and order scenes. */
-export const makeDemo = (ids: string[]): React.FC => {
+const TWO = (n: number) => String(n).padStart(2, '0');
+const timecode = (f: number) => {
+  const ms = Math.floor((f / FPS) * 1000);
+  return `${TWO(Math.floor(ms / 60000))}:${TWO(Math.floor(ms / 1000) % 60)}.${Math.floor((ms % 1000) / 100)}`;
+};
+
+/** The review copy's corner: the time, the line being read and the scene (ids as in the cues table). */
+const ReviewTag: React.FC<{ L: ReturnType<typeof layout>; ids: string[] }> = ({ L, ids }) => {
+  const f = useCurrentFrame();
+  const line = L.spans.find((x) => f >= x.from && f < x.to);
+  let si = 0;
+  L.starts.forEach((st, i) => { if (f >= st + (i ? CUT / 2 : 0)) si = i; });
+  return (
+    <div style={{
+      position: 'absolute', left: 24, bottom: 20, padding: '6px 12px', borderRadius: 8, background: 'rgba(0,0,0,0.65)', color: '#fff',
+      fontFamily: 'Consolas, monospace', fontSize: 26, zIndex: 10,
+    }}>
+      {timecode(f)} · {line ? line.id : '-'} · {ids[si]}
+    </div>
+  );
+};
+
+/** A composition from a list of scene ids (SCENE_DEFS): the full video is FULL; shorter cuts pick and order scenes.
+ *  With review, a small timecode, line id and scene id are burned into a corner. */
+export const makeDemo = (ids: string[], review = false): React.FC => {
   const L = layout(ids);
   const endAt = L.scenes.findIndex((s) => 'end' in s);
   const endStart = endAt >= 0 ? L.starts[endAt] : L.total;
+  // The music drops under each narrated line and comes back between them, with a slow fade in and out.
+  const music = (f: number) => {
+    const near = L.spans.reduce((m, x) => Math.max(m, interpolate(f, [x.from - 8, x.from + 4, x.to - 2, x.to + 14], [0, 1, 1, 0], { extrapolateLeft: 'clamp', extrapolateRight: 'clamp' })), 0);
+    const fade = interpolate(f, [0, 45, L.total - 60, L.total], [0, 1, 1, 0], { extrapolateLeft: 'clamp', extrapolateRight: 'clamp' });
+    return fade * (MUSIC_LEVEL + (MUSIC_DUCKED - MUSIC_LEVEL) * near);
+  };
   const Comp: React.FC = () => (
     <AbsoluteFill style={{ background: `radial-gradient(circle at 30% 50%, #2e211b 0%, ${C.bg} 65%)`, fontFamily: FONT }}>
       {L.scenes.map((s, i) => ('clip' in s || 'stills' in s) && (
@@ -305,7 +251,7 @@ export const makeDemo = (ids: string[]): React.FC => {
       ))}
       {L.scenes.map((s, i) => 'diagram' in s && (
         <Sequence key={'d' + i} from={L.starts[i]} durationInFrames={L.lens[i]}>
-          <Diagram kind={s.diagram} len={L.lens[i]} />
+          <Diagram kind={s.diagram} len={L.lens[i]} cues={L.placed[i].map((p) => p.at)} />
         </Sequence>
       ))}
       {L.scenes.map((s, i) => !('end' in s) && (
@@ -313,6 +259,7 @@ export const makeDemo = (ids: string[]): React.FC => {
           <Caption text={s.caption} sub={s.sub} len={L.lens[i]} />
         </Sequence>
       ))}
+      {MUSIC && <Audio src={staticFile(`music/${MUSIC}.wav`)} volume={music} />}
       {L.scenes.flatMap((s, i) => L.placed[i].map((l) => (
         <Sequence key={l.id} from={L.starts[i] + l.at}><Audio src={staticFile(`voice/${l.id}.wav`)} /></Sequence>
       )))}
@@ -320,11 +267,12 @@ export const makeDemo = (ids: string[]): React.FC => {
       {endAt >= 0 && (
         <Sequence from={endStart} durationInFrames={L.lens[endAt]}><EndCard /></Sequence>
       )}
+      {review && <ReviewTag L={L} ids={ids} />}
     </AbsoluteFill>
   );
   return Comp;
 };
 
-export const totalFor = (ids: string[]) => layout(ids).total;
 export const Demo = makeDemo(FULL);
+export const DemoReview = makeDemo(FULL, true);
 export const totalFrames = totalFor(FULL);

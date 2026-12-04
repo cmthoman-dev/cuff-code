@@ -220,8 +220,8 @@ class DemoFrames {
         taps.put(JSONObject().put("frame", frame).put("x", (c.x * 480f / root.width).toInt()).put("y", (c.y * 480f / root.width).toInt()))
         hold(4); compose.onAllNodes(badge)[0].performClick(); tick()
         settle("Context"); hold(40)
-        bringUp("Max", exact = true); hold(4)
-        tap("Max", exact = true); hold(30)
+        bringUp("Xhigh", exact = true); hold(4)
+        tap("Xhigh", exact = true); hold(24)
         end()
     }
 
@@ -270,12 +270,33 @@ class DemoFrames {
             Triple("eleanor", "Eleanor", "agentic"), Triple("hannah", "Hannah", "conversational"), Triple("nora", "Nora", "agentic"))
         voiceNow = "nora"; styleNow = "conversational"
         begin("voice", Screen.Home, Screen.Display, Screen.Voices, ready = "Natural")
-        hold(22)
+        hold(37)
         bringUp("Conversational"); hold(2)
-        tap("Conversational"); hold(34)                 // "Hi, I'm Nora, speaking in the conversational style."
+        tap("Conversational"); hold(84)                 // "Hi, I'm Nora, speaking in the conversational style." (3 s), then on
         tap("Agentic"); hold(2)
         bringUp("Daniel", exact = true); hold(2)
         tap("Daniel", exact = true); hold(24)           // "And I'm Daniel, in the agentic style..."
+        end()
+    }
+
+    /** Background workers: the model menu's helpers and their limits, then the helpers themselves. */
+    @Test fun workers() {
+        begin("workers", Screen.Home, Screen.Chat(GuideScreens.PROJECT, "s-trail", "Trail map offline mode", helpers = 2),
+            Screen.Model(GuideScreens.PROJECT, "s-trail", "Trail map offline mode", helpers = 2), ready = "Opus 5.5 · high")
+        hold(10)
+        bringUp("Helpers", exact = false); hold(10)
+        scroll(0.7f, 50); hold(70)
+        bringUp("Helpers", up = true); hold(6)
+        tap("Helpers"); settle("Explore the map tile cache"); hold(50)
+        end()
+    }
+
+    /** The tasks page, down to the background jobs (helper agents and commands). */
+    @Test fun jobs() {
+        begin("jobs", Screen.Home, Screen.Chat(GuideScreens.PROJECT, "s-trail", "Trail map offline mode", helpers = 2), ready = "Next step")
+        hold(6)
+        swipeSideways(); settle("Update the guide"); hold(8)
+        bringUp("Review the download", centre = true); hold(90)
         end()
     }
 
