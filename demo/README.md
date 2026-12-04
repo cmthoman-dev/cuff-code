@@ -26,16 +26,21 @@ screen's pick list is a stand-in in `android/DemoFrames.kt`, in front of the gui
 The closing line is `d4` ("Build conversationally, off the cuff, on the go."); `TAGLINE` in `src/layout.ts` switches to the shorter `d4b`
 ("Build conversationally, off the cuff."). The end card prints whichever is spoken.
 
-Hannah's lines appear on the watch word by word: `words.js` finds when each word starts (the server gives no word times, so it spreads
-the words over the sound by their length and snaps each start to the nearest rise in loudness) and writes `src/words.json`. The
+The picture follows the words. `words.py` finds when each word of every line starts and writes `src/words.json`: the voice server
+gives no word times, so each line is heard back by the dictation model (Whisper, on the CPU) and its word times are matched to the
+script. Run it with the dictation server's Python after making or changing a line (`../bridge/stt/.venv/Scripts/python words.py [ids]`).
+`levels.js` measures how loud each line is and writes `src/levels.json`, so that no voice is louder than another (`node levels.js`).
+Hannah's lines appear on the watch word by word. The
 dictation's listening screen is the guide's picture with its text covered and the words drawn in its place; the dimmed voice-mode
 conversation and the ring tour are drawn in `src/Demo.tsx` too, in the app's dimmed style (docs/GUIDE.md, Voice mode) and on the
 guide's picture of a chat. Everything else is footage of the real app.
 
 Music: "Loopster" by Kevin MacLeod, from [incompetech.com](https://incompetech.com) (funk, 108 BPM). It is not kept in git
 (`public/music/*.wav` is ignored): `node fetch-music.js` downloads it and levels it to -23 LUFS as `public/music/track-loopster.wav`
-with the ffmpeg that comes with Remotion, and `node render.js` runs that if the file is missing. It is longer than the video; `Demo.tsx`
-fades it in and out and ducks it under each narrated line.
+with the ffmpeg that comes with Remotion, and `node render.js` runs that if the file is missing. The track (about three minutes) is
+shorter than the video, so `music.js` loops it into `public/music/bed-loopster.wav`, as long as the video: it goes back 48 bars from
+where the track is playing the same phrase again, and it starts the track where its own ending will land on the video's last second.
+`Demo.tsx` fades it in and ducks it under each narrated line. After the render, `render.js` brings the whole sound to -16 LUFS.
 
 Licence, from <https://incompetech.com/music/royalty-free/licenses/> (and the site's `llms.txt`, which links the catalogue at
 <https://incompetech.com/music/royalty-free/pieces.json>): Creative Commons Attribution 4.0
@@ -46,17 +51,26 @@ is shown. Set `MUSIC` in `src/Demo.tsx` to `null` for no music.
 `src/layout.ts` keeps each scene (footage, still or drawn diagram, caption, narration, and a note of what is on screen) in
 `SCENE_DEFS`; `FULL` lists the scenes of the full video, and `makeDemo(ids)` / `totalFor(ids)` (in `src/Demo.tsx`) build a shorter
 cut from any list of them (register it in `src/Root.tsx`). A line starts at a frame of its scene, a few frames before a tap in the footage
-(`tap`, `lead`), or so that it ends as a tap lands (`endTap`). Lines never overlap: a line waits for the one before it, and may run
-on into the next scene. Drawn diagrams reveal each step as its line starts.
+(`tap`, `lead`), or so that it ends as a tap lands (`endTap`). Lines never overlap: a line waits for the one before it, and a picture
+stays until its last line has been said.
+
+What the picture does is cued to words (`wordAt(id, word)`, or a cue `[line, word, frames more or less]`): footage is held, stopped on a
+frame (`pause`) or has a still stretch left out (`skip`) so that a tap or the end of a scroll lands on the word that names it; a
+caption's lines come in as they are said (`subCue`); a row of the watch is outlined while it is talked about (`spots`); and each box of
+a drawn diagram appears as it is named. One long line can have more than one picture: a scene with `len` ends where it says, and a
+scene with no lines carries on under the line before it (the Updates page, then the swipe that opens it).
+
+`node check-sync.js` checks all this: no line runs past its picture, no picture waits for its line, no highlight sits on moving
+footage; and it lists every tap with the word said as it lands. `render.js` runs it first and stops if it finds something.
 
 ```sh
 npm install
 npm run studio        # preview and adjust in the browser
 npm run render        # out/cuff-code-demo.mp4, plus the review aids below, in out/
-node render.js <dir>  # the same, into another folder
+node render.js <dir>  # the same, into another folder (about 40 minutes a pass, two passes; REMOTION_CONCURRENCY=12 uses more threads)
 ```
 
-Review aids, made on each render: `cuff-code-demo-review.mp4` (the video with the time, the line id and the scene id burned into a
+Review aids, made on each render (`npm run check` prints the sync check alone): `cuff-code-demo-review.mp4` (the video with the time, the line id and the scene id burned into a
 corner), `cuff-code-demo-cues.md` (start and end, scene, line, voice, narration and what is on screen) and `cuff-code-demo.srt`
 (`cues.js` makes the last two).
 

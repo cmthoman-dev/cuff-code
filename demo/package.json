@@ -3,10 +3,10 @@
   "private": true,
   "description": "The Cuff Code demo video, rendered from the guide's pictures with Remotion. Not part of the apps or the bridge.",
   "scripts": {
-    "prestudio": "node copy-screens.js",
+    "prestudio": "node copy-screens.js && node music.js",
+    "check": "node check-sync.js",
     "studio": "remotion studio src/index.ts",
-    "render": "node render.js",
-    "render:clean": "remotion render src/index.ts Demo out/cuff-code-demo.mp4"
+    "render": "node render.js"
   },
   "dependencies": {
     "@remotion/cli": "4.0.300",
