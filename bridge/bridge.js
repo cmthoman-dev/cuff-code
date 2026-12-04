@@ -496,9 +496,9 @@ function cardOf(b, cwd, sessionId) {
 }
 
 // --- Voice ---
-// Voice mode on the watch reads replies with a neural speech model on this computer: the Tontaube
+// Conversation mode on the watch reads replies with a neural speech model on this computer: the Tontaube
 // server (bridge/tts/setup.sh), which runs in its own WSL distro and listens only on localhost.
-// The bridge starts it when the watch switches voice mode on and stops the distro after TTS_IDLE
+// The bridge starts it when the watch switches conversation mode on and stops the distro after TTS_IDLE
 // without use, so its GPU memory is only held while it is used. Speech goes to the watch as Opus
 // in small pieces while the rest is still being generated; with no server the watch uses its own
 // voice.
@@ -4448,7 +4448,7 @@ async function route(req) {
     // The server may have gone away by itself (the distro was stopped, or it crashed).
     if (tts.state === 'ready' && !(await ttsUp())) { tts.state = 'off'; tts.proc = null; }
     if (body.on) ttsEnsure();
-    // Voice mode in use: get dictation's speech server loading too, so the microphone doesn't wait for it.
+    // Conversation mode in use: get dictation's speech server loading too, so the microphone doesn't wait for it.
     if (body.on) sttEnsure();
     // Turned off on the watch: unload it now and not wait for the idle time.
     else if (body.on === false) {

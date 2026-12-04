@@ -31,7 +31,7 @@ CALLOUTS = {
     "threads": [(240, 240), (240, 334), (240, 448)],
     "chat-top": [(240, 30), (240, 146), (260, 270), (457, 300)],
     "chat-reply": [(240, 250), (240, 440)],
-    # Reply with voice mode off and on: no callouts.
+    # Reply with conversation mode off and on: no callouts.
     "chat-voice-off": [],
     "chat-voice-on": [],
     "chat-cards": [(240, 124), (240, 320), (240, 440)],

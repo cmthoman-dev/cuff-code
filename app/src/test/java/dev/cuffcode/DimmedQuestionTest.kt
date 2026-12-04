@@ -5,7 +5,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Test
 
-/** The dimmed chat in voice mode shows a waiting question and its options, and still not a reply's words. */
+/** The dimmed chat in conversation mode shows a waiting question and its options, and still not a reply's words. */
 class DimmedQuestionTest {
     private val owner = Any()
 

@@ -141,7 +141,7 @@ sealed interface Screen {
     /** New chat: choose a plain chat or a Claude Code session in a folder. */
     data object NewChat : Screen
     /** A Claude Project: opens on the chat with its coordinator, like the Claude app. */
-    /** [readFrom]: opened from a reply notification, voice mode reads the coordinator's replies after that time. */
+    /** [readFrom]: opened from a reply notification, conversation mode reads the coordinator's replies after that time. */
     data class Project(val id: String, val name: String, val readFrom: Long = 0) : Screen
     /** A project's threads, grouped Working / Idle / Resolved like the Claude app's overview. */
     data class Threads(val id: String, val name: String) : Screen
@@ -159,7 +159,7 @@ sealed interface Screen {
         val cloud: String = "",
         val agent: String = "",
         val helpers: Int = 0,
-        /** Opened from a reply notification: in voice mode, read what Claude wrote after this time. */
+        /** Opened from a reply notification: in conversation mode, read what Claude wrote after this time. */
         val readFrom: Long = 0,
         /** The page it opens on: 0 the chat, 1 the page beside it (tasks and background jobs). */
         val page: Int = 0,
@@ -185,7 +185,7 @@ class MainActivity : ComponentActivity() {
     /**
      * Ambient mode: as the screen sleeps the app stays in front, dimmed, instead of the watch face.
      * Waiting on a voice reply, reading it, or listening for your answer, it stays, dimmed, for as long
-     * as that takes (voice mode doesn't light the screen, except to read a reply that came while it was
+     * as that takes (conversation mode doesn't light the screen, except to read a reply that came while it was
      * fully dark: see DoneListener.wake and VoiceActivity); otherwise
      * it steps back to the watch face after a minute, as the watch does for other apps.
      */
@@ -399,7 +399,7 @@ fun WatchApp(stack: SnapshotStateList<Screen>, api: Api, settings: Settings, exi
         // Dimmed with the screen asleep counts only while a voice reply is awaited or being read.
         val liveContext = LocalContext.current
         LaunchedEffect(Showing.resumed, Showing.ambient, stack.firstOrNull() == Screen.Setup) {
-            // (In voice mode dimmed too: the replies come while the screen stays dim.)
+            // (In conversation mode dimmed too: the replies come while the screen stays dim.)
             Live.front(api, liveContext, Showing.resumed && settings.configured && (!Showing.ambient || Voice.on || Showing.awaitingVoice || Showing.reading))
         }
         // Home's page is kept here, as Home itself goes while a chat is open: Back from a chat opened on
@@ -421,7 +421,7 @@ fun WatchApp(stack: SnapshotStateList<Screen>, api: Api, settings: Settings, exi
                     // Each screen has its own inner ring: a chat fills it in, the rest leave it off.
                     val chatRef = remember { ChatRef() }
                     CompositionLocalProvider(LocalChatRef provides chatRef, LocalSwitch provides switchTo) {
-                        // Dimmed in voice mode, the plain screen below stands in for the chat: this is laid out
+                        // Dimmed in conversation mode, the plain screen below stands in for the chat: this is laid out
                         // as ever, its effects run, but it is not drawn (see Dimmed).
                         val undrawn = Showing.ambient && Voice.on && Dimmed.plain != null && !isBackground
                         Box(Modifier.fillMaxSize().then(if (undrawn) Modifier.drawWithContent {} else Modifier)) {
@@ -452,7 +452,7 @@ fun WatchApp(stack: SnapshotStateList<Screen>, api: Api, settings: Settings, exi
                     }
                 }
                 // Ambient mode: dimmed, mostly black, while the screen sleeps.
-                // In voice mode a chat has a plain screen of its own (words and status, see Dimmed); else this dimming.
+                // In conversation mode a chat has a plain screen of its own (words and status, see Dimmed); else this dimming.
                 if (Showing.ambient && !isBackground) {
                     val plain = Dimmed.plain
                     if (plain != null && Voice.on) DimmedChat(plain)
@@ -723,7 +723,7 @@ fun rememberVoiceInput(onText: (String) -> Unit, fallback: () -> Unit, onClose: 
         if (result.resultCode == android.app.Activity.RESULT_OK && !text.isNullOrEmpty()) current(text)
     }
     // [auto]: opened by itself after a reply was read; closes if nothing is said (VoiceActivity.EXTRA_AUTO).
-    // In voice mode the screen is left dim for it (VoiceActivity.EXTRA_DIM).
+    // In conversation mode the screen is left dim for it (VoiceActivity.EXTRA_DIM).
     return { auto -> whisper.launch(Intent(context, VoiceActivity::class.java).putExtra(VoiceActivity.EXTRA_AUTO, auto).putExtra(VoiceActivity.EXTRA_DIM, Voice.on)) }
 }
 
@@ -1222,7 +1222,7 @@ fun DisplayScreen(settings: Settings, api: Api, go: (Screen) -> Unit) {
                 }
             }
         } }
-        item { Header("Voice mode") }
+        item { Header("Conversation mode") }
         item {
             // Off: the watch's own voice reads, and the bridge unloads its voice model and leaves it so.
             val scope = rememberCoroutineScope()
@@ -1230,7 +1230,7 @@ fun DisplayScreen(settings: Settings, api: Api, go: (Screen) -> Unit) {
                 Voice.computer = !Voice.computer
                 settings.computerVoice = Voice.computer
                 Voice.reader(context, api).stop()
-                // Off unloads the voice model; on only loads it when voice mode is on.
+                // Off unloads the voice model; on only loads it when conversation mode is on.
                 scope.launch { runCatching { if (!Voice.computer) api.voice(false) else if (Voice.on) api.voice(true) } }
             }
         }
@@ -1484,7 +1484,7 @@ fun BoxScope.TopCap(label: String, onClick: () -> Unit) {
 }
 
 /**
- * What the bottom edge button does. [voice] is null where there is no voice mode; otherwise
+ * What the bottom edge button does. [voice] is null where there is no conversation mode; otherwise
  * [onLong] switches it and a [VoiceMark] shows beside the label, full strength when it is on.
  */
 class EdgeAction(val label: String, val enabled: Boolean, val onClick: () -> Unit, val onLong: (() -> Unit)? = null, val voice: Boolean? = null)
@@ -1507,7 +1507,7 @@ fun BoxScope.EdgeButton(action: EdgeAction) {
         Modifier.align(Alignment.BottomCenter).size(width = 110.dp, height = EDGE_DEPTH + 14.dp + LocalEdgeInset.current)
             .combinedClickable(
                 onClickLabel = action.label,
-                onLongClickLabel = if (action.onLong != null) "Voice mode" else null,
+                onLongClickLabel = if (action.onLong != null) "Conversation mode" else null,
                 onLongClick = action.onLong?.let { long -> { haptics.performHapticFeedback(HapticFeedbackType.LongPress); long() } },
                 onClick = { if (enabled) action.onClick() },
             ),
@@ -1518,11 +1518,11 @@ fun BoxScope.EdgeButton(action: EdgeAction) {
 object VoiceMarks {
     val BARS = listOf(0.45f, 1f, 0.7f, 0.35f)
 
-    /** The bars at full strength when voice mode is on, dimmed when it is off. */
+    /** The bars at full strength when conversation mode is on, dimmed when it is off. */
     fun color(base: Color, on: Boolean) = if (on) base else base.copy(alpha = 0.55f)
 }
 
-/** The sign of voice mode beside the Reply label: four rounded bars, like the dictation screen's level meter. */
+/** The sign of conversation mode beside the Reply label: four rounded bars, like the dictation screen's level meter. */
 @Composable
 fun VoiceMark(on: Boolean, color: Color) {
     val tint = VoiceMarks.color(color, on)
@@ -1595,7 +1595,7 @@ fun ProjectScreen(api: Api, project: Screen.Project, go: (Screen) -> Unit) {
     val speaker = remember { Voice.reader(context, api) }
     DisposableEffect(Unit) { onDispose { speaker.stop() } }
     LaunchedEffect(Voice.on) { if (Voice.on) speaker.warm() }
-    // Voice mode: the coordinator's replies to what you just sent are read aloud, then the
+    // Conversation mode: the coordinator's replies to what you just sent are read aloud, then the
     // microphone opens for your answer.
     val read = remember { LinkedHashSet<String>() }
     // What has been heard here is kept for next time (see Heard): saved on leaving.
@@ -1611,7 +1611,7 @@ fun ProjectScreen(api: Api, project: Screen.Project, go: (Screen) -> Unit) {
     // has been read, the microphone opens if it asks you something (see invitesAnswer).
     var unprompted by remember { mutableStateOf(false) }
     var lastRead by remember { mutableStateOf("") }
-    // (From the newest data, not the last redraw's: dimmed, the screen is hardly redrawn, and voice mode goes on there.)
+    // (From the newest data, not the last redraw's: dimmed, the screen is hardly redrawn, and conversation mode goes on there.)
     val replyParts = { projectChat(load.latest()).filter { it.kind == FeedEntry.Kind.REPLY }.flatMap { paragraphs(it.text) } }
 
     // Sends [text] to the coordinator, by [via] when it goes another way (an answer to a question card).
@@ -1675,7 +1675,7 @@ fun ProjectScreen(api: Api, project: Screen.Project, go: (Screen) -> Unit) {
         // (Unless another chat has taken the screen since: a screen drawn behind a swipe goes away after it.)
         onDispose { if (Showing.session == project.id) Showing.session = "" }
     }
-    // Opened from a reply notification: voice mode reads the replies since the message it answers. They are
+    // Opened from a reply notification: conversation mode reads the replies since the message it answers. They are
     // left out of what counts as read at first, so the one place below that reads replies reads them, once,
     // whether they are in the copy held from before or come with the fresh one.
     var readOpened by remember { mutableStateOf(project.readFrom == 0L || "${project.id}:${project.readFrom}" in readFromUsed) }
@@ -1690,15 +1690,15 @@ fun ProjectScreen(api: Api, project: Screen.Project, go: (Screen) -> Unit) {
             unprompted = false // away: nothing is read and the microphone stays shut
         }
     }
-    // Voice mode goes on with the screen dim, where nothing is redrawn for a minute at a time: these two
+    // Conversation mode goes on with the screen dim, where nothing is redrawn for a minute at a time: these two
     // follow the state itself (snapshotFlow) rather than waiting for a redraw to restart an effect.
     LaunchedEffect(Unit) {
         var rebase = false // back from away: what arrived meanwhile is not read as a reply out of turn
         snapshotFlow { load.latest() to Showing.resumed }.collect {
             val now = load.latest()
             if (!Showing.resumed) rebase = true
-            // First load: what you heard here before counts as read, and in voice mode the rest is read
-            // now, then the microphone opens. A chat never opened in voice mode starts fresh.
+            // First load: what you heard here before counts as read, and in conversation mode the rest is read
+            // now, then the microphone opens. A chat never opened in conversation mode starts fresh.
             if (!primed && now != null) {
                 primed = true
                 val heard = Heard.of(context, project.id)
@@ -1715,7 +1715,7 @@ fun ProjectScreen(api: Api, project: Screen.Project, go: (Screen) -> Unit) {
                     }
                 }
             }
-            // A reply out of turn (none of yours is on): in voice mode it is read, then the microphone opens
+            // A reply out of turn (none of yours is on): in conversation mode it is read, then the microphone opens
             // if it asks you something. Not read: what came in while away, or while you dictate. (The reply a
             // notification opened this for did come while away, and is read.)
             if (voiceTurn) rebase = false
@@ -1749,7 +1749,7 @@ fun ProjectScreen(api: Api, project: Screen.Project, go: (Screen) -> Unit) {
         snapshotFlow { Triple(spoke, speaker.speaking, Showing.resumed) }.collectLatest {
             if (!Voice.on || !voiceTurn || !spoke || listening || !Showing.resumed) return@collectLatest
             delay(1200) // the reading takes a moment to start
-            // Nothing changed meanwhile (a tap, leaving, voice mode off, more being read): not opened late or stale.
+            // Nothing changed meanwhile (a tap, leaving, conversation mode off, more being read): not opened late or stale.
             if (speaker.speaking || !Voice.on || !voiceTurn || listening || !Showing.resumed) return@collectLatest
             voiceTurn = false
             spoke = false
@@ -1757,7 +1757,7 @@ fun ProjectScreen(api: Api, project: Screen.Project, go: (Screen) -> Unit) {
         }
     }
     // A reply out of turn has been read: the microphone opens if it asks you something (dimmed, with the
-    // buzz, like after a reply to you). Not if the app left the front, voice mode went off, you stopped
+    // buzz, like after a reply to you). Not if the app left the front, conversation mode went off, you stopped
     // the reading, or a turn of yours began.
     LaunchedEffect(Unit) {
         snapshotFlow { unprompted to speaker.speaking }.collect { (late, speaking) ->
@@ -1771,11 +1771,11 @@ fun ProjectScreen(api: Api, project: Screen.Project, go: (Screen) -> Unit) {
         Showing.reading = speaker.speaking
         onDispose { Showing.reading = false }
     }
-    // Dimmed in voice mode the chat is drawn as a status line and the coordinator's newest words (see Dimmed),
+    // Dimmed in conversation mode the chat is drawn as a status line and the coordinator's newest words (see Dimmed),
     // following the state, not a redraw, like the effects above.
     val dimmedBy = remember { Any() }
     DisposableEffect(Unit) { onDispose { Dimmed.release(dimmedBy) } }
-    // The dimmed screen's Reply does what the chat's own does in voice mode.
+    // The dimmed screen's Reply does what the chat's own does in conversation mode.
     val dimReply by rememberUpdatedState {
         if (detail != null && !otherAccount && !sending) { voiceTurn = false; unprompted = false; speaker.stop(); listen(false) }
         else Dimmed.brighten(context)
@@ -1801,7 +1801,7 @@ fun ProjectScreen(api: Api, project: Screen.Project, go: (Screen) -> Unit) {
             }
         }.collect { Dimmed.show(dimmedBy, it?.first.orEmpty(), it?.let { t -> t.second to t.third }) { dimReply() } }
     }
-    // (Voice mode never holds the screen on: waiting on the reply the app stays in front, dimmed, by
+    // (Conversation mode never holds the screen on: waiting on the reply the app stays in front, dimmed, by
     // the ongoing activity, and the reply is read there.)
     DisposableEffect(Unit) { onDispose { if (Showing.awaitingVoice) Waiting.stop(context) } }
 
@@ -1931,7 +1931,7 @@ fun ProjectScreen(api: Api, project: Screen.Project, go: (Screen) -> Unit) {
                 onLong = {
                     Voice.on = !Voice.on
                     settings.speak = Voice.on
-                    if (Voice.on) speaker.say("Voice on") else { voiceTurn = false; speaker.stop() }
+                    if (Voice.on) speaker.say("Conversation mode on") else { voiceTurn = false; speaker.stop() }
                 },
                 voice = if (otherAccount) null else Voice.on,
             )
@@ -2258,9 +2258,9 @@ fun ChatScreen(api: Api, chat: Screen.Chat, go: (Screen) -> Unit) {
     val settings = remember { Settings(context) }
     val speaker = remember { Voice.reader(context, api) }
     DisposableEffect(Unit) { onDispose { speaker.stop() } }
-    // Voice mode on: have the bridge get its voice ready while you read or speak.
+    // Conversation mode on: have the bridge get its voice ready while you read or speak.
     LaunchedEffect(Voice.on) { if (Voice.on) speaker.warm() }
-    // Voice mode: what has been read (or was there before you spoke), whether a turn you started is
+    // Conversation mode: what has been read (or was there before you spoke), whether a turn you started is
     // being read, and whether that turn has ended.
     val read = remember { LinkedHashSet<String>() } // paragraphs already read, or there before you spoke
     // Kept for next time (see Heard): leaving the chat, what was cut off counts as unheard.
@@ -2345,8 +2345,8 @@ fun ChatScreen(api: Api, chat: Screen.Chat, go: (Screen) -> Unit) {
                 messages = thread.messages
                 val replies = thread.messages.filter { !it.fromUser && it.text.isNotBlank() }.map { it.text }
                 Heard.markCut(replies, read)
-                // First look: what you heard here before counts as read. In voice mode, the rest is read
-                // now, picking up where you left off (a chat never opened in voice mode starts fresh).
+                // First look: what you heard here before counts as read. In conversation mode, the rest is read
+                // now, picking up where you left off (a chat never opened in conversation mode starts fresh).
                 if (!primed) {
                     primed = true
                     val heard = Heard.of(context, id)
@@ -2365,7 +2365,7 @@ fun ChatScreen(api: Api, chat: Screen.Chat, go: (Screen) -> Unit) {
                         }
                     }
                 }
-                // Opened from a reply notification: voice mode reads that reply.
+                // Opened from a reply notification: conversation mode reads that reply.
                 if (!readOpened) {
                     readOpened = true
                     readFromUsed.add("$id:${chat.readFrom}")
@@ -2381,7 +2381,7 @@ fun ChatScreen(api: Api, chat: Screen.Chat, go: (Screen) -> Unit) {
                         }
                     }
                 }
-                // Voice mode reads each part of the reply as it arrives.
+                // Conversation mode reads each part of the reply as it arrives.
                 if ((Voice.on && voiceTurn || follow) && !listening && Showing.resumed) {
                     for (m in answerOf(thread.messages)) {
                         if (m.fromUser || m.text.isBlank()) continue
@@ -2393,7 +2393,7 @@ fun ChatScreen(api: Api, chat: Screen.Chat, go: (Screen) -> Unit) {
                         lastRead = fresh.last()
                     }
                 }
-                // A reply out of turn (none of yours is on): in voice mode it is read, then the microphone
+                // A reply out of turn (none of yours is on): in conversation mode it is read, then the microphone
                 // opens if it asks you something. Not read: what came in while away, while you dictate, or
                 // after you stopped the reading (it stays on screen).
                 if (voiceTurn || follow) rebase = false
@@ -2446,7 +2446,7 @@ fun ChatScreen(api: Api, chat: Screen.Chat, go: (Screen) -> Unit) {
                     waiting = false
                     pending = null
                     follow = false
-                    // Voice mode: the reply to what you just sent is read aloud.
+                    // Conversation mode: the reply to what you just sent is read aloud.
                     if (voiceTurn) turnDone = true
                     // The wait for the answer ends here, if the phone's word that it ended doesn't come
                     // (see the effect on `expecting`, which only a redraw runs).
@@ -2472,7 +2472,7 @@ fun ChatScreen(api: Api, chat: Screen.Chat, go: (Screen) -> Unit) {
         }
     }
 
-    // Voice mode: a turn of yours begins with [text] (empty: an answer tapped, which is no message in the chat).
+    // Conversation mode: a turn of yours begins with [text] (empty: an answer tapped, which is no message in the chat).
     val beginVoiceTurn: (String) -> Unit = { text ->
         // Everything already here counts as read; only what answers this message is spoken.
         speaker.stop()
@@ -2519,7 +2519,7 @@ fun ChatScreen(api: Api, chat: Screen.Chat, go: (Screen) -> Unit) {
     }
     val reply = rememberTextInput("Message Claude", say)
 
-    // Voice mode: read the finished reply, then open the input for your answer. The screen stays
+    // Conversation mode: read the finished reply, then open the input for your answer. The screen stays
     // awake only while a reply is awaited or being read.
     val hear = rememberVoiceInput(say, fallback = reply) { listening = false }
     val listen = { auto: Boolean -> listening = true; hear(auto) }
@@ -2587,13 +2587,13 @@ fun ChatScreen(api: Api, chat: Screen.Chat, go: (Screen) -> Unit) {
             }
         }
     }
-    // (Following the state itself, not a redraw restarting an effect: voice mode goes on with the screen
+    // (Following the state itself, not a redraw restarting an effect: conversation mode goes on with the screen
     // dim, where nothing is redrawn for a minute at a time.)
     // The reply to your turn has been read: the microphone opens promptly (see Reopen): when the turn is reported
     // done, or after a short grace when what was read asks you something (the turn may be stuck "busy" while
     // Claude's helpers or background work go on, and the question must not wait for that). It never opens late:
     // reading that ended long ago, or a touch on the chat since, opens nothing. Following the state itself (and
-    // a timer), not a redraw: voice mode goes on with the screen dim.
+    // a timer), not a redraw: conversation mode goes on with the screen dim.
     val openMic by rememberUpdatedState { listen(true) }
     LaunchedEffect(Unit) {
         var readEnd = 0L
@@ -2628,7 +2628,7 @@ fun ChatScreen(api: Api, chat: Screen.Chat, go: (Screen) -> Unit) {
         }
     }
     // A reply out of turn has been read: the microphone opens if it asks you something (the same opening
-    // as after a reply to you: dimmed, with the buzz). Not if the app has left the front, voice mode went
+    // as after a reply to you: dimmed, with the buzz). Not if the app has left the front, conversation mode went
     // off, you stopped the reading, or another turn began.
     LaunchedEffect(Unit) {
         snapshotFlow { unprompted to speaker.speaking }.collect { (late, speaking) ->
@@ -2637,7 +2637,7 @@ fun ChatScreen(api: Api, chat: Screen.Chat, go: (Screen) -> Unit) {
             if (Voice.on && !voiceTurn && !follow && !listening && Showing.resumed && invitesAnswer(lastRead)) listen(true)
         }
     }
-    // Waiting on a reply, the screen sleeps on the watch's own timeout. Voice mode: you sent something
+    // Waiting on a reply, the screen sleeps on the watch's own timeout. Conversation mode: you sent something
     // and wait for the answer, so the reply wakes the watch back into this chat to be read (see
     // DoneListener) instead of notifying.
     val expecting = busy || waiting || sending
@@ -2660,12 +2660,12 @@ fun ChatScreen(api: Api, chat: Screen.Chat, go: (Screen) -> Unit) {
         Showing.reading = reading
         onDispose { Showing.reading = false }
     }
-    // Dimmed in voice mode the chat is drawn as a status line and its newest words (see Dimmed). They follow
+    // Dimmed in conversation mode the chat is drawn as a status line and its newest words (see Dimmed). They follow
     // the state itself, not a redraw, like the effects above, and are kept ready while lit, so the first dimmed
     // frame has them; the chat itself stays composed under it.
     val dimmedBy = remember { Any() }
     DisposableEffect(Unit) { onDispose { Dimmed.release(dimmedBy) } }
-    // The dimmed screen's Reply does what the chat's own does in voice mode (when a reply can go in).
+    // The dimmed screen's Reply does what the chat's own does in conversation mode (when a reply can go in).
     val dimReply by rememberUpdatedState {
         if (!readOnly && !sending && !(busy && !cloud && ask.isNotEmpty()) && (cloud || !loading)) {
             voiceTurn = false; unprompted = false; watching = false; follow = false; speaker.stop(); listen(false)
@@ -2868,13 +2868,13 @@ fun ChatScreen(api: Api, chat: Screen.Chat, go: (Screen) -> Unit) {
                     SideEffect {
                         ringRef.reply.value = EdgeAction(
                             label, can,
-                            // In voice mode Reply opens the microphone straight away.
+                            // In conversation mode Reply opens the microphone straight away.
                             onClick = { voiceTurn = false; unprompted = false; watching = false; follow = false; speaker.stop(); if (Voice.on) listen(false) else reply() },
-                            // Long-press switches voice mode, and says so.
+                            // Long-press switches conversation mode, and says so.
                             onLong = {
                                 Voice.on = !Voice.on
                                 settings.speak = Voice.on
-                                if (Voice.on) speaker.say("Voice on") else { voiceTurn = false; speaker.stop() }
+                                if (Voice.on) speaker.say("Conversation mode on") else { voiceTurn = false; speaker.stop() }
                             },
                             voice = Voice.on,
                         )

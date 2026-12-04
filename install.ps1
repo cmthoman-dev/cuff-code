@@ -290,7 +290,7 @@ if ($Tts) {
                 $script | & wsl.exe -d $DistroName -u root -- bash -s
             } finally { $OutputEncoding = $old }
             if ($LASTEXITCODE -ne 0) { throw 'The setup script in WSL failed (see above). It is safe to run this again.' }
-            Write-Done 'The computer voice is installed. The bridge starts it when voice mode is on.'
+            Write-Done 'The computer voice is installed. The bridge starts it when conversation mode is on.'
             Complete-Step
         }
     }

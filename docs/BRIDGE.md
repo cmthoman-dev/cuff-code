@@ -374,7 +374,7 @@ The helper's chat on `GET /api/messages?…&agent=<id>` carries the same words a
 
 The bridge runs two, both only on localhost: dictation (`bridge/stt/server.py`, port 8791),
 started the first time you dictate and kept running; and the computer voice (Tontaube in WSL, port
-8478), started when voice mode needs it and, when it runs the graphics-card model, stopped when
+8478), started when conversation mode needs it and, when it runs the graphics-card model, stopped when
 idle. No graphics card is needed: Flash and Natural (CPU) run on the processor. What each model does and how the
 audio travels: [ARCHITECTURE.md](ARCHITECTURE.md). Setting them up:
 [SETUP.md](SETUP.md#6-optional-dictation-on-your-computer) steps 6 and 7.

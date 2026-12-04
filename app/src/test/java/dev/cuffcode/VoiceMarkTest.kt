@@ -5,7 +5,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotEquals
 import org.junit.Test
 
-/** The sign of voice mode beside the Reply label: the same bars, full strength when on and dimmed when off. */
+/** The sign of conversation mode beside the Reply label: the same bars, full strength when on and dimmed when off. */
 class VoiceMarkTest {
     private val base = Color(0xFF112233)
 

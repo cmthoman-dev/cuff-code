@@ -144,7 +144,7 @@ class VoiceActivity : ComponentActivity() {
     private var serverStarting by mutableStateOf(false)
 
     /**
-     * Opened in voice mode (see [EXTRA_DIM]): the screen is left to dim, and this screen carries on
+     * Opened in conversation mode (see [EXTRA_DIM]): the screen is left to dim, and this screen carries on
      * recording and sending in ambient mode, as a plain dark text screen.
      */
     private val dim by lazy { !enrolling && intent.getBooleanExtra(EXTRA_DIM, false) }
@@ -179,7 +179,7 @@ class VoiceActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         if (dim) {
-            // Voice mode keeps the screen dim all through: it neither turns the screen on nor holds it
+            // Conversation mode keeps the screen dim all through: it neither turns the screen on nor holds it
             // on. Ambient aware, this screen stays in front, resumed and recording, as the watch dims
             // (and, opened while it is already dim, is told so at once).
             lifecycle.addObserver(androidx.wear.ambient.AmbientLifecycleObserver(this, object : androidx.wear.ambient.AmbientLifecycleObserver.AmbientLifecycleCallback {
@@ -398,7 +398,7 @@ class VoiceActivity : ComponentActivity() {
      */
     private suspend fun listen(): String {
         val pipe = AudioPipe()
-        // Voice mode: the Wi-Fi radio is held out of power-save for this dictation only (released below, whatever ends it).
+        // Conversation mode: the Wi-Fi radio is held out of power-save for this dictation only (released below, whatever ends it).
         val wifi = WifiHold(this)
         val diag = MicLog(this, pipe, wifi)
         val settings = Settings(this)
@@ -410,7 +410,7 @@ class VoiceActivity : ComponentActivity() {
         val awake = if (dim) runCatching {
             getSystemService(android.os.PowerManager::class.java).newWakeLock(android.os.PowerManager.PARTIAL_WAKE_LOCK, "cuffcode:listen").apply { acquire(MAX_MS + 90_000L) }
         }.getOrNull() else null
-        // Voice mode, or the audio going over the watch's own Wi-Fi: its radio is held out of power-save.
+        // Conversation mode, or the audio going over the watch's own Wi-Fi: its radio is held out of power-save.
         if (dim || (direct && api.onWatchWifi())) wifi.acquire()
         try {
             return kotlinx.coroutines.coroutineScope {
@@ -658,14 +658,14 @@ class VoiceActivity : ComponentActivity() {
         // The screen stays on while it listens and works. On the text to check, or an error, only for
         // a while: left there (the watch put down), the screen goes off on its own timeout.
         androidx.compose.runtime.LaunchedEffect(stage) {
-            if (dim) return@LaunchedEffect // voice mode: the screen is left to dim
+            if (dim) return@LaunchedEffect // conversation mode: the screen is left to dim
             window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
             if (stage == Stage.REVIEW || stage == Stage.FAILED) {
                 kotlinx.coroutines.delay(SCREEN_ON_AFTER_MS)
                 window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
             }
         }
-        // Voice mode, the one exception: with sending by itself paused, nothing would ever send from a
+        // Conversation mode, the one exception: with sending by itself paused, nothing would ever send from a
         // dimmed screen, so the screen stays lit, its buttons showing, until you resume or send.
         androidx.compose.runtime.LaunchedEffect(autoOff, stage) {
             if (!dim) return@LaunchedEffect
@@ -939,7 +939,7 @@ class VoiceActivity : ComponentActivity() {
         const val EXTRA_TEXT = "text"
         /** Extra: opened by itself after a reply was read aloud; closes if you say nothing for [IdleClose.AFTER_MS]. */
         const val EXTRA_AUTO = "auto"
-        /** Extra: opened in voice mode. The screen is left to dim (it neither turns on nor is held on), and this screen records in ambient mode. */
+        /** Extra: opened in conversation mode. The screen is left to dim (it neither turns on nor is held on), and this screen records in ambient mode. */
         const val EXTRA_DIM = "dim"
         /** Extra: record the sample your voiceprint is made from (Settings, Voice match). */
         const val EXTRA_ENROLL = "enroll"

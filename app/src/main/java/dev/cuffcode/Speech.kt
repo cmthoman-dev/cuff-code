@@ -10,7 +10,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import java.util.Locale
 
-/** Voice mode: replies are read aloud and the input reopens after each. Long-press Reply to switch it. */
+/** Conversation mode: replies are read aloud and the input reopens after each. Long-press Reply to switch it. */
 object Voice {
     var on by mutableStateOf(false)
 
@@ -157,7 +157,7 @@ class Speaker(context: Context) {
     }
 }
 
-/** A message as the paragraphs voice mode reads and remembers; a code block counts as one. */
+/** A message as the paragraphs conversation mode reads and remembers; a code block counts as one. */
 fun paragraphs(markdown: String): List<String> = markdown
     .replace(CODE_BLOCK, "\n\nCode block.\n\n")
     .split(BLANK_LINE)
@@ -166,7 +166,7 @@ fun paragraphs(markdown: String): List<String> = markdown
 
 /**
  * Whether a reply invites an answer: its last sentence ends in a question mark (closing quotes,
- * brackets, Markdown marks and emoji after it don't count). Voice mode opens the microphone by itself
+ * brackets, Markdown marks and emoji after it don't count). Conversation mode opens the microphone by itself
  * after a reply Claude gave out of turn only when this holds, so a status line or an acknowledgement
  * doesn't. A reply ending in a code block doesn't.
  */

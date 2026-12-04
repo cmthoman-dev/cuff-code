@@ -8,7 +8,7 @@ import android.os.Build
 
 /**
  * Keeps the watch's Wi-Fi radio out of its power-save mode while a dictation records and uploads in
- * voice mode (the screen dimmed), and no longer: [release] when it ends. A dimmed watch lets the
+ * conversation mode (the screen dimmed), and no longer: [release] when it ends. A dimmed watch lets the
  * radio sleep between bursts, which can make each write of the audio wait for it. The lock changes
  * nothing if the audio isn't going over Wi-Fi; [state] says what it held and what the network was,
  * for the mic log, so a test shows whether it did anything.

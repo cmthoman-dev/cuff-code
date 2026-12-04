@@ -283,7 +283,7 @@ from, its licence, its restrictions and the credit lines its authors ask for are
 
 The two speech servers are separate. **Speech to text** (the first four) is a Windows Python
 program in `bridge\stt`; the bridge starts it the first time you dictate and keeps it running.
-**Text to speech** (Tontaube) runs in its own WSL distro; the bridge starts it when voice mode
+**Text to speech** (Tontaube) runs in its own WSL distro; the bridge starts it when conversation mode
 needs it and stops it after 10 minutes without use (Flash or Natural (CPU), when picked, stays up).
 
 ## Files the speech parts keep

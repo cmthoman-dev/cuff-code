@@ -29,7 +29,7 @@ scroll. A long press does something extra where this guide says so. In a chat, s
 - [Folders](#folders)
 - [Tile](#tile)
 - [Permission requests](#permission-requests)
-- [Voice](#voice)
+- [Conversation mode](#conversation-mode)
   - [Dictation](#dictation)
     - [Checking before you send](#checking-before-you-send)
     - [Recording your voice](#recording-your-voice)
@@ -38,7 +38,7 @@ scroll. A long press does something extra where this guide says so. In a chat, s
 - [Settings](#settings)
   - [Display](#display)
   - [Theme](#theme)
-  - [Dictation and Voice mode](#dictation-and-voice-mode)
+  - [Dictation and Conversation mode](#dictation-and-conversation-mode)
   - [Notifications](#notifications)
   - [Chats and projects](#chats-and-projects)
   - [Background workers](#background-workers)
@@ -111,7 +111,7 @@ A project opens on the chat with its coordinator.
 2. **Chat**: what you sent, the coordinator's replies, and what its threads notified you of.
    Tap a line about a thread to open that thread.
 3. **Status**: when the chat was last checked for new messages.
-4. **Reply**: message the coordinator by keyboard or voice. Long-press it to switch voice mode.
+4. **Reply**: message the coordinator by keyboard or voice. Long-press it to switch conversation mode (replies read aloud, the microphone opening for your answer).
    For a project of an account the bridge isn't signed in to (*Other account* in the list) it
    reads *View only*: you can read the chat but not reply.
 5. **The dots** just above Reply: a project's chat has two pages, the chat and the
@@ -125,8 +125,8 @@ a message from the watch, which closes the card; the next question shows. **Next
 on without answering. You can also answer in words with Reply, as in the Claude app; the card stays
 until the coordinator closes it. The project's row in lists and its row on the
 [Updates page](#updates-switching-chats) read *needs you* while a card waits, with the first
-question as the snippet (and how many more). In voice mode the dimmed screen reads *Needs your
-answer* with the question and its options under it (see [Voice](#voice)), and Reply
+question as the snippet (and how many more). In conversation mode the dimmed screen reads *Needs your
+answer* with the question and its options under it (see [Conversation mode](#conversation-mode)), and Reply
 opens the microphone for your answer in words.
 
 When the project has no *Watch relay* thread, a **Set up relay** row shows in its chat:
@@ -179,10 +179,10 @@ chat's pages you are on.
 <img src="guide/annotated/chat-reply.png" width="340" alt="Claude's reply">
 
 1. **Claude's reply**, laid out as Markdown: headings, lists, bold, code and quotes. Tables show
-   one row at a time. In voice mode, long-press a message to hear the chat from there.
+   one row at a time. In conversation mode, long-press a message to hear the chat from there.
 2. **Reply** stays pinned at the bottom wherever you scroll. Tap it to answer by keyboard or
-   voice; long-press it to switch voice mode. The four small bars beside it (like the dictation
-   screen's level meter) are bright while voice mode is on and dim while it is off. In a new Claude
+   voice; long-press it to switch conversation mode. The four small bars beside it (like the dictation
+   screen's level meter) are bright while conversation mode is on and dim while it is off. In a new Claude
    Code chat that has no session yet, the button reads **Message** until you have sent the first one.
 
 <img src="guide/annotated/chat-cards.png" width="340" alt="Cards under a reply">
@@ -391,7 +391,7 @@ listed chats and the rest. What needs you keeps its red dot until it is answered
 A chat at work is not listed: it shows when its turn ends (unless it stops to ask you
 something). A chat is "seen" from the moment you open it on the watch; one you have only read at
 the computer still shows as unread (and what changed before the app first got this page counts as seen). Updates come with the home list, so they cost nothing extra,
-and voice mode goes on as usual while the chat page is in front. How the bridge picks them:
+and conversation mode goes on as usual while the chat page is in front. How the bridge picks them:
 [BRIDGE.md](BRIDGE.md#what-it-serves).
 
 ### Details and Rename
@@ -477,13 +477,14 @@ It needs the `cuff-code` plugin ([SETUP.md](SETUP.md#8-optional-notifications-an
 **Push new replies** on ([Notifications](#notifications)) and notifications allowed for Claude on
 the watch. How it works: [BRIDGE.md](BRIDGE.md#permission-prompts).
 
-## Voice
+## Conversation mode
 
-Voice mode reads replies aloud and opens the microphone for your answer. Switch it with a long
-press on **Reply**. The four small bars beside its label show whether it is on: dim when voice mode
+Conversation mode lets you talk with Claude hands-free: it reads replies aloud and opens the microphone
+by itself for your answer, so the conversation flows back and forth like a talk. Switch it with a long
+press on **Reply**. The four small bars beside its label show whether it is on: dim when conversation mode
 is off, full strength when it is on.
 
-<img src="guide/annotated/chat-voice-off.png" width="250" alt="Reply with voice mode off"> <img src="guide/annotated/chat-voice-on.png" width="250" alt="Reply with voice mode on">
+<img src="guide/annotated/chat-voice-off.png" width="250" alt="Reply with conversation mode off"> <img src="guide/annotated/chat-voice-on.png" width="250" alt="Reply with conversation mode on">
 
 - The reply to what you send is read as it arrives, paragraph by paragraph, without code blocks,
   tables or Markdown marks.
@@ -498,12 +499,12 @@ is off, full strength when it is on.
 - When Claude speaks up on its own (a background helper finished and it reports, or it answers while
   its helpers still run) and you are in the chat, the reply is read too, and the microphone opens
   afterwards only if the reply asks you something: its last sentence ends in a question mark. A status
-  line or an acknowledgement is just read. This happens only with the app in front and voice mode on;
+  line or an acknowledgement is just read. This happens only with the app in front and conversation mode on;
   if you tap to stop the reading, or the reply came while you were away, the microphone stays shut.
   A reply you open from a notification is read and treated the same way.
 - Long-press one of Claude's messages to hear the chat from there, including what Claude adds while
   it works; tap the chat to stop.
-- The screen stays dim through the whole conversation. With the watch's always-on display on, voice
+- The screen stays dim through the whole conversation. With the watch's always-on display on, conversation
   mode never lights it: the reply is read,
   the microphone opens (with a short buzz so you know to answer without looking, only when it opens by
   itself, not when you tap Reply) and your answer is heard, all with the watch in its dimmed always-on
@@ -517,7 +518,7 @@ is off, full strength when it is on.
   dimmed screen; it dims again once you resume or send. Without the always-on display the screen goes fully dark while you wait,
   and listening stops as it always has when the screen goes off; but when the reply arrives the
   watch lights the screen to read it. That is a notification, *Reading the reply* (channel *Wake
-  for voice replies*), that opens the chat in front; the reading and the microphone then carry on
+  for conversation replies*), that opens the chat in front; the reading and the microphone then carry on
   as above. It needs **Reply notifications** on ([Notifications](#notifications)) and, on Android
   14 and later, Cuff Code allowed to use full-screen notifications in the watch's app settings;
   without that the reply comes as an ordinary notification.
@@ -534,18 +535,18 @@ is off, full strength when it is on.
   *Claude is working* and *Loading*. The chat
   carries on underneath as ever (reading, the microphone opening, the wait), only its drawing is
   swapped. A touch anywhere but Reply, or the crown, wakes the normal chat (and does nothing else: no
-  reading, no dictation). Outside voice mode a dimmed chat is the usual
+  reading, no dictation). Outside conversation mode a dimmed chat is the usual
   dimmed picture.
 
-  <img src="guide/annotated/chat-dim.png" width="260" alt="A chat, dimmed in voice mode, at your turn">
-  <img src="guide/annotated/chat-dim-working.png" width="260" alt="A chat, dimmed in voice mode, while Claude works">
-  <img src="guide/annotated/chat-dim-question.png" width="260" alt="A chat, dimmed in voice mode, with a question waiting">
+  <img src="guide/annotated/chat-dim.png" width="260" alt="A chat, dimmed in conversation mode, at your turn">
+  <img src="guide/annotated/chat-dim-working.png" width="260" alt="A chat, dimmed in conversation mode, while Claude works">
+  <img src="guide/annotated/chat-dim-question.png" width="260" alt="A chat, dimmed in conversation mode, with a question waiting">
 
   1. **Time**, at the top, as the watch shows it (12 or 24 hours).
   2. **Chat title**, on one line, cut with an ellipsis if long (a project's chat shows the project's
      name): which chat you left off on.
   3. **Status**: where the conversation is.
-  4. **Reply**, drawn as a thin outline and tappable: it does what the chat's own Reply does in voice
+  4. **Reply**, drawn as a thin outline and tappable: it does what the chat's own Reply does in conversation
      mode, opening dictation (still dimmed) at once. Its touch area is at least 48 dp tall. The reply's
      words aren't shown dimmed, to save the battery: touch the screen elsewhere or turn the crown to
      brighten it and read, and the full chat is there.
@@ -556,8 +557,8 @@ is off, full strength when it is on.
      gives way to it. Say the answer with Reply, or brighten the screen to tap an option.
 - Reading stops when you leave the app. Back in the chat, what came in meanwhile is read.
 - Each chat remembers what you've heard, even after the app or watch restarts. Open it again in
-  voice mode and the reading picks up from where it stopped, then the microphone opens. A chat you
-  haven't opened in voice mode before starts fresh, without reading its history.
+  conversation mode and the reading picks up from where it stopped, then the microphone opens. A chat you
+  haven't opened in conversation mode before starts fresh, without reading its history.
 
 ### Dictation
 
@@ -653,7 +654,7 @@ This screen has just Cancel and Send, side by side at the bottom.
 
 ### Voice settings
 
-These are the **Dictation** and **Voice mode** sections of [Settings](#settings).
+These are the **Dictation** and **Conversation mode** sections of [Settings](#settings).
 
 <img src="guide/annotated/settings-3.png" width="340" alt="Dictation settings">
 
@@ -672,7 +673,7 @@ These are the **Dictation** and **Voice mode** sections of [Settings](#settings)
    get through, go stricter. A short first word ("Okay") that scores just under the bar is kept
    when what you say right after it clearly is you.
 
-<img src="guide/annotated/settings-5.png" width="340" alt="Voice mode settings">
+<img src="guide/annotated/settings-5.png" width="340" alt="Conversation mode settings">
 
 1. **Use computer voice**: read replies with a natural voice generated on your computer
    ([SETUP.md](SETUP.md#7-optional-a-natural-voice-from-your-computer)). On to start with. Off, the
@@ -698,7 +699,7 @@ voices: [SETUP.md](SETUP.md#7-optional-a-natural-voice-from-your-computer).
 ## Settings
 
 Open **Settings** at the bottom of the home screen. It is split into sections: Display (with Theme),
-Dictation, Voice mode, Notifications, Chats and projects, Background workers, Bridge and About.
+Dictation, Conversation mode, Notifications, Chats and projects, Background workers, Bridge and About.
 A row that has choices steps to the next one when you tap it.
 
 ### Display
@@ -743,7 +744,7 @@ dark, since the colours are light. The choice is kept on the watch. The same cha
 
 <img src="guide/annotated/theme-mint.png" width="250" alt="A chat in Mint"> <img src="guide/annotated/theme-rose.png" width="250" alt="A chat in Rose"> <img src="guide/annotated/theme-mono.png" width="250" alt="A chat in Mono">
 
-### Dictation and Voice mode
+### Dictation and Conversation mode
 
 These two sections are explained under [Voice settings](#voice-settings).
 
@@ -752,7 +753,7 @@ These two sections are explained under [Voice settings](#voice-settings).
 <img src="guide/annotated/settings-6.png" width="340" alt="Settings: notifications">
 
 1. **Reply notifications**: a notification when Claude answers something you sent from the
-   watch, or stops to ask you a question, and that chat isn't open. Tapping it opens the chat (and reads it in voice mode).
+   watch, or stops to ask you a question, and that chat isn't open. Tapping it opens the chat (and reads it in conversation mode).
    Off to start with.
 
 <img src="guide/annotated/settings-7.png" width="340" alt="Settings: push and backup check">
@@ -768,8 +769,8 @@ What a notification shows depends on who might see the watch. The commands, repl
 are kept off a locked or dimmed watch: it shows only *A chat replied* or *A chat needs you* until
 you open the notification. Android sorts them into four kinds under Cuff Code, each of which can
 be switched off in the watch's notification settings: *Claude's replies*, *Permission requests*
-(which vibrates), *Wake for voice replies* ([Voice](#voice)) and *Waiting for a voice reply*, a
-quiet ongoing one that shows while voice mode waits for a reply.
+(which vibrates), *Wake for conversation replies* ([Conversation mode](#conversation-mode)) and *Waiting for a conversation reply*, a
+quiet ongoing one that shows while conversation mode waits for a reply.
 
 ### Chats and projects
 

@@ -22,7 +22,7 @@ object Showing {
     /** The app is in front. Compose state, so a chat can stop reading aloud when you leave. */
     var resumed by mutableStateOf(false)
     /**
-     * Voice mode, and you've sent a message in the open chat and are waiting for the answer. Stays set
+     * Conversation mode, and you've sent a message in the open chat and are waiting for the answer. Stays set
      * until the reply wakes the watch for it or you leave the chat.
      */
     @Volatile var awaitingVoice = false
@@ -74,7 +74,7 @@ object Paired {
 
 /**
  * The phone says a turn you started has ended (it asked the bridge on the watch's behalf): show a
- * notification that opens the chat, and reads the reply when voice mode is on. Also takes the
+ * notification that opens the chat, and reads the reply when conversation mode is on. Also takes the
  * bridge's address and token from the phone app when you pair without adb.
  */
 class DoneListener : WearableListenerService() {
@@ -116,7 +116,7 @@ class DoneListener : WearableListenerService() {
         val awaited = Showing.awaitingVoice && Showing.session == session
         if (awaited) Waiting.stop(this)
         // The chat is dimmed in ambient mode, still in front: it reads the reply itself there, with the
-        // screen left dim (voice mode keeps it so all through). No notification.
+        // screen left dim (conversation mode keeps it so all through). No notification.
         if (awaited && Voice.on && Showing.ambient) {
             getSharedPreferences("notified", Context.MODE_PRIVATE).edit().putLong(session, maxOf(note.optLong("time"), System.currentTimeMillis())).apply()
             return
@@ -166,14 +166,14 @@ class DoneListener : WearableListenerService() {
     }
 
     /**
-     * Brings the app (still on the chat) back to the front with the screen on, where voice mode reads
+     * Brings the app (still on the chat) back to the front with the screen on, where conversation mode reads
      * the reply. Android only lets a background app do that through a full-screen notification, which
      * opens the app straight away while the screen is off. False if that isn't allowed here.
      */
     private fun wake(session: String, note: JSONObject): Boolean {
         val manager = getSystemService(NotificationManager::class.java)
         if (android.os.Build.VERSION.SDK_INT >= 34 && !manager.canUseFullScreenIntent()) return false
-        manager.createNotificationChannel(NotificationChannel(WAKE_CHANNEL, "Wake for voice replies", NotificationManager.IMPORTANCE_HIGH))
+        manager.createNotificationChannel(NotificationChannel(WAKE_CHANNEL, "Wake for conversation replies", NotificationManager.IMPORTANCE_HIGH))
         // No "open": the app comes back as it was, on the chat.
         val front = Intent(this, MainActivity::class.java).setFlags(Intent.FLAG_ACTIVITY_NEW_TASK).putExtra(MainActivity.WAKE, true)
         val pending = PendingIntent.getActivity(this, WAKE_ID, front, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)

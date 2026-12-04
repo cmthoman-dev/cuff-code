@@ -28,16 +28,16 @@ import androidx.compose.ui.unit.sp
 import androidx.wear.compose.material.Text
 
 /**
- * What a chat shows while the watch is dimmed in voice mode: a status line and, when a question waits,
+ * What a chat shows while the watch is dimmed in conversation mode: a status line and, when a question waits,
  * the question with its options, plain grey on black (see [DimmedChat]). The chat that is on screen keeps it current from its own
  * state (a flow on the state, not a redraw: a dimmed screen is hardly redrawn); it is null when
- * voice mode is off or no chat is in front, and then the dimmed screen is the usual one. (Kept ready while the
+ * conversation mode is off or no chat is in front, and then the dimmed screen is the usual one. (Kept ready while the
  * screen is lit, so the first dimmed frame has it; it is only drawn, and read, when dimmed.)
  */
 object Dimmed {
     /**
      * [said]: the question that waits, with its options (see [question]), or empty: a reply's words are not
-     * shown dimmed. [onReply]: what the chat's own Reply button does in voice mode (opens dictation, dimmed), for the dimmed
+     * shown dimmed. [onReply]: what the chat's own Reply button does in conversation mode (opens dictation, dimmed), for the dimmed
      * screen's Reply to call. Not part of [equals]: a new one never redraws the dimmed screen, it is only
      * swapped in (see [show]).
      */

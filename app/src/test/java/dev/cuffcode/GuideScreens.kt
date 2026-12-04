@@ -144,7 +144,7 @@ class GuideScreens {
             swipes(after)
         }
         repeat(10) { step() }
-        // The watch dimmed in voice mode: the chat is drawn as plain words on black (see Dimmed).
+        // The watch dimmed in conversation mode: the chat is drawn as plain words on black (see Dimmed).
         if (dim) {
             Voice.on = true
             Showing.ambient = true
@@ -152,7 +152,7 @@ class GuideScreens {
             until("the dimmed chat never showed its words") { org.robolectric.shadows.ShadowLooper.idleMainLooper(); Dimmed.plain != null }
             repeat(10) { step() }
         }
-        // Voice mode on, the chat still drawn: the Reply button's bars go from dim to full strength.
+        // Conversation mode on, the chat still drawn: the Reply button's bars go from dim to full strength.
         if (voice) {
             Voice.on = true
             repeat(6) { org.robolectric.shadows.ShadowLooper.idleMainLooper(); step() }
@@ -459,7 +459,7 @@ class GuideScreens {
     }
 
     /**
-     * Opens the project's chat from a reply notification in voice mode, the watch holding [held] of it from
+     * Opens the project's chat from a reply notification in conversation mode, the watch holding [held] of it from
      * before, and gives back what was asked to be read aloud.
      */
     private fun readFromNotice(held: JSONArray): List<String> {
@@ -467,7 +467,7 @@ class GuideScreens {
         return askedToRead(project.copy(readFrom = ago(30)), "draft them from the merged")
     }
 
-    /** Opens [screen] in voice mode, waits for [ready], and gives back what was asked to be read aloud. */
+    /** Opens [screen] in conversation mode, waits for [ready], and gives back what was asked to be read aloud. */
     private fun askedToRead(screen: Screen, ready: String): List<String> {
         // The reading hangs at the pretend bridge, so everything asked for stays in the reader's list.
         speech = java.util.concurrent.CountDownLatch(1)
@@ -584,7 +584,7 @@ class GuideScreens {
     @Test fun threads() = shot("threads", Screen.Home, project, Screen.Threads("chan_trail", "Trailhead"), ready = "Working")
     @Test fun chatReply() = shot("chat-reply", Screen.Home, chat, ready = "Next step", scroll = -12)
     @Test fun chatCards() = shot("chat-cards", Screen.Home, chat, ready = "Next step", scroll = -7)
-    /** The Reply button with voice mode off and on: four bars beside the label, dim and then at full strength. */
+    /** The Reply button with conversation mode off and on: four bars beside the label, dim and then at full strength. */
     @Test fun chatVoiceOff() = shot("chat-voice-off", Screen.Home, chat, ready = "Next step", scroll = -12)
     @Test fun chatVoiceOn() = shot("chat-voice-on", Screen.Home, chat, ready = "Next step", scroll = -12, voice = true)
     @Test fun chatTop() = shot("chat-top", Screen.Home, chat, ready = "Next step", scroll = -20)

@@ -197,7 +197,7 @@ class OpusPlayer(leadSeconds: Double = 1.5) {
 }
 
 /**
- * What voice mode reads with: the computer's neural voice through the bridge when it is up, the
+ * What conversation mode reads with: the computer's neural voice through the bridge when it is up, the
  * watch's own voice otherwise. Texts are read in the order given.
  */
 class Reader(private val api: Api, private val local: Speaker, private val app: android.content.Context) {
