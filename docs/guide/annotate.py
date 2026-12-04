@@ -18,7 +18,7 @@ OUT = os.path.join(HERE, "annotated")
 SIZE = 480  # the screens are 480 x 480 (a 240 dp round watch at xhdpi)
 MARGIN = 70
 BEZEL = 12
-ACCENT = (43, 179, 163)  # teal
+ACCENT = (140, 158, 255)  # indigo, the default theme's accent
 
 # Each screen: the points (in the 480 px screen) the numbered markers point at, in order.
 CALLOUTS = {
@@ -54,18 +54,23 @@ CALLOUTS = {
     "account": [(305, 255), (300, 330)],
     "account-lower": [(335, 200), (335, 277), (335, 355)],
     "voices": [(240, 212)],
-    "settings-1": [(240, 209), (240, 321)],
-    "settings-2": [(240, 130), (240, 243), (240, 355)],
-    "settings-3": [(240, 190), (240, 319)],
-    "settings-4": [(240, 155), (240, 267)],
-    "settings-5": [(240, 207), (240, 319)],
-    "settings-6": [(240, 345)],
-    "settings-7": [(240, 139), (240, 251)],
-    "settings-8": [(240, 191), (240, 303)],
-    "settings-9": [(240, 175), (240, 287)],
-    "settings-10": [(240, 125)],
-    "settings-11": [(240, 203), (240, 315)],
-    "settings-12": [(240, 258)],
+    "settings-1": [(240, 142), (240, 254), (240, 366)],
+    "settings-2": [(240, 174), (240, 288), (240, 396)],
+    "settings-3": [(240, 240), (240, 364)],
+    "settings-4": [(240, 199), (240, 312)],
+    "settings-5": [(240, 253), (240, 364)],
+    "settings-6": [(240, 321)],
+    "settings-7": [(240, 184), (240, 298)],
+    "settings-8": [(240, 238), (240, 349)],
+    "settings-9": [(240, 222), (240, 334)],
+    "settings-10": [(240, 169)],
+    "settings-11": [(240, 248), (240, 360)],
+    "themes": [(240, 172), (240, 282), (240, 392)],
+    # The same chat in each colour scheme: no callouts.
+    "theme-indigo": [],
+    "theme-amber": [],
+    "theme-mint": [],
+    "settings-12": [(240, 302)],
     "chat-question": [(240, 210), (240, 342), (240, 440)],
     "chat-plan": [(240, 300)],
     "chat-file": [(240, 150)],
@@ -132,7 +137,7 @@ def annotate(name, points):
         d.ellipse((tx - 6, ty - 6, tx + 6, ty + 6), fill=ACCENT + (255,), outline=(255, 255, 255, 255), width=2)
         r = 18
         d.ellipse((mx - r, my - r, mx + r, my + r), fill=ACCENT + (255,), outline=(255, 255, 255, 255), width=3)
-        d.text((mx, my + 1), str(n), fill=(27, 36, 48, 255), font=f, anchor="mm")
+        d.text((mx, my + 1), str(n), fill=(13, 18, 53, 255), font=f, anchor="mm")
     canvas.save(os.path.join(OUT, name + ".png"))
 
 

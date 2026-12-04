@@ -37,6 +37,7 @@ scroll. A long press does something extra where this guide says so. In a chat, s
   - [Computer voice](#computer-voice)
 - [Settings](#settings)
   - [Display](#display)
+  - [Theme](#theme)
   - [Dictation and Voice mode](#dictation-and-voice-mode)
   - [Notifications](#notifications)
   - [Chats and projects](#chats-and-projects)
@@ -56,7 +57,8 @@ scroll. A long press does something extra where this guide says so. In a chat, s
    any are working. Threads whose project the bridge can't tell sit together in a row called *Other
    project threads*, which opens as a plain list of threads, with no coordinator chat.
 3. **Weekly usage ring**: how much of your plan's weekly limit is used, clockwise from 12
-   o'clock. It turns amber at 75% and red at 90%, with a dot every 5%. Here it is the account the
+   o'clock. It turns amber at 75% and red at 90% (rose and red in the Amber [theme](#theme), where amber is the
+   accent), with a dot every 5%. Here it is the account the
    Claude app is signed in to; inside a chat it is that chat's own account
    ([Accounts](#accounts)).
 
@@ -436,7 +438,7 @@ tap +). It shows the two most recently active chats or projects, each with a lin
 (*Working…*, *Needs your answer*, or when it last changed), the weekly ring, and a **New chat**
 button. Tap a chat to open it, or the title at the top to open the app on Home, whatever screen you
 left it on. The weekly ring on the tile follows the **Weekly usage ring** setting
-([Display](#display)).
+([Display](#display)), and its colours follow the [Theme](#theme).
 
 The title is also the tile's status (kept short so that it fits):
 
@@ -586,7 +588,7 @@ With **Send after a pause** on (Settings), you don't need to tap anything:
    the countdown start while the text is still settling: the last words aren't final yet, or the
    computer is still re-reading them carefully. It starts once the text has settled, so what is sent
    is what you see. Talking again starts the pause over, as ever.
-2. **Send counts down** its last three seconds, with a teal ring. Tap it once for 10 more
+2. **Send counts down** its last three seconds, with a ring in the theme's colour. Tap it once for 10 more
    seconds (a second tap sends at once), or hold it to stop sending by itself for this message
    (hold again to resume). While it is held, a note under the wave says *Auto-send paused, hold ➤
 to resume*.
@@ -689,7 +691,7 @@ voices: [SETUP.md](SETUP.md#7-optional-a-natural-voice-from-your-computer).
 
 ## Settings
 
-Open **Settings** at the bottom of the home screen. It is split into sections: Display,
+Open **Settings** at the bottom of the home screen. It is split into sections: Display (with Theme),
 Dictation, Voice mode, Notifications, Chats and projects, Background workers, Bridge and About.
 A row that has choices steps to the next one when you tap it.
 
@@ -697,8 +699,9 @@ A row that has choices steps to the next one when you tap it.
 
 <img src="guide/annotated/settings-1.png" width="340" alt="Settings: Display">
 
-1. **Weekly usage ring**: on or off, in the app and on the tile.
-2. **Context ring**: on or off, in chats.
+1. **Theme**: the colour scheme, named in the row ([Theme](#theme)).
+2. **Weekly usage ring**: on or off, in the app and on the tile.
+3. **Context ring**: on or off, in chats.
 
 <img src="guide/annotated/settings-2.png" width="340" alt="Settings: text width and ring updates">
 
@@ -707,6 +710,22 @@ A row that has choices steps to the next one when you tap it.
    minutes, or off).
 3. **Ring updates on use**: opening a screen or sending updates the rings, at most this often (every
    15 or 30 seconds, or 1, 2 or 5 minutes, or off).
+
+### Theme
+
+<img src="guide/annotated/themes.png" width="340" alt="Theme picker">
+
+1. **Indigo**: soft indigo on deep navy. The one you start with.
+2. **Amber**: warm golden amber on charcoal. The usage rings warn in rose at 75% here, since amber is
+   already the accent.
+3. **Mint**: fresh mint green on graphite.
+
+A tap picks a scheme, and the whole app takes it at once: buttons, highlights, chat bubbles, the
+usage rings, the voice screens, and the [tile](#tile) (which redraws a moment later). The background
+stays black in all three, which saves power on an OLED watch, and the text on a coloured button is
+dark, since the colours are light. The choice is kept on the watch. The same chat in each scheme:
+
+<img src="guide/annotated/theme-indigo.png" width="250" alt="A chat in Indigo"> <img src="guide/annotated/theme-amber.png" width="250" alt="A chat in Amber"> <img src="guide/annotated/theme-mint.png" width="250" alt="A chat in Mint">
 
 ### Dictation and Voice mode
 
