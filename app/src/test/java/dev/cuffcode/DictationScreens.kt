@@ -210,7 +210,38 @@ class DictationScreens {
     fun enroll() {
         val screen = open(enroll = true)
         pass(2000)
+        // Recording your sample has only Cancel and Send (not the Remove last word and Stop and edit
+        // buttons of dictation), and leaving it saves nothing.
+        org.junit.Assert.assertEquals(listOf("Cancel", "Send"), buttonsOf(screen))
         screen.shot("dictation-enroll")
+        screen.onBackPressedDispatcher.onBackPressed()
+        pass(300)
+        org.junit.Assert.assertTrue(screen.isFinishing)
+        org.junit.Assert.assertEquals(android.app.Activity.RESULT_CANCELED, shadowOf(screen).resultCode)
+    }
+
+    @Test
+    fun dictationButtons() {
+        val screen = open()
+        pass(1200)
+        org.junit.Assert.assertEquals(listOf("Cancel", "Remove last word", "Stop and edit", "Send"), buttonsOf(screen))
+    }
+
+    /** The descriptions of the screen's tappable things, left to right. */
+    private fun buttonsOf(screen: VoiceActivity): List<String> {
+        val owner = generateSequence(listOf(screen.window.decorView)) { views ->
+            views.flatMap { v -> (v as? android.view.ViewGroup)?.let { g -> List(g.childCount) { g.getChildAt(it) } }.orEmpty() }.takeIf { it.isNotEmpty() }
+        }.flatten().filterIsInstance<androidx.compose.ui.platform.ViewRootForTest>().first().semanticsOwner
+        val found = mutableListOf<Pair<Float, String>>()
+        fun walk(n: androidx.compose.ui.semantics.SemanticsNode) {
+            if (n.config.contains(androidx.compose.ui.semantics.SemanticsActions.OnClick)) {
+                val d = n.config.getOrElse(androidx.compose.ui.semantics.SemanticsProperties.ContentDescription) { listOf("?") }.joinToString(" ")
+                found += n.positionInRoot.x to d.substringBefore(".").substringBefore(" soon")
+            }
+            n.children.forEach(::walk)
+        }
+        walk(owner.unmergedRootSemanticsNode)
+        return found.sortedBy { it.first }.map { it.second }
     }
 
     @Test

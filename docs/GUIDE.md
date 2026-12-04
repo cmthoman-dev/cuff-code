@@ -643,7 +643,10 @@ After **Stop and edit**, or when the speech can't be finished cleanly:
 
 1. **Recording your voice for Voice match** (Settings → Voice match, the first tap): read the
    passage aloud in your normal voice, about 15 seconds.
-2. **Send** saves it. Voice match turns on by itself once the sample is saved.
+2. **Cancel**: close without saving a sample (so does swiping the screen away).
+3. **Send** saves it. Voice match turns on by itself once the sample is saved.
+
+This screen has just Cancel and Send, side by side at the bottom.
 
 ### Voice settings
 

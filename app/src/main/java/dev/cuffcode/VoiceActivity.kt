@@ -691,7 +691,11 @@ class VoiceActivity : ComponentActivity() {
                     // Two short lines tucked just under the wave; the transcript moves down to make room.
                     if (autoOff) Text("Auto-send paused\nhold ➤ to resume", fontSize = 9.sp, lineHeight = 11.sp, color = MaterialTheme.colors.primary, textAlign = TextAlign.Center,
                         modifier = Modifier.align(Alignment.TopCenter).padding(top = 17.dp))
-                    Column(Modifier.fillMaxSize().padding(start = 18.dp, end = 18.dp, top = if (autoOff) 41.dp else 24.dp, bottom = 84.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                    Column(Modifier.fillMaxSize().padding(start = 18.dp, end = 18.dp, top = if (autoOff) 41.dp else 24.dp, bottom = 84.dp).let {
+                        // The sample's passage has the room the other buttons would take, and is kept
+                        // inside the curve of the screen at the top.
+                        if (enrolling) Modifier.fillMaxSize().padding(start = 22.dp, end = 22.dp, top = 34.dp, bottom = 56.dp) else it
+                    }, horizontalAlignment = Alignment.CenterHorizontally) {
                         val shown = listOf(text, edited(live)).filter { it.isNotEmpty() }.joinToString(" ")
                         // All of it, as it is heard; kept scrolled to the newest words (scroll up to reread).
                         val scroll = rememberScrollState()
@@ -702,7 +706,8 @@ class VoiceActivity : ComponentActivity() {
                                 .graphicsLayer { compositingStrategy = androidx.compose.ui.graphics.CompositingStrategy.Offscreen }
                                 .drawWithContent {
                                     drawContent()
-                                    drawRect(
+                                    // (Not over the passage: it is read from its first line, and none of it fades.)
+                                    if (!enrolling) drawRect(
                                         androidx.compose.ui.graphics.Brush.verticalGradient(
                                             0f to Color.Transparent, 1f to Color.Black,
                                             endY = 46.dp.toPx(),
@@ -710,10 +715,10 @@ class VoiceActivity : ComponentActivity() {
                                         blendMode = androidx.compose.ui.graphics.BlendMode.DstIn,
                                     )
                                 }
-                                .verticalScroll(scroll).padding(top = 30.dp, bottom = 4.dp),
-                            contentAlignment = Alignment.BottomCenter,
+                                .verticalScroll(scroll).padding(top = if (enrolling) 0.dp else 30.dp, bottom = 4.dp),
+                            contentAlignment = if (enrolling) Alignment.Center else Alignment.BottomCenter,
                         ) {
-                            Text(if (enrolling) PASSAGE else shown.ifEmpty { "Listening" }, fontSize = if (enrolling) 12.sp else 14.sp, textAlign = TextAlign.Center,
+                            Text(if (enrolling) PASSAGE else shown.ifEmpty { "Listening" }, fontSize = if (enrolling) 12.sp else 14.sp, lineHeight = if (enrolling) 16.sp else androidx.compose.ui.unit.TextUnit.Unspecified, textAlign = TextAlign.Center,
                                 color = if (shown.isEmpty() && !enrolling) Color.Gray else Color.White, modifier = Modifier.fillMaxWidth())
                         }
                     }
@@ -722,10 +727,11 @@ class VoiceActivity : ComponentActivity() {
                         CircularProgressIndicator(Modifier.align(Alignment.BottomCenter).padding(bottom = 16.dp).size(30.dp), strokeWidth = 3.dp)
                     } else {
                         // Along the bottom curve of the screen, just inside the edge, left to right.
-                        val buttons: List<Triple<String, String, () -> Unit>> = listOf(
+                        // Recording your sample has only Cancel and Send, side by side at the bottom centre.
+                        val buttons: List<Triple<String, String, () -> Unit>> = listOfNotNull(
                             Triple("✕", "Cancel", ::cancel),
-                            Triple("⌫", "Remove last word", { backspace(); timer.extend(System.currentTimeMillis()); countdownMs = 0 }),
-                            Triple("✎", "Stop and edit") { MicLog.why("✎ tapped"); sendWhenDone = false; stopAsked = true; countdownMs = 0 },
+                            if (enrolling) null else Triple("⌫", "Remove last word", { backspace(); timer.extend(System.currentTimeMillis()); countdownMs = 0 }),
+                            if (enrolling) null else Triple("✎", "Stop and edit") { MicLog.why("✎ tapped"); sendWhenDone = false; stopAsked = true; countdownMs = 0 },
                             Triple("➤", "Send") {
                                 // The first tap while it counts down to send by itself means "a bit longer":
                                 // the countdown starts over from 10 seconds (once per message). Otherwise it sends.
@@ -737,7 +743,8 @@ class VoiceActivity : ComponentActivity() {
                             val r = minOf(maxWidth, maxHeight) / 2
                             val ring = r - 26.dp // centre of the buttons from the screen's centre
                             buttons.forEachIndexed { i, (symbol, label, act) ->
-                                val deg = 140.0 - i * 33.3 // 140° (bottom left) to 40° (bottom right)
+                                // 140° (bottom left) to 40° (bottom right); a pair sits either side of the bottom centre
+                                val deg = if (enrolling) 103.0 - i * 26.0 else 140.0 - i * 33.3
                                 val a = Math.toRadians(deg)
                                 val x = ring * kotlin.math.cos(a).toFloat()
                                 val y = ring * kotlin.math.sin(a).toFloat()
@@ -939,7 +946,7 @@ class VoiceActivity : ComponentActivity() {
         /** The sample stops by itself after this; about 15 seconds of reading is plenty. */
         private const val ENROLL_MS = 30_000
         /** What to read for the sample: a mix of sounds, in your usual voice. */
-        private const val PASSAGE = "Read this aloud in your normal voice:\n\nHi Claude, can you check the build and run the tests? If they pass, commit the changes and push them. Then give me a short summary of what changed and anything I should look at."
+        private const val PASSAGE = "Read aloud, in your normal voice:\n\nHi Claude, can you check the build and run the tests? If they pass, commit the changes and push them. Then give me a short summary of what changed and anything I should look at."
         /** The audio kept for a channel that isn't open yet is capped at this much; past it the watch's dictation is used. */
         private const val MAX_BUFFER_MS = 30_000
         /** Bytes of audio (16-bit mono) in a millisecond. */
