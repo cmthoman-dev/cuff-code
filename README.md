@@ -13,6 +13,11 @@ watch lists your projects and sessions, shows what Claude wrote, takes a reply b
 Claude's questions as options you tap, and lets you allow or deny a permission prompt. A tile shows your
 latest chats. The watch has six colour themes, chosen in Settings.
 
+<a href="docs/demo/cuff-code-demo.mp4"><img src="docs/demo/poster.jpg" width="680" alt="Watch the four-minute demo video"></a>
+
+**[Watch the demo](docs/demo/cuff-code-demo.mp4)** (four minutes, with sound). Music: "Loopster" by Kevin MacLeod
+(incompetech.com), licensed under [Creative Commons: By Attribution 4.0](https://creativecommons.org/licenses/by/4.0/).
+
 <p>
 <img src="docs/guide/annotated/home.png" width="220" alt="Home: your sessions on the watch">
 <img src="docs/guide/annotated/chat-reply.png" width="220" alt="A chat">
