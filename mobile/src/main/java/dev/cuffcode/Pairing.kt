@@ -48,7 +48,7 @@ object Pairing {
             200 -> {
                 lines += "The phone reaches the bridge, and it accepts the token."
                 // Once, here, and not on any screen the watch waits for: the apps and the bridge are one release.
-                VersionNotice.mismatch(appVersion(context), checked.bridgeVersion)?.let { lines += it }
+                VersionNotice.mismatch(appVersion(context), checked.bridgeVersion, checked.channel)?.let { lines += it }
             }
             401 -> return "The bridge refused the token. The code on its setup page may be old: show it again and scan the new one."
             else -> lines += if (code == 0) {
@@ -61,8 +61,11 @@ object Pairing {
         return lines.joinToString("\n\n")
     }
 
-    /** The HTTP status of a cheap, authorised request to the bridge (0 if it could not be reached), and the version the bridge says it is ("" if it says none). */
-    private class Checked(val code: Int, val bridgeVersion: String)
+    /**
+     * The HTTP status of a cheap, authorised request to the bridge (0 if it could not be reached), the version the
+     * bridge says it is, and how it is updated ("git" or "release"; "" when it says none).
+     */
+    private class Checked(val code: Int, val bridgeVersion: String, val channel: String = "")
 
     private fun check(link: Link): Checked = try {
         val conn = URL(link.url + "/api/settings").openConnection() as HttpURLConnection
@@ -71,12 +74,12 @@ object Pairing {
             conn.readTimeout = 8_000
             conn.setRequestProperty("Authorization", "Bearer ${link.token}")
             val code = conn.responseCode
-            val version = if (code == 200) {
-                runCatching { JSONObject(conn.inputStream.use { it.readBytes().take(64 * 1024).toByteArray().toString(Charsets.UTF_8) }).optString("version") }.getOrDefault("")
+            val body = if (code == 200) {
+                runCatching { JSONObject(conn.inputStream.use { it.readBytes().take(64 * 1024).toByteArray().toString(Charsets.UTF_8) }) }.getOrNull()
             } else {
-                ""
+                null
             }
-            Checked(code, version)
+            Checked(code, body?.optString("version").orEmpty(), body?.optString("channel").orEmpty())
         } finally {
             conn.disconnect()
         }
