@@ -4,11 +4,11 @@
     <uses-permission android:name="android.permission.VIBRATE" />
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
-    <!-- Voice mode: keeps the Wi-Fi radio awake while dictating (see WifiHold), and the mic log says what it is on. -->
+    <!-- Conversation mode: keeps the Wi-Fi radio awake while dictating (see WifiHold), and the mic log says what it is on. -->
     <uses-permission android:name="android.permission.ACCESS_WIFI_STATE" />
     <!-- Reply notifications (off until turned on in Settings). -->
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
-    <!-- Voice mode: a reply wakes the watch back into the chat you were waiting in. -->
+    <!-- Conversation mode: a reply wakes the watch back into the chat you were waiting in. -->
     <uses-permission android:name="android.permission.USE_FULL_SCREEN_INTENT" />
     <!-- ...and ambient mode (the app stays in front, dimmed) and listening with the screen dim need it. -->
     <uses-permission android:name="android.permission.WAKE_LOCK" />
@@ -17,7 +17,7 @@
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
     <uses-feature android:name="android.hardware.type.watch" />
 
-    <!-- Voice mode reads replies aloud with the watch's speech engine. -->
+    <!-- Conversation mode reads replies aloud with the watch's speech engine. -->
     <queries>
         <intent>
             <action android:name="android.intent.action.TTS_SERVICE" />

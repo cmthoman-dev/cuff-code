@@ -4,7 +4,7 @@ import android.content.Context
 import org.json.JSONArray
 
 /**
- * Voice mode: which paragraphs of Claude's replies in each chat you have heard (or were there when you
+ * Conversation mode: which paragraphs of Claude's replies in each chat you have heard (or were there when you
  * first opened the chat), kept across visits and restarts. Back in a chat, what isn't in it is read,
  * so the reading picks up where it left off. Paragraphs are kept as hashes, the newest few hundred.
  */
@@ -34,7 +34,7 @@ object Heard {
     /** What the bridge cuts older messages to (bridge.js listMessages). */
     private const val CUT = 1500
 
-    /** The paragraphs heard in [session], or null for a chat never opened in voice mode here. */
+    /** The paragraphs heard in [session], or null for a chat never opened in conversation mode here. */
     fun of(context: Context, session: String): Set<String>? {
         val raw = prefs(context).getString(session, null) ?: return null
         return try {

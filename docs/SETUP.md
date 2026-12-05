@@ -783,7 +783,7 @@ words in it too, and delete the file when you are done.
 
 ## 7. Optional: a natural voice from your computer
 
-Voice mode works out of the box with the watch's own speech engine. For a natural voice, the
+Conversation mode works out of the box with the watch's own speech engine. For a natural voice, the
 bridge can run the [Tontaube](https://github.com/craitech/tontaube) speech server in its own WSL
 distro. You need Windows with [WSL 2](https://learn.microsoft.com/windows/wsl/install) and about
 20 GB of disk (Windows may ask for a restart the first time WSL is turned on: restart, then carry on).
@@ -819,7 +819,7 @@ server to a commit (the release `v1.2.0`) and the uv installer to a version; bot
    wsl -d tontaube -u root -- bash -c "sed 's/\r$//' bridge/tts/setup.sh | bash"
    ```
 
-3. That is all: there is nothing to start. With voice mode on, the bridge starts the server when
+3. That is all: there is nothing to start. With conversation mode on, the bridge starts the server when
    it is needed. It unloads the *Natural* graphics-card model after 10 minutes without use
    (`CUFF_TTS_IDLE_MIN`); Flash and Natural (CPU) stay loaded, since they hold no graphics
    memory. The first start downloads the model (a few GB), so the first reply may be read by the
@@ -843,9 +843,9 @@ have the person's permission to use.
   notifications when asked. The watch then notifies you when Claude has answered a message you
   sent and the chat is no longer open. The watch app has four notification channels, each of which
   you can mute or change in Android's notification settings for the app: *Claude's replies*,
-  *Permission requests*, *Wake for voice replies* and *Waiting for a voice reply*. The phone app has
+  *Permission requests*, *Wake for conversation replies* and *Waiting for a conversation reply*. The phone app has
   one more, *Voice messages* (the silent "Connected to the watch" notice while it relays a dictation).
-- **Waking the screen for a reply read aloud:** in voice mode with the screen fully off, the watch app
+- **Waking the screen for a reply read aloud:** in conversation mode with the screen fully off, the watch app
   shows a full-screen notification so the screen turns on. On Android 14 and later (Wear OS 5 and
   later) the app needs the **Full-screen notifications** permission for that, and you can turn it off
   per app in the watch's Settings, then Apps; without it the screen just stays dark and the reply is

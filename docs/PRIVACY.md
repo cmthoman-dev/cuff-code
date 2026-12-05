@@ -92,7 +92,7 @@ the notice that wakes the screen to read a reply aloud are marked private, so th
 only "A chat replied" or "A chat needs you", and the command or reply is shown once the watch is
 unlocked. A permission notice goes away by itself after 8 hours, as the computer stops waiting then.
 The bridge sends the watch at most the first 300 characters of a command or path, and says when it cut it.
-To wake the screen for a reply read aloud (voice mode, screen fully off) the watch app asks to show
+To wake the screen for a reply read aloud (conversation mode, screen fully off) the watch app asks to show
 full-screen notifications; Android 14 and later let you turn that off per app, and then the screen just
 stays dark. The phone app shows a silent, minimum-importance ongoing notification, "Connected to the watch",
 while it relays a dictation (it keeps Android from stopping the relay), and it restarts its link to the bridge after the phone reboots or the app is updated.
@@ -138,7 +138,7 @@ reads no notification.
 
 **On the watch** (the app's private storage): the bridge address and token (encrypted as above), a
 saved copy of the Home list (the names of your projects and chats), which paragraphs of replies you
-have heard in voice mode (kept as short hashes, not text), when each chat was last notified, and when
+have heard in conversation mode (kept as short hashes, not text), when each chat was last notified, and when
 you last had each chat open (for the Updates page, up to 300 chats).
 Dictated audio and chat text are not stored.
 

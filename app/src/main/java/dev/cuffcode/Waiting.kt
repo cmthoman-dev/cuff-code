@@ -12,7 +12,7 @@ import androidx.wear.ongoing.OngoingActivity
 import androidx.wear.ongoing.Status
 
 /**
- * Voice mode, waiting on a reply or reading one aloud: a quiet ongoing activity (the small status icon
+ * Conversation mode, waiting on a reply or reading one aloud: a quiet ongoing activity (the small status icon
  * timers and workouts show). The watch keeps an app with one in front in ambient mode, instead of
  * sending it back to the watch face after a minute, so the chat is still there to read the reply when
  * it comes, and a long reading carries on dimmed rather than being cut off.
@@ -27,7 +27,7 @@ object Waiting {
     @Volatile private var readingShown = false
     @Volatile private var app: Context? = null
 
-    /** You sent a message in voice mode: wait for the reply in front. */
+    /** You sent a message in conversation mode: wait for the reply in front. */
     fun start(context: Context, title: String) {
         Showing.awaitingVoice = true
         show(context, title, "Waiting for the reply", "Waiting for reply")
@@ -86,7 +86,7 @@ object Waiting {
     private fun show(context: Context, title: String, text: String, status: String) {
         runCatching {
             val manager = context.getSystemService(NotificationManager::class.java)
-            manager.createNotificationChannel(NotificationChannel(CHANNEL, "Waiting for a voice reply", NotificationManager.IMPORTANCE_LOW))
+            manager.createNotificationChannel(NotificationChannel(CHANNEL, "Waiting for a conversation reply", NotificationManager.IMPORTANCE_LOW))
             val touch = PendingIntent.getActivity(
                 context, ID,
                 Intent(context, MainActivity::class.java).setFlags(Intent.FLAG_ACTIVITY_NEW_TASK),

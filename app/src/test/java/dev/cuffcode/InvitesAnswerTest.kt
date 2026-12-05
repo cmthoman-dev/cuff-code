@@ -5,7 +5,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /**
- * Voice mode opens the microphone by itself after a reply Claude gave out of turn only when the reply
+ * Conversation mode opens the microphone by itself after a reply Claude gave out of turn only when the reply
  * invites an answer: its last sentence ends in a question mark. Status lines and acknowledgements don't.
  */
 class InvitesAnswerTest {

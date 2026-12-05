@@ -223,7 +223,7 @@ class Settings(context: Context) {
         get() = prefs.getInt("voiceAutoSend", 0).let { if (it in VOICE_AUTO_SENDS) it else 0 }
         set(value) = prefs.edit().putInt("voiceAutoSend", value).apply()
 
-    /** Voice mode: replies are read aloud. */
+    /** Conversation mode: replies are read aloud. */
     var speak: Boolean
         get() = prefs.getBoolean("speak", false)
         set(value) = prefs.edit().putBoolean("speak", value).apply()
@@ -680,7 +680,7 @@ class Api(private val settings: Settings, private val context: Context) {
         return bitmap
     }
 
-    /** Tells the bridge voice mode is on, so it gets its voice ready; answers with its state. */
+    /** Tells the bridge conversation mode is on, so it gets its voice ready; answers with its state. */
     suspend fun voice(on: Boolean): String = request("/api/voice", JSONObject().put("on", on)).optString("state")
 
     /** The computer's voices and speaking styles, and the ones in use. */
