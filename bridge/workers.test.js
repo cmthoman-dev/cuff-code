@@ -139,3 +139,72 @@ test('the model ceiling is unchanged: a worker above it is lowered', () => {
     assert.strictEqual(o.updatedInput.effort, 'high');
   } finally { s.clean(); }
 });
+
+// The hook as both copies run it in a background session the bridge starts: the bridge's (no
+// "plugin") and the plugin's, which can't tell it is in a bridge chat there. Started together.
+function both(s, extra) {
+  const { spawn } = require('child_process');
+  const input = JSON.stringify({ session_id: 'sess-1', transcript_path: s.transcript, tool_name: 'Agent', tool_input: { description: 'New helper', prompt: 'p', run_in_background: true }, ...extra });
+  const env = { ...process.env, CUFF_STATE_DIR: s.dir };
+  delete env.CUFF_CHAT_MODEL;
+  const one = (args) => new Promise((resolve) => {
+    const p = spawn(process.execPath, [WORKERS, ...args], { env });
+    let out = '';
+    p.stdout.on('data', (d) => { out += d; });
+    p.on('close', () => resolve(out ? JSON.parse(out).hookSpecificOutput : null));
+    p.stdin.end(input);
+  });
+  return Promise.all([one(['pre']), one(['pre', 'plugin'])]);
+}
+const refused = (id) => JSON.stringify({ type: 'user', timestamp: ts(), message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: id, content: 'The user allows at most 3 background workers at once, and 3 are running.', is_error: true }] } });
+
+test('the hook run twice for one call (bridge and plugin copies) counts that call once', () => {
+  const s = setup([...launch('a1', 'ag1')]);
+  try {
+    // One running; two Agent calls in one message, each seen by both copies of the hook in turn.
+    for (const id of ['b1', 'b2']) {
+      assert.strictEqual(decision(s.run('pre', { tool_use_id: id })), 'allow', id + ', first copy');
+      assert.strictEqual(decision(s.run('pre', { tool_use_id: id })), 'allow', id + ', second copy');
+    }
+    // Now three: 1 running and 2 just allowed. The next is refused, saying 3, not more.
+    const o = s.run('pre', { tool_use_id: 'b3' });
+    assert.strictEqual(decision(o), 'deny');
+    assert.match(o.permissionDecisionReason, /and 3 are running/);
+    const ids = JSON.parse(fs.readFileSync(s.stateFile, 'utf8')).map((x) => x.id);
+    assert.deepStrictEqual(ids, ['b1', 'b2']);
+  } finally { s.clean(); }
+});
+
+test('four Agent calls in one message, both hook copies at once for each: three allowed, the fourth refused', async () => {
+  const s = setup([]);
+  try {
+    const got = [];
+    for (const id of ['c1', 'c2', 'c3', 'c4']) {
+      const [a, b] = await both(s, { tool_use_id: id });
+      assert.strictEqual(decision(a), decision(b), id + ': both copies decide the same');
+      got.push(decision(a));
+    }
+    assert.deepStrictEqual(got, ['allow', 'allow', 'allow', 'deny']);
+  } finally { s.clean(); }
+});
+
+test('two Agent calls in one message, all four hook runs at once: both allowed, each counted once', async () => {
+  const s = setup([...launch('a1', 'ag1')]);
+  try {
+    const all = (await Promise.all([both(s, { tool_use_id: 'd1' }), both(s, { tool_use_id: 'd2' })])).flat();
+    assert.deepStrictEqual(all.map(decision), ['allow', 'allow', 'allow', 'allow']);
+    const ids = JSON.parse(fs.readFileSync(s.stateFile, 'utf8')).map((x) => x.id).sort();
+    assert.deepStrictEqual(ids, ['d1', 'd2']);
+  } finally { s.clean(); }
+});
+
+test('a call the transcript shows refused is not counted, even if the hooks\' list kept it', () => {
+  const s = setup([...launch('a1', 'ag1'), ...launch('a2', 'ag2'),
+    use('Agent', { description: 'Refused', prompt: 'p', run_in_background: true }, 'r1'), refused('r1')]);
+  try {
+    // Left by an earlier version: one copy allowed r1 and saved it while the other refused it.
+    fs.mkdirSync(path.dirname(s.stateFile), { recursive: true });
+    fs.writeFileSync(s.stateFile, JSON.stringify([{ t: Date.now() - 5000, id: 'r1' }]));
+    assert.strictEqual(decision(s.run('pre', { tool_use_id: 'n1' })), 'allow'); // 2 running
+  } finally { s.clean(); }
+});
