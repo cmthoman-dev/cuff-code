@@ -174,8 +174,8 @@ What the bridge does with it:
 - **Ordinary chats do not use the token.** Messages you send from the watch go through the Claude
   CLI itself, which signs in as it always does.
 - The token is **not sent anywhere except `api.anthropic.com`**, is **not written to the bridge's
-  files or log** and is not passed to any other program. The one thing kept from it is a shortened
-  one-way hash, used to remember which account a login belongs to (`logins.json`, see
+  files or log** and is not passed to any other program. The one thing kept from it is a one-way
+  hash (scrypt, made to be slow to reverse), used to remember which account a login belongs to (`logins.json`, see
   [Where things are kept](#where-things-are-kept)). The bridge reads the login file but never
   writes to it; Claude Code renews the token itself.
 - It is **your own login for your own account**, on your own computer. Each person who uses the

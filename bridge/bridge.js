@@ -22,6 +22,8 @@ const { createSetupGuard } = require('./setup-guard.js');
 const { withTelemetryOff } = require('./speech-env.js');
 const ttsUser = require('./tts-user.js');
 const { trustLike: trustLikeIn } = require('./trust.js');
+const { shellPath } = require('./shell-path.js');
+const { loginKey } = require('./login-key.js');
 const listen = require('./listen.js');
 const pictureRules = require('./pictures.js');
 const { validEmail, noteText, noteId, cutSummary, installCrashGuard, inside } = require('./safe.js');
@@ -85,9 +87,8 @@ const BACKGROUND_HINT =
 // chats the bridge runs. A settings file of its own, passed with --settings, so nothing else changes.
 const WORKER_HOOKS = path.join(STATE_DIR, 'worker-hooks.json');
 function workerHooks() {
-  // Paths go between double quotes in a command the shell runs: a " $ or ` in one is escaped.
-  const slash = (p) => p.split(path.sep).join('/').replace(/(["$`])/g, '\\$1');
-  const cmd = (arg) => `"${slash(process.execPath)}" "${slash(path.join(__dirname, 'workers.js'))}" ${arg}`;
+  // Paths go between double quotes in a command the shell runs, escaped (bridge/shell-path.js).
+  const cmd = (arg) => `${shellPath(process.execPath)} ${shellPath(path.join(__dirname, 'workers.js'))} ${arg}`;
   const want = JSON.stringify({ hooks: {
     PreToolUse: [{ matcher: 'Agent|Task', hooks: [{ type: 'command', command: cmd('pre'), timeout: 10 }] }],
     SubagentStop: [{ hooks: [{ type: 'command', command: cmd('stop'), timeout: 10 }] }],
@@ -1284,11 +1285,10 @@ function shareConfig(dir) {
 const LOGINS_FILE = path.join(STATE_DIR, 'logins.json');
 let loginIds = {};
 try { loginIds = JSON.parse(fs.readFileSync(LOGINS_FILE, 'utf8')) || {}; } catch {}
-const tokenKey = (t) => crypto.createHash('sha256').update(String(t)).digest('hex').slice(0, 32);
 async function loginWho(acct) {
   const login = accountLogin(acct);
   if (!login || !login.accessToken) return null;
-  const keys = [login.refreshToken, login.accessToken].filter(Boolean).map(tokenKey);
+  const keys = [login.refreshToken, login.accessToken].filter(Boolean).map(loginKey);
   if ((login.expiresAt || 0) > Date.now() + 60_000) {
     try {
       const r = await fetch('https://api.anthropic.com/api/oauth/profile', {
@@ -5033,7 +5033,7 @@ function syncGap(p) {
   if (kind === 'usage') return 60_000;
   return 30_000;
 }
-const syncHash = (data) => crypto.createHash('sha1').update(data).digest('hex').slice(0, 16);
+const syncHash = (data) => crypto.createHash('sha256').update(data).digest('hex').slice(0, 16);
 // The version of an answer: what the watch names to say which one it holds. The home list's leaves
 // out what the watch doesn't show: the seconds of when each chat was last written to (it shows
 // minutes; a chat at work writes all the time), and when the usage figures were read (reading the
