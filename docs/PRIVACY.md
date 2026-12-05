@@ -19,15 +19,15 @@ because there is no service: the project runs nothing for you.
   phone app, ONNX Runtime and Hugging Face libraries in the speech server). They are described
   [below](#what-leaves-your-computer-and-your-phone); the speech server is started with the
   telemetry switches the publishers document turned off.
-- Between the phone and the bridge the traffic is **plain HTTP**. See
-  [the honest note](#plain-http-on-your-home-network).
+- Between the phone (or watch) and the bridge the traffic is **https**, with the bridge's own
+  certificate, whose key the pairing code pins. See [the note](#https-on-your-home-network).
 
 ## Contents
 
 - [The things, one by one](#the-things-one-by-one)
 - [Where things are kept](#where-things-are-kept)
 - [What leaves your computer and your phone](#what-leaves-your-computer-and-your-phone)
-- [Plain HTTP on your home network](#plain-http-on-your-home-network)
+- [https on your home network](#https-on-your-home-network)
 - [Deleting everything](#deleting-everything)
 
 ## The things, one by one
@@ -210,20 +210,27 @@ Libraries in the speech server, which Cuff Code does not control:
 Your operating system, Wear OS and Google Play services have their own data practices, which are
 outside this page.
 
-## Plain HTTP on your home network
+## https on your home network
 
-The bridge speaks **HTTP, not HTTPS**. By default (`CUFF_HOST` is `127.0.0.1`) it listens
-only on the computer itself and nothing on the network can reach it. To let the phone in you set it
-to listen on your network, and then:
+By default (`CUFF_HOST` is `127.0.0.1`) the bridge listens only on the computer itself and nothing
+on the network can reach it. To let the phone in you set it to listen on your network, and then:
 
-- Everything between the phone (or the watch, when it connects by Wi-Fi) and the bridge travels as
-  plain HTTP: the token in every request, your messages, Claude's replies, and the audio you dictate
-  or record as your voice sample. Anyone who can see traffic on that network can read it, and can
-  use the token to run Claude on your computer.
-- On a home network you control, that is a risk many people accept. On a shared or public network,
-  it is not: do not set the bridge to `0.0.0.0` there.
-- The apps allow plain HTTP on purpose, because the bridge has no certificate. They warn you when you
-  give them a plain-HTTP address that is not on a private network.
+- Everything between the phone (or the watch, when it connects by Wi-Fi) and the bridge travels over
+  **https**: the token in every request, your messages, Claude's replies, and the audio you dictate
+  or record as your voice sample. The bridge makes its own key and certificate (`tls-key.pem`,
+  `tls-cert.pem` in its folder); the pairing code carries a fingerprint of the key (the "pin"), and
+  the apps accept that key and no other, so someone else on the network can neither read the traffic
+  nor stand in for the bridge. Nothing leaves your computer for this: no certificate authority is
+  asked.
+- Plain http is answered only on the computer itself (the setup page, the plugin's hook, a tunnel
+  program such as `cloudflared` that runs there). A phone or watch paired before the bridge used https
+  still sends its first request in plain http, token included; the bridge refuses it without reading
+  it, and the phone shows that it has to be paired again. `CUFF_LAN_HTTP=1` lets such phones in for a
+  while, in plain http as before: anyone who can see the network's traffic can then read it.
+- Anyone on the network who has the token can still run Claude on your computer: keep the token
+  private, and on a shared or public network do not set the bridge to `0.0.0.0`.
+- The apps still accept plain http addresses (for `CUFF_LAN_HTTP`, and the old way), and warn you when
+  one is not on a private network. They never switch from https to http by themselves.
 - The setup page's Checks warn you when the bridge listens on every network interface. Ways to
   narrow it (bind to one address, firewall to the phone, or an HTTPS tunnel) are in
   [SETUP.md](SETUP.md#1-settings-for-your-home-network).
