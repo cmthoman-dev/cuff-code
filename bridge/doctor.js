@@ -105,16 +105,14 @@ function evaluateFirewall(rules, { port, node, exposed }) {
 
 /**
  * The checks on the bind address, with what the firewall check found (a scoped rule makes 0.0.0.0
- * acceptable on Windows) and whether CUFF_LAN_HTTP=1 lets plain http in from the network (the bridge
- * otherwise answers the network over https only, with its own pinned certificate).
+ * acceptable on Windows). The network always gets https only, with the bridge's own pinned
+ * certificate: plain http is for this computer's own tools.
  */
-function evaluateBind(host, firewall, lanHttp = false) {
+function evaluateBind(host, firewall) {
   const id = 'bind';
   const h = String(host || '').trim();
   if (isLoopback(h) || h === '') return ok(id, 'listens on ' + (h || '127.0.0.1') + ': this computer only');
-  const how = lanHttp ? 'over https and plain HTTP (CUFF_LAN_HTTP=1)' : 'over https only (its own certificate, pinned by the phone and watch)';
-  const plainFix = 'pair the watch again (setup page, Pair the watch), then remove CUFF_LAN_HTTP from config.json and restart the bridge';
-  if (lanHttp) return warn(id, 'listens on ' + (isAllInterfaces(h) ? 'all interfaces (' + (h || '0.0.0.0') + ')' : h) + ' ' + how + ': anyone on the network who listens can read the token of a phone that still uses plain HTTP', plainFix);
+  const how = 'over https only (its own certificate, pinned by the phone and watch)';
   if (isAllInterfaces(h)) {
     if (firewall && firewall.status === 'OK') return ok(id, 'listens on all interfaces ' + how + '; the firewall rule limits who can reach it (below)');
     return warn(id, 'listens on all interfaces (0.0.0.0) ' + how + ': anyone on a network this computer joins can reach it and guess at the token', 'set CUFF_HOST to this computer\'s home-network address or 127.0.0.1, or limit the firewall to your home network (install.ps1 -Lan)');
@@ -207,7 +205,7 @@ async function runChecks(d) {
   } else if (exposed) {
     add(warn('firewall', 'the bridge is open to the network: check this computer\'s firewall allows port ' + port + ' from your home network only (not read here)', 'for example: sudo ufw allow from 192.168.1.0/24 to any port ' + port + ' proto tcp (your network\'s range)'));
   } else add(ok('firewall', 'no rule needed: the bridge listens on this computer only'));
-  add(evaluateBind(host, d.platform === 'win32' ? firewall : null, setting(d, config, 'CUFF_LAN_HTTP', '') === '1'));
+  add(evaluateBind(host, d.platform === 'win32' ? firewall : null));
 
   // Does the port answer, and is it the bridge
   const target = isLoopback(host) || isAllInterfaces(host) ? '127.0.0.1' : host;
@@ -218,8 +216,9 @@ async function runChecks(d) {
     add(ok('port', 'something answers on ' + target + ':' + port));
     const challenge = d.randomHex(16);
     let reply = null;
-    // Asked in plain http, so on 127.0.0.1, where a bridge with one network address listens too: the
-    // network address itself answers plain http with "pair again" (it speaks https to the network).
+    // Asked in plain http (the identity question is one of the few things plain http is for), so on
+    // 127.0.0.1, where a bridge with one network address listens too: the network address itself
+    // answers plain http with "pair again" (it speaks https to the network).
     const asked = target === '127.0.0.1' || await d.tcp('127.0.0.1', port) ? '127.0.0.1' : target;
     try { reply = await d.http(asked, port, '/api/identity?challenge=' + challenge); } catch { /* none */ }
     let proof = '';

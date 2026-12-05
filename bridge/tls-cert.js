@@ -13,8 +13,6 @@
 
 const crypto = require('crypto');
 const fs = require('fs');
-const net = require('net');
-const os = require('os');
 const path = require('path');
 
 const KEY_FILE = 'tls-key.pem';
@@ -197,35 +195,12 @@ function ensure(dir, { now = new Date() } = {}) {
   return { key: key.export({ type: 'pkcs8', format: 'pem' }), cert, pin: pinOf(x), notAfter: x.validTo, created, renewed };
 }
 
-/**
- * Whether [host] (from a pairing address) names this computer directly, so the apps should hold it to
- * this bridge's own key: an IP address, a name with no dot, a .local / .lan / .home.arpa / .internal
- * name, or this computer's own name. Anything else (a tunnel's address, such as one of
- * trycloudflare.com) has a certificate of its own, which the apps check the usual way.
- */
-function directHost(host, me = os.hostname()) {
-  const h = String(host || '').toLowerCase().replace(/^\[|\]$/g, '').replace(/\.$/, '');
-  if (!h) return false;
-  if (net.isIP(h)) return true;
-  if (!h.includes('.')) return true;
-  if (/\.(local|lan|home\.arpa|internal)$/.test(h)) return true;
-  const name = String(me || '').toLowerCase();
-  return !!name && (h === name || h.startsWith(name + '.'));
-}
+module.exports = { ensure, makeCertificate, pinOf, toPem, KEY_FILE, CERT_FILE, VALID_DAYS, RENEW_DAYS, _der: { len, tlv, int, oid, time } };
 
-/** The pin to pair [url] with: this bridge's, for an https address of this computer; '' otherwise. */
-function pinFor(url, pin) {
-  let u;
-  try { u = new URL(url); } catch { return ''; }
-  return pin && u.protocol === 'https:' && directHost(u.hostname) ? pin : '';
-}
-
-module.exports = { ensure, makeCertificate, pinOf, toPem, directHost, pinFor, KEY_FILE, CERT_FILE, VALID_DAYS, RENEW_DAYS, _der: { len, tlv, int, oid, time } };
-
-// `node tls-cert.js --pin <state folder> <address>`: the pin to pair that address with (bridge/pair.ps1),
-// or nothing when the bridge has no certificate yet or the address is not this computer's own.
+// `node tls-cert.js --pin <state folder>`: the pin of the bridge's key, which every pairing carries
+// whatever the address (bridge/pair.ps1); nothing when the bridge has no certificate yet.
 if (require.main === module && process.argv[2] === '--pin') {
   let pin = '';
   try { pin = pinOf(new crypto.X509Certificate(fs.readFileSync(path.join(process.argv[3], CERT_FILE)))); } catch {}
-  process.stdout.write(pinFor(process.argv[4] || '', pin) + '\n');
+  process.stdout.write(pin + '\n');
 }

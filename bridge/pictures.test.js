@@ -7,7 +7,7 @@ const os = require('os');
 const path = require('path');
 const { spawn } = require('child_process');
 const net = require('net');
-const http = require('http');
+const testHttps = require('./test-https.js'); // the app API is https only, held to the bridge's key
 const pics = require('./pictures.js');
 
 const SID = '11111111-2222-4333-8444-555555555555';
@@ -70,9 +70,10 @@ test('the work folder still counts, with a worktree\'s repository, and never a w
 const BRIDGE = path.join(__dirname, 'bridge.js');
 const TOKEN = 'test-token-0123456789abcdef';
 const PNG = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==', 'base64');
+let STATE_ROOT; // the bridge's folder in the running test
 const freePort = () => new Promise((resolve) => { const s = net.createServer(); s.listen(0, '127.0.0.1', () => { const p = s.address().port; s.close(() => resolve(p)); }); });
 const get = (port, url) => new Promise((resolve, reject) => {
-  http.get({ host: '127.0.0.1', port, path: url, headers: { Authorization: 'Bearer ' + TOKEN } }, (res) => {
+  testHttps.get(path.join(STATE_ROOT, 'state'), { host: '127.0.0.1', port, path: url, headers: { Authorization: 'Bearer ' + TOKEN } }, (res) => {
     let t = ''; res.on('data', (d) => { t += d; });
     res.on('end', () => { let json = null; try { json = JSON.parse(t); } catch {} resolve({ status: res.statusCode, json }); });
   }).on('error', reject);
@@ -80,6 +81,7 @@ const get = (port, url) => new Promise((resolve, reject) => {
 
 test('a bridge serves a picture from the session\'s own scratchpad and from nowhere else in the temp folder', async () => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'cw-pic-'));
+  STATE_ROOT = root;
   const port = await freePort();
   const claudeTmp = path.join(root, 'tmp', 'claude');
   const mine = path.join(claudeTmp, HASH, SID, 'scratchpad');

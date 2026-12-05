@@ -230,14 +230,30 @@ async function setupCookie(b) {
 }
 const pairing = async (b, cookie, url) => request(b, '127.0.0.1', 'GET', '/setup/pairing' + (url === undefined ? '' : '?url=' + encodeURIComponent(url)), { headers: { Host: 'localhost:' + b.port, Cookie: cookie } });
 
-test('loopback: plain http and https both answer, with the same token check; the key is in the state folder', async () => {
+test('loopback: the app API over https only (plain http gets 426, token or not); the key is in the state folder', async () => {
   const b = await startBridge();
   try {
-    for (const secure of [false, true]) {
-      assert.strictEqual((await request(b, '127.0.0.1', 'GET', '/api/permissions', { secure })).status, 401, 'secure=' + secure);
-      assert.strictEqual((await request(b, '127.0.0.1', 'GET', '/api/permissions', { secure, headers: authed })).status, 200, 'secure=' + secure);
-      assert.strictEqual((await request(b, '127.0.0.1', 'GET', '/api/identity?challenge=' + 'b'.repeat(32), { secure })).status, 200);
+    assert.strictEqual((await request(b, '127.0.0.1', 'GET', '/api/permissions', { secure: true })).status, 401);
+    assert.strictEqual((await request(b, '127.0.0.1', 'GET', '/api/permissions', { secure: true, headers: authed })).status, 200);
+    // Plain http to the app API, even from this computer (a tunnel or proxy pointed at http://localhost):
+    // refused before the token is looked at, and noted for the setup page.
+    for (const [method, at] of [['GET', '/api/permissions'], ['GET', '/api/home'], ['POST', '/api/sync'], ['POST', '/api/permission'], ['GET', '/api/permission/ask']]) {
+      for (const headers of [authed, {}]) {
+        const r = await request(b, '127.0.0.1', method, at, { headers });
+        assert.strictEqual(r.status, 426, method + ' ' + at);
+        assert.strictEqual(r.json.https, true);
+        assert.match(r.json.error, /pair the watch again/);
+      }
     }
+    assert.match(b.output(), /Refused the app API over plain http from 127\.0\.0\.1: .*must pass https through/);
+    // The identity question works both ways (the hook and doctor.js ask it in plain http).
+    for (const secure of [false, true]) assert.strictEqual((await request(b, '127.0.0.1', 'GET', '/api/identity?challenge=' + 'b'.repeat(32), { secure })).status, 200, 'secure=' + secure);
+    // This computer's own tools keep plain http on loopback: the hook's question reaches the handler (and
+    // its token check), and the setup page trades its key for a cookie and serves its routes.
+    assert.strictEqual((await request(b, '127.0.0.1', 'POST', '/api/permission/ask', { headers: { 'Content-Type': 'application/json' }, body: {} })).status, 401);
+    const cookie = await setupCookie(b);
+    assert.strictEqual((await request(b, '127.0.0.1', 'GET', '/setup/state', { headers: { Host: 'localhost:' + b.port, Cookie: cookie } })).status, 200);
+    assert.strictEqual((await request(b, '127.0.0.1', 'GET', '/setup', { headers: { Host: 'localhost:' + b.port, Cookie: cookie } })).status, 200);
     // A client holding a different pin does not get through.
     await assert.rejects(request(b, '127.0.0.1', 'GET', '/api/permissions', { secure: true, pin: 'A'.repeat(43), headers: authed }), /pinned key/);
     // Nor does one that trusts only the usual certificate authorities.
@@ -301,7 +317,7 @@ test('https offers the hybrid post-quantum key exchange where this Node has it',
   } finally { b.stop(); }
 });
 
-test('the pairing link: https by default, with the pin of the key for a direct address and none for a tunnel', async () => {
+test('the pairing link: https only, and the pin of the key whatever the address', async () => {
   const b = await startBridge();
   try {
     const cookie = await setupCookie(b);
@@ -319,22 +335,28 @@ test('the pairing link: https by default, with the pin of the key for a direct a
     for (const direct of ['https://[fd00::5]:8477', 'https://mypc:8477', 'https://mypc.local:8477', 'https://' + os.hostname() + ':8477']) {
       assert.strictEqual((await pairing(b, cookie, direct)).json.pin, b.pin, direct);
     }
-    // A tunnel has a certificate of its own, checked the usual way: no pin, or the phone would refuse it.
-    const tunnel = await pairing(b, cookie, 'https://some-words.trycloudflare.com');
-    assert.strictEqual(tunnel.json.pin, '');
-    assert.strictEqual(new URL(tunnel.json.link).searchParams.get('pin'), null);
-    // Plain http to the network would be refused, so no code is made for it; on this computer it is.
-    const plain = await pairing(b, cookie, 'http://192.168.1.20:' + b.port);
-    assert.strictEqual(plain.status, 400);
-    assert.match(plain.json.error, /https:\/\/192\.168\.1\.20/);
-    assert.strictEqual((await pairing(b, cookie, 'http://127.0.0.1:' + b.port)).status, 200);
+    // However the user routes to the bridge (a public name, a tunnel, a public certificate authority's
+    // certificate in front of it), the code holds the pin: the apps check the bridge's own key on every
+    // route, so the route must pass https through to the bridge.
+    for (const other of ['https://bridge.example.com', 'https://some-words.example.net:443', 'https://203.0.113.9:8477']) {
+      const r = await pairing(b, cookie, other);
+      assert.strictEqual(r.status, 200, other);
+      assert.strictEqual(r.json.pin, b.pin, other);
+      assert.strictEqual(new URL(r.json.link).searchParams.get('pin'), b.pin, other);
+    }
+    // Plain http would be refused by the apps, so no code is made for it, not even for this computer.
+    for (const plainUrl of ['http://192.168.1.20:' + b.port, 'http://127.0.0.1:' + b.port, 'http://bridge.example.com']) {
+      const plain = await pairing(b, cookie, plainUrl);
+      assert.strictEqual(plain.status, 400, plainUrl);
+      assert.match(plain.json.error, /https only: use https:\/\//, plainUrl);
+    }
     const state = await request(b, '127.0.0.1', 'GET', '/setup/state', { headers: { Host: 'localhost:' + b.port, Cookie: cookie } });
     assert.strictEqual(state.json.tls.pin, b.pin);
-    assert.strictEqual(state.json.lanHttp, false);
+    assert.strictEqual(state.json.lanHttp, undefined, 'CUFF_LAN_HTTP is gone');
   } finally { b.stop(); }
 });
 
-test('the network: https with the pinned key; plain http is refused unread and logged, unless CUFF_LAN_HTTP=1', needLan, async () => {
+test('the network: https with the pinned key; plain http is refused unread and logged, whatever CUFF_LAN_HTTP says', needLan, async () => {
   const b = await startBridge({ CUFF_HOST: LAN });
   try {
     assert.strictEqual((await request(b, LAN, 'GET', '/api/permissions', { secure: true, headers: authed })).status, 200);
@@ -343,43 +365,30 @@ test('the network: https with the pinned key; plain http is refused unread and l
     assert.strictEqual(plain.status, 426);
     assert.match(plain.json.error, /pair the watch again/);
     assert.match(b.output(), /Refused plain http from/);
-    // The same on loopback is served, plain (the setup page, the hook, a tunnel).
-    assert.strictEqual((await request(b, '127.0.0.1', 'GET', '/api/permissions', { headers: authed })).status, 200);
     const cookie = await setupCookie(b);
     const state = await request(b, '127.0.0.1', 'GET', '/setup/state', { headers: { Host: 'localhost:' + b.port, Cookie: cookie } });
     assert.strictEqual(state.json.plainRefused.from, LAN);
+    // The app API is not served plain on loopback either; the setup page (above) is.
+    assert.strictEqual((await request(b, '127.0.0.1', 'GET', '/api/permissions', { headers: authed })).status, 426);
     // The setup page stays loopback-only over https too.
     assert.strictEqual((await request(b, LAN, 'GET', '/setup/state', { secure: true, headers: { Host: 'localhost:' + b.port, Cookie: cookie } })).status, 403);
   } finally { b.stop(); }
+  // The old setting no longer lets plain http in.
   const old = await startBridge({ CUFF_HOST: LAN, CUFF_LAN_HTTP: '1' });
   try {
-    assert.strictEqual((await request(old, LAN, 'GET', '/api/permissions', { headers: authed })).status, 200);
+    assert.strictEqual((await request(old, LAN, 'GET', '/api/permissions', { headers: authed })).status, 426);
     assert.strictEqual((await request(old, LAN, 'GET', '/api/permissions', { secure: true, headers: authed })).status, 200);
-    assert.match(old.output(), /plain http too: CUFF_LAN_HTTP=1/);
   } finally { old.stop(); }
 });
 
-test('which pairing addresses get the pin: this computer\'s own, not a tunnel\'s', () => {
-  for (const h of ['192.168.1.20', '10.0.0.5', 'fd00::5', '[fd00::5]', 'mypc', 'MyPC.local', 'pc.lan', 'pc.home.arpa', 'pc.internal', 'desk', 'desk.example.com']) {
-    assert.ok(tlsCert.directHost(h, 'desk'), h);
-  }
-  for (const h of ['', 'some-words.trycloudflare.com', 'bridge.example.com', 'local.example.com']) assert.ok(!tlsCert.directHost(h, 'desk'), h);
-  assert.strictEqual(tlsCert.pinFor('https://192.168.1.20:8477', 'P'), 'P');
-  assert.strictEqual(tlsCert.pinFor('http://192.168.1.20:8477', 'P'), '', 'plain http has nothing to pin');
-  assert.strictEqual(tlsCert.pinFor('https://a.trycloudflare.com', 'P'), '');
-  assert.strictEqual(tlsCert.pinFor('not a url', 'P'), '');
-  assert.strictEqual(tlsCert.pinFor('https://192.168.1.20:8477', ''), '');
-});
-
-test('node tls-cert.js --pin: the pin for pair.ps1, or nothing', () => {
+test('node tls-cert.js --pin: the pin for pair.ps1, or nothing before the bridge made its key', () => {
   const { spawnSync } = require('child_process');
   const dir = tmp('cw-tls-');
   try {
-    const cli = (url) => spawnSync(process.execPath, [path.join(__dirname, 'tls-cert.js'), '--pin', dir, url], { encoding: 'utf8' }).stdout.trim();
-    assert.strictEqual(cli('https://192.168.1.20:8477'), '', 'no certificate yet');
+    const cli = () => spawnSync(process.execPath, [path.join(__dirname, 'tls-cert.js'), '--pin', dir], { encoding: 'utf8' }).stdout.trim();
+    assert.strictEqual(cli(), '', 'no certificate yet');
     const c = tlsCert.ensure(dir);
-    assert.strictEqual(cli('https://192.168.1.20:8477'), c.pin);
-    assert.strictEqual(cli('https://a.trycloudflare.com'), '');
+    assert.strictEqual(cli(), c.pin);
   } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 });
 

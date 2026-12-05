@@ -12,6 +12,7 @@ const fs = require('fs');
 const os = require('os');
 const net = require('net');
 const path = require('path');
+const testHttps = require('./test-https.js'); // the app API is https only, held to the bridge's key
 const http = require('http');
 const { spawn } = require('child_process');
 const answers = require('./answers.js');
@@ -170,7 +171,7 @@ async function startBridge(env = {}) {
 
 function api(b, method, url, body, token = TOKEN) {
   return new Promise((resolve, reject) => {
-    const req = http.request({ host: '127.0.0.1', port: b.port, path: url, method, headers: { Host: 'localhost:' + b.port, Authorization: 'Bearer ' + token, 'Content-Type': 'application/json' } }, (res) => {
+    const req = testHttps.request(b.state, { host: '127.0.0.1', port: b.port, path: url, method, headers: { Host: 'localhost:' + b.port, Authorization: 'Bearer ' + token, 'Content-Type': 'application/json' } }, (res) => {
       let text = '';
       res.on('data', (d) => { text += d; });
       res.on('end', () => { let json = null; try { json = JSON.parse(text); } catch {} resolve({ status: res.statusCode, body: text, json }); });

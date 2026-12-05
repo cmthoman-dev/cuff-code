@@ -7,9 +7,10 @@
 //
 // Each listener takes https and plain http on the same port (sniffing() below): a TLS connection
 // starts with a handshake record (first byte 0x16), an http request with a letter. Plain http is
-// served only to this computer (the setup page, the hook, the tray icon, a cloudflared tunnel);
-// anything else on the network gets https, with the bridge's own pinned certificate (tls-cert.js),
-// or a refusal that says to pair again, unless CUFF_LAN_HTTP=1 lets old pairings in.
+// taken only from this computer, and there only for its own tools (the setup page, the hook, the tray
+// icon, doctor.js: localTool in bridge.js); the phone and watch get https, with the bridge's own
+// pinned certificate (tls-cert.js), however they reach it. Plain http from anywhere else gets a
+// refusal that says to pair again.
 
 const net = require('net');
 

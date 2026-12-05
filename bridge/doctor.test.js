@@ -182,15 +182,13 @@ test('0.0.0.0 behind a Private, LocalSubnet, program-and-port rule is fine', asy
   assert.match(r.bind.text, /https only/);
 });
 
-test('CUFF_LAN_HTTP=1 lets plain HTTP in from the network: a warning, whatever the firewall says, with the way out', async () => {
+test('the network gets https only, whatever an old config.json says (CUFF_LAN_HTTP is gone)', async () => {
   for (const host of ['0.0.0.0', '192.168.1.20']) {
     const r = await run({ files: config({ CUFF_HOST: host, CUFF_LAN_HTTP: '1' }), ports: bridgeUp, firewallRules: [OUR_RULE] });
-    assert.strictEqual(r.bind.status, 'WARN', host);
-    assert.match(r.bind.text, /plain HTTP \(CUFF_LAN_HTTP=1\)/);
-    assert.match(r.bind.fix, /pair the watch again/);
+    assert.strictEqual(r.bind.status, 'OK', host);
+    assert.match(r.bind.text, /https only/);
+    assert.doesNotMatch(r.bind.text, /plain HTTP/i);
   }
-  const local = await run({ files: config({ CUFF_LAN_HTTP: '1' }), ports: bridgeUp });
-  assert.strictEqual(local.bind.status, 'OK', 'nothing to say while the bridge is on this computer only');
 });
 
 test('a rule that is too broad is called out, field by field', async () => {

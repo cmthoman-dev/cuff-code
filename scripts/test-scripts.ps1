@@ -322,14 +322,14 @@ Test-Case 'nothing on the port: -Stop says so and changes nothing' {
 }
 
 Start-Group 'pair.ps1'
-Test-Case 'the token and the port come from the bridge folder it is told about, not from fixed places' {
+Test-Case 'the token and the port come from the bridge folder it is told about; every address gets the pin; http is refused' {
     $d = Join-Path $tmp 'pair'; $bin = Join-Path $d 'bin'; $st = Join-Path $d 'state'
     New-Item -ItemType Directory $bin, $st | Out-Null
     [IO.File]::WriteAllText((Join-Path $st 'token'), 'pair-test-token-0123456789abcdef')
     [IO.File]::WriteAllText((Join-Path $st 'config.json'), '{ "CUFF_PORT": 9123 }')
     # The bridge's https key and certificate, as it makes them on its first start, and their pin.
     & $node.Path -e "require(process.argv[1]).ensure(process.argv[2])" (Join-Path $root 'bridge\tls-cert.js') $st
-    $pin = ((& $node.Path (Join-Path $root 'bridge\tls-cert.js') --pin $st 'https://192.0.2.7:9999') -join '').Trim()
+    $pin = ((& $node.Path (Join-Path $root 'bridge\tls-cert.js') --pin $st) -join '').Trim()
     Assert-That ($pin -match '^[A-Za-z0-9_-]{43}$') ('no pin: ' + $pin)
     # A stand-in for adb: one watch, and every other call is written to a file.
     $nl = [Environment]::NewLine
@@ -343,15 +343,20 @@ Test-Case 'the token and the port come from the bridge folder it is told about, 
         Remove-Item Env:CUFF_PORT -ErrorAction SilentlyContinue
         $r = Invoke-Child -File (Join-Path $root 'bridge\pair.ps1') -Arguments @('-PairOnly')
         $url = Invoke-Child -File (Join-Path $root 'bridge\pair.ps1') -Arguments @('-PairOnly', '-Url', 'https://192.0.2.7:9999')
-        $tunnel = Invoke-Child -File (Join-Path $root 'bridge\pair.ps1') -Arguments @('-PairOnly', '-Url', 'https://some-words.trycloudflare.com')
+        $other = Invoke-Child -File (Join-Path $root 'bridge\pair.ps1') -Arguments @('-PairOnly', '-Url', 'https://bridge.example.net')
+        $plain = Invoke-Child -File (Join-Path $root 'bridge\pair.ps1') -Arguments @('-PairOnly', '-Url', 'http://192.0.2.8:9999')
     } finally { $env:PATH = $savedPath; Remove-Item Env:CUFF_ADB_LOG -ErrorAction SilentlyContinue }
     $said = if (Test-Path $log) { Get-Content -Raw $log } else { '' }
     Assert-That ($said.Contains('pair-test-token-0123456789abcdef')) ('the token of the named folder was not sent: ' + $r.Text + $said)
     Assert-That ($said.Contains('url https://192.0.2.7:9999 ')) ('-Url was not used: ' + $url.Text)
     Assert-That ($said.Contains('https://192.0.2.7:9999 --es token pair-test-token-0123456789abcdef --es pin ' + $pin)) ('the pin of the key was not sent: ' + $said)
     $lines = $said -split "`r?`n"
-    $tunnelLine = $lines | Where-Object { $_.Contains('trycloudflare') }
-    Assert-That ($tunnelLine -and -not $tunnelLine.Contains('--es pin')) ('a tunnel address got a pin: ' + $tunnel.Text + $said)
+    # Any route the user picked is held to the same key: an address that is not this computer's gets the pin too.
+    $otherLine = $lines | Where-Object { $_.Contains('bridge.example.net') }
+    Assert-That ($otherLine -and $otherLine.Contains('--es pin ' + $pin)) ('another address got no pin: ' + $other.Text + $said)
+    # Plain http is refused before adb is asked anything.
+    Assert-That ($plain.Code -ne 0 -and $plain.Text.Contains('https only')) ('http was not refused: ' + $plain.Text)
+    Assert-That (-not $said.Contains('192.0.2.8')) ('an http address was sent to the watch: ' + $said)
     # The guessed address needs a default route, which a build machine may not have.
     if ($r.Code -eq 0) { Assert-That ($said -match 'url https://[0-9.]+:9123 ') ('the port in config.json was not used: ' + $said) }
 }
