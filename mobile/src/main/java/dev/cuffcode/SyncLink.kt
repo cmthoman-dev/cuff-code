@@ -9,7 +9,6 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.io.ByteArrayOutputStream
 import java.net.HttpURLConnection
-import java.net.URL
 import java.util.concurrent.TimeUnit
 import java.util.zip.GZIPOutputStream
 import kotlin.concurrent.thread
@@ -72,7 +71,7 @@ object SyncLink {
             return List(a.length()) { a.getJSONObject(it) }.map { o -> o.getString("path").also { versions[it] = o.optString("v") } }
         }
         // Not a bridge address (or one with a user name in it): nothing is kept, nothing is asked of it.
-        require(Bridge.learn(app, request.optString("url"))) { "That is not a bridge address" }
+        require(Bridge.learn(app, request.optString("url"), Bridge.pinIn(request))) { "That is not a bridge address" }
         val mine: Int
         val now: Sub
         declaring.incrementAndGet()
@@ -89,7 +88,7 @@ object SyncLink {
             .putLong("at", System.currentTimeMillis()).apply()
         cut() // the held request asks about what the watch showed before
         val reply = try {
-            post(now.url, now.token, body(now, 0), 15_000, false)
+            post(app, now.url, now.token, body(now, 0), 15_000, false)
         } catch (e: Exception) {
             // The bridge can't be reached from here: the watch is told, and tries its own Wi-Fi.
             synchronized(lock) { if (gen == mine) { frontUntil = 0; sub = null } }
@@ -153,7 +152,7 @@ object SyncLink {
             if (s == null && !awayOn(context)) break
             try {
                 if (s != null && ask != null) {
-                    val reply = post(s.url, s.token, ask, 80_000, true)
+                    val reply = post(context, s.url, s.token, ask, 80_000, true)
                     fails = 0
                     val changed = reply.optJSONArray("changed")
                     if (changed == null || changed.length() == 0) continue
@@ -173,7 +172,7 @@ object SyncLink {
                     // Away: the home list, when it changed, at most every five minutes.
                     val had = p.getString("awayV", "").orEmpty()
                     val away = JSONObject().put("rest", JSONArray().put(JSONObject().put("path", AWAY_PATH).put("v", had))).put("every", 300).put("hold", 280)
-                    val reply = post(p.getString("url", "")!!, SecretPrefs.of(context, "sync").get("token").orEmpty(), away, 310_000, true)
+                    val reply = post(context, p.getString("url", "")!!, SecretPrefs.of(context, "sync").get("token").orEmpty(), away, 310_000, true)
                     fails = 0
                     val item = reply.optJSONArray("changed")?.optJSONObject(0) ?: continue
                     if (item.has("error") || !item.has("data")) continue
@@ -215,8 +214,8 @@ object SyncLink {
         if (want) VoiceKeepAlive.begin(context) else VoiceKeepAlive.end(context)
     }
 
-    private fun post(url: String, token: String, body: JSONObject, readMs: Int, held: Boolean): JSONObject {
-        val conn = URL("$url/api/sync").openConnection() as HttpURLConnection
+    private fun post(context: Context, url: String, token: String, body: JSONObject, readMs: Int, held: Boolean): JSONObject {
+        val conn = Bridge.open(context, "$url/api/sync")
         if (held) open = conn
         try {
             conn.connectTimeout = 8_000

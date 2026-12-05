@@ -279,8 +279,9 @@ class MainActivity : ComponentActivity() {
     }
 
     /**
-     * Pairing from the shell: `adb shell am start ... --es url <url> --es token <token>`; both are
-     * required together. (Without adb the phone app sends them: see [DoneListener.onRequest].)
+     * Pairing from the shell: `adb shell am start ... --es url <url> --es token <token> [--es pin <pin>]`;
+     * the address and token are required together, the pin of the bridge's https key goes with an
+     * https address of the bridge itself. (Without adb the phone app sends them: see [DoneListener.onRequest].)
      *
      * Any app on the watch can start this activity with those extras, so nothing is saved until the
      * person has seen where the watch would be pointed and tapped Pair: a screen shows the address
@@ -290,17 +291,17 @@ class MainActivity : ComponentActivity() {
     private fun askToPair(intent: Intent?): Boolean {
         val url = intent?.getStringExtra("url")
         val token = intent?.getStringExtra("token")?.trim()
+        val pin = intent?.getStringExtra("pin")?.trim().orEmpty()
         if (url.isNullOrBlank() || token.isNullOrBlank()) return false
         // The intent stays with the activity: don't leave the token in it.
         intent?.removeExtra("token")
         val address = BridgeUrl.parse(url)
-        if (address == null) {
-            android.widget.Toast.makeText(this, "That is not a bridge address, so the watch was not paired.", android.widget.Toast.LENGTH_LONG).show()
+        if (address == null || (pin.isNotEmpty() && (!BridgeTls.isPin(pin) || address.scheme != "https"))) {
+            android.widget.Toast.makeText(this, "That is not a bridge address (or its pin is damaged), so the watch was not paired.", android.widget.Toast.LENGTH_LONG).show()
             return false
         }
         val ask = Screen.PairConfirm(address) {
-            settings.url = address.origin
-            settings.token = token
+            settings.pair(address.origin, token, pin)
             stack.clear()
             stack.add(Screen.Home)
         }
@@ -2971,7 +2972,7 @@ fun SetupScreen(settings: Settings, done: () -> Unit) {
         item { Header("Bridge setup") }
         if (firstRun) item { Note("Easiest: open Cuff Code on the phone and scan the pairing code from the bridge's setup page.") }
         item { RowChip("Bridge URL", url.ifEmpty { "Not set" }, onClick = editUrl) }
-        // The bridge is plain http on the home network; away from it the token would cross the internet in clear.
+        // A plain-http address away from the home network would send the token across the internet in clear.
         BridgeUrl.warningFor(url, if (viaPhone) "http" else "https")?.let { warning -> item { Note(warning) } }
         item { RowChip("Token", if (token.isEmpty()) "Not set" else "Set", onClick = editToken) }
         item {

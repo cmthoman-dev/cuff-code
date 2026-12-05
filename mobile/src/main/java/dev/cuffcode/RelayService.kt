@@ -8,8 +8,6 @@ import com.google.android.gms.wearable.Wearable
 import com.google.android.gms.wearable.WearableListenerService
 import org.json.JSONObject
 import java.io.ByteArrayOutputStream
-import java.net.HttpURLConnection
-import java.net.URL
 import java.util.zip.GZIPOutputStream
 
 /**
@@ -17,7 +15,8 @@ import java.util.zip.GZIPOutputStream
  * network (home Wi-Fi, or its tunnel back home). Only the same-signed watch app can reach this.
  *
  * /cuff-code/http
- *   Request:  {"url": "...", "token": "...", "body": "<json>"?}
+ *   Request:  {"url": "...", "token": "...", "pin": "..."?, "body": "<json>"?}. Every request that names
+ *   the bridge also carries the pin of its https key ("" for none, see [BridgeTls]); the phone keeps it with the address ([Bridge]).
  *   Response: gzip of {"code": <http status, 0 if the request failed>, "body": "...", "error": "..."}
  * /cuff-code/notify
  *   Request:  {"url": "<bridge>", "token": "...", "project", "session", "title", "since"}: tell the watch
@@ -91,7 +90,7 @@ class RelayService : WearableListenerService() {
             // Voice messages go to the PC's speech server: is it up? {url, token} of the bridge.
             "/cuff-code/transcribe-ready" -> try {
                 val where = JSONObject(String(data))
-                JSONObject().put("ready", Bridge.allows(this, where.getString("url")) && BridgeSpeech.ready(where.getString("url"), where.getString("token")))
+                JSONObject().put("ready", Bridge.allows(this, where.getString("url"), Bridge.pinIn(where)) && BridgeSpeech.ready(this, where.getString("url"), where.getString("token")))
             } catch (e: Exception) {
                 JSONObject().put("ready", false)
             }
@@ -130,9 +129,9 @@ class RelayService : WearableListenerService() {
                     val head = StringBuilder()
                     while (true) { val c = input.read(); if (c < 0 || c == '\n'.code) break; head.append(c.toChar()) }
                     val where = JSONObject(head.toString())
-                    if (!Bridge.allows(this, where.getString("url"))) throw Exception("That is not the bridge this phone relays for")
+                    if (!Bridge.allows(this, where.getString("url"), Bridge.pinIn(where))) throw Exception("That is not the bridge this phone relays for")
                     var last = false
-                    BridgeSpeech.stream(where.getString("url"), where.getString("token"), where.optDouble("pause", 2.0), input) { line ->
+                    BridgeSpeech.stream(this, where.getString("url"), where.getString("token"), where.optDouble("pause", 2.0), input) { line ->
                         say(line)
                         if (!line.contains("\"partial\"")) last = true
                     }
@@ -150,8 +149,8 @@ class RelayService : WearableListenerService() {
         val url = request.getString("url")
         // Only the bridge: not a way into whatever else this phone's network holds. The watch is told
         // the phone can't reach it, and tries its own Wi-Fi.
-        if (!Bridge.allows(this, url)) return JSONObject().put("code", 0).put("error", "That is not the bridge this phone relays for")
-        val conn = URL(url).openConnection() as HttpURLConnection
+        if (!Bridge.allows(this, url, Bridge.pinIn(request))) return JSONObject().put("code", 0).put("error", "That is not the bridge this phone relays for")
+        val conn = Bridge.open(this, url)
         try {
             conn.connectTimeout = 8_000
             conn.readTimeout = 40_000 // a cloud send runs the claude CLI, which can take a while

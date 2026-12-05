@@ -14,7 +14,6 @@ import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
 import java.net.HttpURLConnection
-import java.net.URL
 import java.net.URLEncoder
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.ExecutionException
@@ -198,9 +197,28 @@ val VOICE_AUTO_SENDS = listOf(0, 5, 8, 10, 15, 20, 30)
 class Settings(context: Context) {
     private val prefs = context.getSharedPreferences("bridge", Context.MODE_PRIVATE)
 
+    /** The bridge's address. Changed to another place (typed on the watch), the [pin] kept for the old one goes. */
     var url: String
         get() = prefs.getString("url", null) ?: BuildConfig.BRIDGE_URL
-        set(value) = prefs.edit().putString("url", value.trim().trimEnd('/')).apply()
+        set(value) {
+            val now = value.trim().trimEnd('/')
+            val edit = prefs.edit().putString("url", now)
+            if (!BridgeUrl.sameOrigin(url, now)) edit.remove("pin")
+            edit.apply()
+        }
+
+    /**
+     * The pin of the bridge's https key, from the pairing code ([BridgeTls]): requests to the bridge
+     * accept that key and no other. Empty for none (plain http, or a tunnel's own certificate).
+     */
+    val pin: String
+        get() = prefs.getString("pin", null).orEmpty()
+
+    /** Pairing: the bridge's address, token and pin together. */
+    fun pair(address: String, token: String, pin: String) {
+        prefs.edit().putString("url", address.trim().trimEnd('/')).putString("pin", pin.trim()).apply()
+        this.token = token
+    }
 
     /** The token is kept encrypted (see [SecretPrefs]); the build-time default is used when none is saved. */
     private val secrets = SecretPrefs.of(context, "bridge")
@@ -544,7 +562,7 @@ class Api(private val settings: Settings, private val context: Context) {
 
     /** POST /api/sync from the watch itself, held by the bridge until something changed ([hold] seconds at most). */
     suspend fun syncHeld(focus: JSONArray, rest: JSONArray, cut: Cut, hold: Int): JSONObject = withContext(Dispatchers.IO) {
-        val conn = URL(base() + "/api/sync").openConnection() as HttpURLConnection
+        val conn = BridgeTls.open(base() + "/api/sync", settings.pin)
         cut.conn = conn
         try {
             if (cut.on) throw Exception("Dropped")
@@ -568,7 +586,7 @@ class Api(private val settings: Settings, private val context: Context) {
 
     /** Tells the phone what the watch shows; it answers with what already differs and sends the rest as it changes. */
     suspend fun syncPhone(focus: JSONArray, rest: JSONArray): JSONObject = withContext(Dispatchers.IO) {
-        val ask = JSONObject().put("url", base()).put("token", settings.token).put("front", true).put("focus", focus).put("rest", rest).put("every", 45)
+        val ask = JSONObject().put("url", base()).put("token", settings.token).put("pin", settings.pin).put("front", true).put("focus", focus).put("rest", rest).put("every", 45)
         val reply = phone("/cuff-code/sync", ask.toString().toByteArray())
         val code = reply.optInt("code", -1)
         if (code == 0) {
@@ -783,7 +801,7 @@ class Api(private val settings: Settings, private val context: Context) {
             runCatching {
                 var base = settings.url
                 if (!base.contains("://")) base = "http://$base"
-                val config = JSONObject().put("url", base).put("token", settings.token).put("minutes", if (settings.notify) settings.poll else 0)
+                val config = JSONObject().put("url", base).put("token", settings.token).put("pin", settings.pin).put("minutes", if (settings.notify) settings.poll else 0)
                     .put("push", settings.notify && settings.push).toString()
                 // The same setting again within half an hour (the app coming to the front) is not sent:
                 // the phone has it, and each send is a round trip over Bluetooth.
@@ -834,7 +852,7 @@ class Api(private val settings: Settings, private val context: Context) {
             runCatching {
                 var base = settings.url
                 if (!base.contains("://")) base = "http://$base"
-                val wait = JSONObject().put("url", base).put("token", settings.token).put("project", project)
+                val wait = JSONObject().put("url", base).put("token", settings.token).put("pin", settings.pin).put("project", project)
                     .put("session", session).put("title", title).put("since", sentAt)
                 phone("/cuff-code/notify", wait.toString().toByteArray())
             }
@@ -910,7 +928,7 @@ class Api(private val settings: Settings, private val context: Context) {
     private fun onWifi(): Boolean = DictationRoute.onWifi(context)
 
     private fun direct(url: String, body: JSONObject?, connect: Int = 10_000): Pair<Int, String> {
-        val conn = URL(url).openConnection() as HttpURLConnection
+        val conn = BridgeTls.open(url, settings.pin)
         try {
             conn.connectTimeout = connect
             conn.readTimeout = 20_000
@@ -929,7 +947,7 @@ class Api(private val settings: Settings, private val context: Context) {
 
     /** Hands the request to RelayService in the phone app over the Wear Data Layer. */
     private fun viaPhone(url: String, body: JSONObject?): Pair<Int, String> {
-        val request = JSONObject().put("url", url).put("token", settings.token)
+        val request = JSONObject().put("url", url).put("token", settings.token).put("pin", settings.pin)
         if (body != null) request.put("body", body.toString())
         val reply = phone("/cuff-code/http", request.toString().toByteArray())
         if (reply.getInt("code") == 0) throw PhoneCantReach("Phone can't reach the bridge: ${reply.optString("error")}")
