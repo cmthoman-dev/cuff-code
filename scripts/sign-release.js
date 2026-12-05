@@ -25,6 +25,18 @@ try { trusted = keys.readKeyFile(process.env.CUFF_RELEASE_KEY_FILE || keys.KEY_F
 if (!trusted.length) fail('bridge/release-key.pub still has no public key (it is the placeholder). Run `node scripts/make-release-key.js`, commit the file and merge it before tagging a release (docs/SETUP.md, "The signing key (once)"). Nothing was built.');
 if (!trusted.some((k) => k.alg === 'ed25519') || !trusted.some((k) => k.alg.startsWith('ml-dsa-'))) fail('bridge/release-key.pub must list an Ed25519 key and an ML-DSA key; it has ' + trusted.map((k) => k.alg).join(', ') + '. Nothing was built.');
 
+// The keys' fingerprints are published in README.md and SECURITY.md, for people who check a download by hand
+// (scripts/verify-release.js --fingerprint): a release is not signed with a key that is not published there.
+if (!process.env.CUFF_RELEASE_KEY_FILE) {
+  const root = path.resolve(__dirname, '..');
+  for (const k of trusted) {
+    const fp = require('crypto').createHash('sha256').update(k.key.export({ type: 'spki', format: 'der' })).digest('hex');
+    for (const doc of ['README.md', 'SECURITY.md']) {
+      if (!fs.readFileSync(path.join(root, doc), 'utf8').includes(fp)) fail(doc + ' does not list the ' + k.alg + ' key\'s fingerprint ' + fp + ' (key ' + k.id + '). Put both fingerprints there (node scripts/make-release-key.js prints them) in the same pull request as bridge/release-key.pub. Nothing was built.');
+    }
+  }
+}
+
 let privates;
 try { privates = keys.privateKeysIn(secret); } catch (e) { fail('RELEASE_SIGNING_KEY is not usable (' + e.message.split('\n')[0] + '). It must hold an Ed25519 and an ML-DSA private key in PEM form.'); }
 if (!privates.some((p) => p.alg === 'ed25519') || !privates.some((p) => p.alg.startsWith('ml-dsa-'))) fail('RELEASE_SIGNING_KEY must hold both an Ed25519 and an ML-DSA private key (it has ' + (privates.map((p) => p.alg).join(', ') || 'none') + ').');

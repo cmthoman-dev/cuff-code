@@ -59,11 +59,14 @@ them. Every screen is covered in the [user guide](docs/GUIDE.md).
    [Releases](https://github.com/cmthoman-dev/cuff-code/releases) page, and check them against
    `SHA256SUMS` ([how](docs/SETUP.md#verifying-a-download)). You can build them instead with
    `.\gradlew.bat assembleRelease`.
-2. Clone this repository and run the installer. It asks before each step, and `-WhatIf` lists them
-   without changing anything:
+2. Download the bridge bundle `bridge-bundle-vX.Y.Z.tar.gz` from the same release,
+   [check its signatures](docs/SETUP.md#verifying-a-download), unpack it and install it with
+   `node cuff-code-bridge-X.Y.Z\bridge\bridge.js --update` (it installs into `%LOCALAPPDATA%\cuff-code`).
+   Then run the installer from there. It asks before each step, and `-WhatIf` lists them without
+   changing anything:
 
    ```powershell
-   powershell -NoProfile -ExecutionPolicy Bypass -File .\install.ps1 -Lan
+   powershell -NoProfile -ExecutionPolicy Bypass -File "$env:LOCALAPPDATA\cuff-code\versions\X.Y.Z\install.ps1" -Lan
    ```
 
    `-Lan` lets your phone reach the bridge over your home network. Without it the bridge listens on
@@ -72,14 +75,29 @@ them. Every screen is covered in the [user guide](docs/GUIDE.md).
    checks the result, and `.\uninstall.ps1` removes it.
 3. Open the phone APK on the phone. Install the watch app over wireless debugging, because Wear OS
    cannot open an APK ([steps](docs/SETUP.md#4-install-and-pair)).
-4. Run `node bridge/start.js --setup`, press Show pairing code, and scan the code with the phone app.
+4. Run `node "$env:LOCALAPPDATA\cuff-code\start.js" --setup` (from a clone: `node bridge/start.js --setup`), press
+   Show pairing code, and scan the code with the phone app.
 
-Updating: `node bridge/bridge.js --update` downloads the newest release's bridge, checks its signatures
-(Ed25519 and the post-quantum ML-DSA-65, both over the release's checksums, made by the release workflow; the second
-needs Node.js 24.6.0 or later, and an older Node.js gets a warning) and the checksum, installs it and
-restarts the bridge; `--check-update` only looks and `--rollback` goes back. In a clone it is `git pull` and
-`node bridge/start.js --restart` instead. You install the release's new APKs. The apps, the bridge and the plugin share
-one version ([how](docs/BRIDGE.md#versions-and-updating)).
+Updating: `node "$env:LOCALAPPDATA\cuff-code\start.js" --update` downloads the newest release's bridge, checks its
+signatures (Ed25519 and the post-quantum ML-DSA-65, both over the release's checksums, made by the release workflow;
+the hybrid check is enforced on Node.js 24.6.0 or later, and an older Node.js gets Ed25519 alone and a warning) and
+the checksum, installs it, restarts the bridge and checks it answers, going back by itself if it does not;
+`--check-update` only looks and `--rollback` goes back. A clone (the developer setup) is updated with `git pull`
+instead, and `node bridge/bridge.js --update --switch-to-releases` moves one over to releases. You install the
+release's new APKs; the plugin follows releases by itself. The apps, the bridge and the plugin share one version
+([how](docs/BRIDGE.md#versions-and-updating)).
+
+### Release signing keys
+
+Every release's `SHA256SUMS` is signed with these two keys (public halves in
+[`bridge/release-key.pub`](bridge/release-key.pub); the fingerprint is the SHA-256 of the key's public SPKI form, the
+id its first 16 digits). The same table is in [SECURITY.md](SECURITY.md) and in each release's notes: check that they
+agree before you trust a first download ([how](docs/SETUP.md#verifying-a-download)).
+
+| Key | Id | SHA-256 fingerprint |
+| --- | --- | --- |
+| Ed25519 | not made yet | the maintainer adds it with the keys, before the first release |
+| ML-DSA-65 | not made yet | the maintainer adds it with the keys, before the first release |
 
 The installer starts the bridge once. It does not start again after a reboot unless you install the
 `cuff-code` plugin, which starts it with each Claude Code session, or add a logon task

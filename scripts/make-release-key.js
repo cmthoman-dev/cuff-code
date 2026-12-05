@@ -69,7 +69,12 @@ console.log('     Name: RELEASE_SIGNING_KEY    Value: the two private keys.' + (
 if (add && existing.length) console.log('     Rotation: add these blocks to the secret\'s existing value, keeping the old blocks for one release.');
 console.log('  3. Clear this screen and your clipboard. The keys are shown only now and are not saved anywhere;');
 console.log('     keep a copy in your password manager if you want one, because lost keys mean new ones (--add).');
-console.log('  4. Commit bridge/release-key.pub in a pull request, and merge it BEFORE tagging a release.');
+console.log('  4. Put the two fingerprints below in the "Release signing keys" tables of README.md and SECURITY.md');
+console.log('     (people checking a download by hand compare them; the Release workflow refuses keys not listed there).');
+const sha = (k) => crypto.createHash('sha256').update(k.publicKey.export({ type: 'spki', format: 'der' })).digest('hex');
+console.log('       | Ed25519 | `' + fingerprint(ed.publicKey) + '` | `' + sha(ed) + '` |');
+console.log('       | ML-DSA-65 | `' + fingerprint(pq.publicKey) + '` | `' + sha(pq) + '` |');
+console.log('  5. Commit bridge/release-key.pub, README.md and SECURITY.md in a pull request, and merge it BEFORE tagging a release.');
 console.log('');
 console.log(priv(ed));
 console.log(priv(pq));
