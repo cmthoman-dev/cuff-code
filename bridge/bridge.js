@@ -12,8 +12,8 @@ const { spawn, spawnSync } = require('child_process');
 const { StringDecoder } = require('string_decoder');
 const net = require('net');
 const { qrSvg } = require('./qr.js');
-const { tasksOf, helpersRunning } = require('./tasks.js');
-const { staleBusy } = require('./background.js');
+const { tasksOf } = require('./tasks.js');
+const { staleBusy, turnClosed } = require('./background.js');
 const { WATCH_MARK, WATCH_ACK, CARD_NOTE, unmark, chatLine, directLines } = require('./chat-lines.js');
 const { DecisionBook, answerText } = require('./decisions.js');
 const { pickRecent, needsOf, permissionRows, WINDOW_MS } = require('./recent.js');
@@ -3878,30 +3878,36 @@ function rcTurnEnd(run, failed) {
   run.since = Date.now();
 }
 
-// Busy by the service's word, but nothing at work: the turn is over (closed in the transcript, quiet
-// for a while, nothing just sent), and no helper agent the session started is running. The service
-// keeps saying busy while one of the session's helper tasks is open, which includes a helper that
-// has handed in its report but stopped with background work of its own still going (a leftover
-// Monitor can hold it open for minutes, or for good), so the report was in and the chat read as
-// working. The transcript says which helpers have reported (hand-back, task notice, stop); a helper
-// still at work keeps the chat working, whatever else is quiet. A new turn (your message, a
-// hand-back, a notice, a helper resuming) writes to a transcript and starts one again.
+// Busy by the service's word, but nothing at work: the chat's turn is over (closed in the transcript,
+// nothing just sent, and either Claude Code wrote the entry that ends a turn or it has been quiet for
+// a while). The service keeps saying busy while one of the session's helper agents is open as a
+// task, from its start until it ends (and longer, for one that reported but left background work of
+// its own going), though the turn that started it answered long ago. The chat's reply is not held
+// back for it: the watch reads a reply aloud once the chat stops working, and a message sent
+// meanwhile goes in as a new turn, not as one queued mid-turn. A new turn (your message, a
+// hand-back, a notice) writes to the transcript and starts one again.
 const RC_STALE_QUIET = 45_000;
+const closedCache = new Map(); // transcript -> { size, closed }
+function rcTurnClosed(file, st) {
+  const hit = closedCache.get(file);
+  if (hit && hit.size === st.size) return hit.closed;
+  let closed = false;
+  try {
+    const start = Math.max(0, st.size - CHUNK);
+    const lines = readChunk(file, start, st.size - start).split('\n');
+    if (start > 0) lines.shift(); // cut mid-line
+    closed = turnClosed(lines);
+  } catch {}
+  closedCache.set(file, { size: st.size, closed });
+  return closed;
+}
 function rcStaleBusy(id, run, now) {
   const file = rcFile(id);
   let st;
   try { st = fs.statSync(file); } catch { return false; }
-  let helperWrote = Infinity; // how long since a helper's own transcript last changed
-  try {
-    const dir = file.replace(/\.jsonl$/, '') + path.sep + 'subagents';
-    for (const n of fs.readdirSync(dir)) {
-      if (!n.endsWith('.jsonl')) continue;
-      try { helperWrote = Math.min(helperWrote, now - fs.statSync(path.join(dir, n)).mtimeMs); } catch {}
-    }
-  } catch {}
   return staleBusy({
-    open: turnOpen(file, st.mtimeMs), said: lastSaid(file, st), sentAt: run.sentAt, now,
-    settleMs: RC_STALE_QUIET, graceMs: RC_GRACE, helpers: helpersRunning(file, now), helperWrote, helperActiveMs: RC_STALE_QUIET,
+    open: turnOpen(file, st.mtimeMs), ended: rcTurnClosed(file, st), said: lastSaid(file, st), sentAt: run.sentAt, now,
+    settleMs: RC_STALE_QUIET, graceMs: RC_GRACE,
   });
 }
 
