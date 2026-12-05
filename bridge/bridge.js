@@ -914,7 +914,8 @@ const pictures = new Map();
 // one never given out by this run of the bridge) is given out again when the chat is next sent.
 const pictureSource = new WeakMap();
 const claudeTempDir = () => pictureRules.claudeTemp(os.tmpdir(), process.env.CLAUDE_CODE_TMPDIR);
-const sha16 = (t) => crypto.createHash('sha1').update(t).digest('hex').slice(0, 16);
+// An id, not a secret: SHA-256 only so that no weak hash is in use anywhere.
+const sha16 = (t) => crypto.createHash('sha256').update(t).digest('hex').slice(0, 16);
 function keepPicture(id, rec) {
   pictures.delete(id); // newest last
   pictures.set(id, rec);
