@@ -1,0 +1,62 @@
+name: Bridge
+# The bridge on the computer and the Claude Code plugin: the bridge's tests, and the plugin's version
+# check. Runs on a pull request and on main when they change. It uses no secrets and the token below
+# can only read the repository.
+on:
+  push:
+    branches: [main]
+    paths: &paths
+      - 'bridge/**'
+      - 'hooks/**'
+      - '.claude-plugin/**'
+      - '.github/workflows/bridge.yml'
+  pull_request:
+    paths: *paths
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  test:
+    # 18 is the oldest Node.js the docs, the installer and the doctor accept (docs/SETUP.md); 26 is what the
+    # project is developed on. The runner's own Node changes with its image, so both are pinned here.
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        node: [18, 26]
+    steps:
+      # Actions are pinned to a full commit SHA (the tag is in the comment); update both together.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: ${{ matrix.node }}
+      - run: node --check bridge/bridge.js
+      - run: node --check bridge/tasks.js
+      - run: node --check bridge/chat-lines.js
+      - run: node --check bridge/recent.js
+      # Run from inside the folder: newer Node takes "bridge/" as a file to run, not a folder to search.
+      - run: node --test
+        working-directory: bridge
+  plugin-version:
+    # What the plugin runs on the computer is its hooks and the scripts they start. Installed copies
+    # update only when the version in .claude-plugin/plugin.json changes, so a pull request that
+    # changes any of them has to change that version too.
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+      - env:
+          BASE: origin/${{ github.base_ref }}
+        run: |
+          changed=$(git diff --name-only "$BASE"...HEAD -- hooks bridge/start.js bridge/main-checkout.js bridge/workers.js bridge/tasks.js bridge/moves.js)
+          if [ -z "$changed" ]; then echo "The plugin's scripts are unchanged."; exit 0; fi
+          echo "The plugin runs these, and they changed:"; echo "$changed"
+          old=$(git show "$BASE:.claude-plugin/plugin.json" | grep -m1 '"version"')
+          new=$(grep -m1 '"version"' .claude-plugin/plugin.json)
+          if [ "$old" = "$new" ]; then
+            echo "::error file=.claude-plugin/plugin.json::Bump the version in .claude-plugin/plugin.json: installed copies of the plugin only update when it changes."
+            exit 1
+          fi
+          echo "The plugin version changed: $new"

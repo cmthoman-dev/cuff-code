@@ -62,7 +62,7 @@ jobs:
           echo "code=$code" >> "$GITHUB_OUTPUT"
           echo "Releasing $TAG: versionName $name, versionCode $code"
 
-  # The same checks as build.yml, before anything is signed.
+  # The same checks as apps.yml and bridge.yml, before anything is signed.
   check:
     needs: version
     runs-on: ubuntu-latest
