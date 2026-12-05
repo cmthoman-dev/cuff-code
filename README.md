@@ -13,6 +13,11 @@ watch lists your projects and sessions, shows what Claude wrote, takes a reply b
 Claude's questions as options you tap, and lets you allow or deny a permission prompt. A tile shows your
 latest chats. The watch has six colour themes, chosen in Settings.
 
+<a href="https://cmthoman-dev.github.io/cuff-code/demo/"><img src="https://cmthoman-dev.github.io/cuff-code/demo/poster.jpg" width="680" alt="Watch the four-minute demo video"></a>
+
+**[Watch the demo](https://cmthoman-dev.github.io/cuff-code/demo/)** (four minutes, with sound). More on the
+[website](https://cmthoman-dev.github.io/cuff-code/).
+
 <p>
 <img src="docs/guide/annotated/home.png" width="220" alt="Home: your sessions on the watch">
 <img src="docs/guide/annotated/chat-reply.png" width="220" alt="A chat">

@@ -71,6 +71,8 @@ android {
         unitTests.isIncludeAndroidResources = true
         unitTests.all { it.maxHeapSize = "4g" }
     }
+    // The demo video's footage (demo/android): only with -Pdemo, never in the app's own test runs.
+    if (project.hasProperty("demo")) sourceSets["test"].kotlin.directories.add("../demo/android")
     lint {
         // No FragmentActivity here: VoiceActivity's permission request runs on ComponentActivity.
         disable += "InvalidFragmentVersionForActivityResult"
