@@ -29,21 +29,40 @@ const tmp = (t, prefix = 'cuff-upd-') => {
 };
 const put = (file, text) => { fs.mkdirSync(path.dirname(file), { recursive: true }); fs.writeFileSync(file, text); };
 
-// A repository's worth of the files a bundle takes, at `version`. Its start.js is a stand-in that only
-// writes down how it was run (so a test can see what update.js started, without starting a bridge).
-function fakeSource(t, version) {
+// A stand-in for the bridge: it listens on CUFF_PORT, answers /api/identity with the proof of the token in its
+// state folder, and notes bridge.pid and running.json there, as the real one does. Nothing else.
+const STAND_IN = [
+  "const fs = require('fs'), path = require('path'), http = require('http'), crypto = require('crypto');",
+  'const state = process.env.CUFF_STATE_DIR;',
+  "const token = fs.readFileSync(path.join(state, 'token'), 'utf8').trim();",
+  'http.createServer((req, res) => {',
+  "  const u = new URL(req.url, 'http://x');",
+  "  if (u.pathname !== '/api/identity') { res.statusCode = 404; res.end(); return; }",
+  "  res.end(JSON.stringify({ proof: crypto.createHmac('sha256', token).update('cuff-code-bridge:' + (u.searchParams.get('challenge') || '')).digest('hex') }));",
+  "}).listen(Number(process.env.CUFF_PORT), '127.0.0.1', () => {",
+  "  fs.writeFileSync(path.join(state, 'bridge.pid'), String(process.pid));",
+  "  fs.writeFileSync(path.join(state, 'running.json'), JSON.stringify({ pid: process.pid, version: fs.readFileSync(path.join(__dirname, '..', 'VERSION'), 'utf8').trim(), dir: __dirname }));",
+  '});',
+  '',
+].join('\n');
+// What start.js needs next to it: the real ones, so that a restart is the real restart.
+const START_FILES = ['start.js', 'main-checkout.js', 'port-owner.js', 'releases.js', 'version.js'];
+
+// A repository's worth of the files a bundle takes, at `version`. Its start.js is the real one; its bridge.js the
+// stand-in above, or (broken) one that exits at once with 1, as a bridge that cannot start would.
+function fakeSource(t, version, { broken = false } = {}) {
   const dir = tmp(t, 'cuff-src-');
   put(path.join(dir, 'VERSION'), version + '\n');
-  put(path.join(dir, 'bridge', 'bridge.js'), '// bridge ' + version + '\n');
+  put(path.join(dir, 'bridge', 'bridge.js'), broken ? 'process.exit(1);\n' : STAND_IN);
   put(path.join(dir, 'bridge', 'update.js'), '// update\n');
-  put(path.join(dir, 'bridge', 'start.js'), "require('fs').writeFileSync(process.env.CUFF_TEST_MARK, process.argv.slice(2).join(' ') + '\\n' + __dirname);\n");
+  for (const f of START_FILES) put(path.join(dir, 'bridge', f), fs.readFileSync(path.join(__dirname, f), 'utf8'));
   put(path.join(dir, 'bridge', 'bridge.test.js'), '// a test: not in the bundle\n');
   put(path.join(dir, 'hooks', 'hooks.json'), '{}');
   put(path.join(dir, '.claude-plugin', 'plugin.json'), JSON.stringify({ version }));
   for (const f of ['LICENSE', 'NOTICE', 'install.ps1', 'install.sh', 'uninstall.ps1', 'doctor.ps1', 'scripts/common.ps1']) put(path.join(dir, f), '# ' + f + '\n');
   return dir;
 }
-const bundleOf = (t, version) => build({ root: fakeSource(t, version) }).bytes;
+const bundleOf = (t, version, o) => build({ root: fakeSource(t, version, o) }).bytes;
 
 const sha = (buf) => crypto.createHash('sha256').update(buf).digest('hex');
 
@@ -116,13 +135,35 @@ async function releaseServer(t, rels, latest) {
   return { api: base + '/repos/o/r', seen, cdnSeen };
 }
 
-// One run of the updater, in this process: its output lines, its exit code, and where things are.
+// One run of the updater, in this process: its output lines, its exit code, and where things are. Its state
+// folder is a throwaway one (the updater reads which bridge runs from there).
 async function run(t, server, root, args = [], extraEnv = {}, mainOpts = {}) {
   const lines = [];
-  const bridgeDir = path.join(tmp(t, 'cuff-copy-'), 'bridge'); // a copy that is no git checkout
-  const env = { ...process.env, CUFF_INSTALL_DIR: root, CUFF_UPDATE_API: server.api, CUFF_RELEASE_KEY_FILE: KEY_FILE, GITHUB_TOKEN: '', GH_TOKEN: '', ...extraEnv };
-  const code = await update.main(['--no-restart', ...args], { env, log: (m) => lines.push(m), bridgeDir, ...mainOpts });
+  const bridgeDir = mainOpts.bridgeDir || path.join(tmp(t, 'cuff-copy-'), 'bridge'); // a copy that is no git checkout
+  const env = { ...process.env, CUFF_STATE_DIR: tmp(t, 'cuff-state-'), CUFF_INSTALL_DIR: root, CUFF_UPDATE_API: server.api, CUFF_RELEASE_KEY_FILE: KEY_FILE, GITHUB_TOKEN: '', GH_TOKEN: '', CUFF_STT_HOME: '', ...extraEnv };
+  const live = args.includes('--live');
+  const rest = args.filter((a) => a !== '--live');
+  const code = await update.main(live ? rest : ['--no-restart', ...rest], { env, log: (m) => lines.push(m), bridgeDir, ...mainOpts });
   return { code, out: lines.join('\n') };
+}
+
+// A throwaway bridge "home" for the updater's restarts: a state folder with a token, a free port, and a stop of
+// whatever stand-in is still running at the end of the test. `env` goes with run(..., ['--live'], env).
+async function bridgeHome(t) {
+  const state = tmp(t, 'cuff-state-');
+  fs.writeFileSync(path.join(state, 'token'), crypto.randomBytes(16).toString('hex') + '\n');
+  const port = await freePort();
+  const env = { CUFF_STATE_DIR: state, CUFF_PORT: String(port), CUFF_TRAY: '0', CUFF_UPDATE_HEALTH_SEC: '6', CUFF_LOGON_TASK: 'cuff-code-test-no-such-task-' + crypto.randomBytes(4).toString('hex') };
+  const running = () => { try { return JSON.parse(fs.readFileSync(path.join(state, 'running.json'), 'utf8')); } catch { return null; } };
+  t.after(async () => {
+    for (const f of ['running.json', 'bridge.pid']) {
+      let pid = 0;
+      try { const text = fs.readFileSync(path.join(state, f), 'utf8'); pid = f === 'bridge.pid' ? Number(text) : JSON.parse(text).pid; } catch {}
+      if (pid > 0 && pid !== process.pid) { try { process.kill(pid); } catch {} }
+    }
+    for (let i = 0; i < 20 && (await listens(port)); i++) await sleep(100);
+  });
+  return { state, port, env, running };
 }
 
 test('a first update installs the newest release, checked against SHA256SUMS, and makes it current', async (t) => {
@@ -159,27 +200,111 @@ test('a token, if given, goes to the API only (it raises the rate limit), never 
   assert.ok(server.cdnSeen.auth.length > 0 && server.cdnSeen.auth.every((a) => a === ''), 'the other host got no token');
 });
 
-test('a later update keeps the version before for --rollback and deletes the older ones', async (t) => {
+test('a later update restarts, checks the bridge answers, keeps the version before for --rollback and deletes the older ones', async (t) => {
   const root = tmp(t);
+  const home = await bridgeHome(t);
   const rels = { '2.1.0': { bundle: bundleOf(t, '2.1.0') }, '2.2.0': { bundle: bundleOf(t, '2.2.0') }, '2.3.0': { bundle: bundleOf(t, '2.3.0') } };
-  const server = await releaseServer(t, rels, '2.1.0');
-  assert.strictEqual((await run(t, server, root)).code, 0);
-  const s2 = await releaseServer(t, rels, '2.2.0');
-  assert.strictEqual((await run(t, s2, root)).code, 0);
+  const live = async (latest, args = []) => run(t, await releaseServer(t, rels, latest), root, ['--live', ...args], home.env);
+  let r = await live('2.1.0');
+  assert.strictEqual(r.code, 0, r.out);
+  assert.match(r.out, /is up on 2\.1\.0 and answers/);
+  r = await live('2.2.0');
+  assert.strictEqual(r.code, 0, r.out);
   assert.strictEqual(releases.readPointer(root, 'current'), '2.2.0');
   assert.strictEqual(releases.readPointer(root, 'previous'), '2.1.0');
-  const s3 = await releaseServer(t, rels, '2.3.0');
-  assert.strictEqual((await run(t, s3, root)).code, 0);
+  r = await live('2.3.0');
+  assert.strictEqual(r.code, 0, r.out);
   assert.strictEqual(releases.readPointer(root, 'current'), '2.3.0');
   assert.strictEqual(releases.readPointer(root, 'previous'), '2.2.0');
   assert.deepStrictEqual(fs.readdirSync(path.join(root, 'versions')).sort(), ['2.2.0', '2.3.0']);
+  assert.strictEqual(fs.realpathSync(home.running().dir), fs.realpathSync(path.join(root, 'versions', '2.3.0', 'bridge')), 'the bridge that runs is the new one');
 
-  const back = await run(t, s3, root, ['--rollback']);
+  const back = await live('2.3.0', ['--rollback']);
   assert.strictEqual(back.code, 0, back.out);
   assert.strictEqual(releases.readPointer(root, 'current'), '2.2.0');
   assert.strictEqual(releases.readPointer(root, 'previous'), '2.3.0');
-  const fwd = await run(t, s3, root, ['--rollback']);
+  assert.strictEqual(home.running().version, '2.2.0');
+  const fwd = await live('2.3.0', ['--rollback']);
   assert.strictEqual(releases.readPointer(root, 'current'), '2.3.0', fwd.out);
+  assert.strictEqual(home.running().version, '2.3.0');
+});
+
+test('a new version whose bridge does not come up is undone: current goes back and the old bridge runs again', async (t) => {
+  const root = tmp(t);
+  const home = await bridgeHome(t);
+  const rels = { '2.1.0': { bundle: bundleOf(t, '2.1.0') }, '2.2.0': { bundle: bundleOf(t, '2.2.0', { broken: true }) } };
+  let r = await run(t, await releaseServer(t, rels, '2.1.0'), root, ['--live'], home.env);
+  assert.strictEqual(r.code, 0, r.out);
+  r = await run(t, await releaseServer(t, rels, '2.2.0'), root, ['--live'], home.env);
+  assert.strictEqual(r.code, 1, r.out);
+  assert.match(r.out, /2\.2\.0 did not come up/);
+  assert.match(r.out, /Back on 2\.1\.0, and it answers/);
+  assert.strictEqual(releases.readPointer(root, 'current'), '2.1.0');
+  assert.strictEqual(releases.readPointer(root, 'previous'), '');
+  assert.strictEqual(home.running().version, '2.1.0');
+  assert.ok(await listens(home.port));
+  // Nothing was deleted after a failed restart.
+  assert.deepStrictEqual(fs.readdirSync(path.join(root, 'versions')).sort(), ['2.1.0', '2.2.0']);
+});
+
+test('--no-restart deletes nothing, so the version the bridge still runs is never pruned', async (t) => {
+  const root = tmp(t);
+  const home = await bridgeHome(t);
+  const rels = { '2.1.0': { bundle: bundleOf(t, '2.1.0') }, '2.2.0': { bundle: bundleOf(t, '2.2.0') }, '2.3.0': { bundle: bundleOf(t, '2.3.0') }, '2.4.0': { bundle: bundleOf(t, '2.4.0') } };
+  assert.strictEqual((await run(t, await releaseServer(t, rels, '2.1.0'), root, ['--live'], home.env)).code, 0);
+  for (const v of ['2.2.0', '2.3.0']) {
+    const r = await run(t, await releaseServer(t, rels, v), root, [], home.env); // --no-restart
+    assert.strictEqual(r.code, 0, r.out);
+  }
+  assert.strictEqual(home.running().version, '2.1.0');
+  assert.deepStrictEqual(fs.readdirSync(path.join(root, 'versions')).sort(), ['2.1.0', '2.2.0', '2.3.0']);
+  // Pruning now (as after a restart) still keeps the running 2.1.0, with current and previous.
+  update.prune(root, { ...process.env, ...home.env });
+  assert.deepStrictEqual(fs.readdirSync(path.join(root, 'versions')).sort(), ['2.1.0', '2.2.0', '2.3.0']);
+  // A confirmed restart onto 2.4.0: now 2.1.0 is no longer running and goes.
+  const r = await run(t, await releaseServer(t, rels, '2.4.0'), root, ['--live'], home.env);
+  assert.strictEqual(r.code, 0, r.out);
+  assert.deepStrictEqual(fs.readdirSync(path.join(root, 'versions')).sort(), ['2.3.0', '2.4.0']);
+});
+
+test('prune renames a folder aside before deleting it, and clears leftovers of earlier runs', (t) => {
+  const root = tmp(t);
+  for (const n of ['2.0.0', '2.1.0', '2.2.0']) put(path.join(root, 'versions', n, 'bridge', 'bridge.js'), '//');
+  put(path.join(root, 'versions', '.trash-1.9.0-aaaa', 'x'), 'half deleted');
+  put(path.join(root, 'versions', '.incoming-123-bbbb', 'x'), 'half unpacked');
+  put(path.join(root, 'versions', 'notes.txt'), 'not ours: left alone');
+  releases.writePointer(root, 'current', '2.2.0');
+  releases.writePointer(root, 'previous', '2.1.0');
+  const state = tmp(t, 'cuff-state-');
+  // The bridge that runs (this test's own process, so it is alive) was started from 2.0.0.
+  fs.writeFileSync(path.join(state, 'running.json'), JSON.stringify({ pid: process.pid, version: '2.0.0', dir: path.join(root, 'versions', '2.0.0', 'bridge') }));
+  update.prune(root, { CUFF_STATE_DIR: state });
+  assert.deepStrictEqual(fs.readdirSync(path.join(root, 'versions')).sort(), ['2.0.0', '2.1.0', '2.2.0', 'notes.txt']);
+  // Once that process is gone (a number no process has), 2.0.0 goes too.
+  fs.writeFileSync(path.join(state, 'running.json'), JSON.stringify({ pid: 2 ** 30, version: '2.0.0', dir: path.join(root, 'versions', '2.0.0', 'bridge') }));
+  update.prune(root, { CUFF_STATE_DIR: state });
+  assert.deepStrictEqual(fs.readdirSync(path.join(root, 'versions')).sort(), ['2.1.0', '2.2.0', 'notes.txt']);
+});
+
+test('--force unpacks a version again by renaming the old folder aside, but never the one that runs', async (t) => {
+  const root = tmp(t);
+  const rels = { '2.0.0': { bundle: bundleOf(t, '2.0.0') }, '2.1.0': { bundle: bundleOf(t, '2.1.0') } };
+  assert.strictEqual((await run(t, await releaseServer(t, rels, '2.0.0'), root)).code, 0);
+  assert.strictEqual((await run(t, await releaseServer(t, rels, '2.1.0'), root)).code, 0);
+  const marker = path.join(root, 'versions', '2.0.0', 'bridge', 'changed-by-hand.txt');
+  put(marker, 'x');
+  const server = await releaseServer(t, rels, '2.1.0');
+  const r = await run(t, server, root, ['--force', '--version', '2.0.0']);
+  assert.strictEqual(r.code, 0, r.out);
+  assert.ok(!fs.existsSync(marker), 'unpacked again');
+  assert.ok(fs.existsSync(path.join(root, 'versions', '2.0.0', 'bridge', 'bridge.js')));
+  assert.ok(!fs.readdirSync(path.join(root, 'versions')).some((n) => n.startsWith('.')), 'no .trash or .incoming left');
+  // The version the running bridge was started from is not replaced under it.
+  const state = tmp(t, 'cuff-state-');
+  fs.writeFileSync(path.join(state, 'running.json'), JSON.stringify({ pid: process.pid, version: '2.1.0', dir: path.join(root, 'versions', '2.1.0', 'bridge') }));
+  const refused = await run(t, server, root, ['--force', '--version', '2.1.0'], { CUFF_STATE_DIR: state });
+  assert.strictEqual(refused.code, 1, refused.out);
+  assert.match(refused.out, /is the one the bridge runs now/);
 });
 
 test('--rollback with nothing to go back to says so and changes nothing', async (t) => {
@@ -330,6 +455,31 @@ test('on a Node that cannot check ML-DSA, a release with a good Ed25519 signatur
   assert.strictEqual(bad.code, 1);
 });
 
+test('on Node 24.6.0 or later the hybrid check is enforced: an ML-DSA that fails to start is a refusal, not Ed25519 alone', async (t) => {
+  assert.strictEqual(releaseKeys.pqMode('v24.6.0', false), 'broken');
+  assert.strictEqual(releaseKeys.pqMode('v26.1.0', false), 'broken');
+  assert.strictEqual(releaseKeys.pqMode('v24.5.9', false), 'unavailable');
+  assert.strictEqual(releaseKeys.pqMode('v18.20.0', false), 'unavailable');
+  assert.strictEqual(releaseKeys.pqMode('v18.20.0', true), 'check');
+  const root = tmp(t);
+  const r = await run(t, await releaseServer(t, { '2.1.0': { bundle: bundleOf(t, '2.1.0') } }, '2.1.0'), root, [], {}, { pqMode: 'broken' });
+  assert.strictEqual(r.code, 1, r.out);
+  assert.match(r.out, /could not start ML-DSA\. Refusing rather than checking Ed25519 alone/);
+  assert.deepStrictEqual(releases.installedVersions(root), []);
+});
+
+test('once an install has checked ML-DSA, it refuses to drop to Ed25519 alone on an older Node', { skip: PQ ? false : 'this Node.js has no ML-DSA' }, async (t) => {
+  const root = tmp(t);
+  const rels = { '2.1.0': { bundle: bundleOf(t, '2.1.0') }, '2.2.0': { bundle: bundleOf(t, '2.2.0') } };
+  const first = await run(t, await releaseServer(t, rels, '2.1.0'), root);
+  assert.strictEqual(first.code, 0, first.out);
+  assert.ok(fs.existsSync(path.join(root, 'pq-verified')), 'the first ML-DSA check is noted');
+  const older = await run(t, await releaseServer(t, rels, '2.2.0'), root, [], {}, { pq: false });
+  assert.strictEqual(older.code, 1, older.out);
+  assert.match(older.out, /has checked post-quantum \(ML-DSA\) signatures before[\s\S]*Refusing to drop to an Ed25519-only check/);
+  assert.strictEqual(releases.readPointer(root, 'current'), '2.1.0');
+});
+
 test('a copy with the placeholder key file (no key) installs nothing, however good the release', async (t) => {
   const none = path.join(keyDir, 'placeholder.pub');
   fs.writeFileSync(none, '# PLACEHOLDER: no release signing key has been made yet.\n');
@@ -448,7 +598,7 @@ test('in a git checkout it says to use git and does nothing, unless a folder of 
   const checkout = tmp(t, 'cuff-git-');
   fs.mkdirSync(path.join(checkout, '.git'));
   const lines = [];
-  const env = { ...process.env, CUFF_INSTALL_DIR: '', CUFF_UPDATE_API: 'http://127.0.0.1:1/never' };
+  const env = { ...process.env, CUFF_INSTALL_DIR: '', LOCALAPPDATA: tmp(t), XDG_DATA_HOME: tmp(t), CUFF_UPDATE_API: 'http://127.0.0.1:1/never' };
   const code = await update.main([], { env, log: (m) => lines.push(m), bridgeDir: path.join(checkout, 'bridge') });
   assert.strictEqual(code, 0);
   assert.match(lines.join('\n'), /git checkout[\s\S]*git pull/);
@@ -474,22 +624,125 @@ test('SHA256SUMS lines are read the way sha256sum writes them', () => {
   assert.strictEqual(update.sumFor('short  a.apk\n', 'a.apk'), '');
 });
 
-test('after switching it restarts the bridge of the new version with start.js --restart', async (t) => {
+test('after switching it restarts the bridge of the new version with start.js --restart, and writes the launchers', async (t) => {
   const root = tmp(t);
-  const mark = path.join(tmp(t), 'mark.txt');
+  const home = await bridgeHome(t);
   const server = await releaseServer(t, { '2.1.0': { bundle: bundleOf(t, '2.1.0') } }, '2.1.0');
   const copy = tmp(t, 'cuff-copy-'); // update.js from a copy that is no git checkout
   const out = await new Promise((resolve) => {
     fs.mkdirSync(path.join(copy, 'bridge'), { recursive: true });
     for (const f of ['update.js', 'releases.js', 'tar.js', 'version.js', 'release-keys.js']) fs.copyFileSync(path.join(__dirname, f), path.join(copy, 'bridge', f));
     execFile(process.execPath, [path.join(copy, 'bridge', 'update.js')], {
-      env: { ...process.env, CUFF_INSTALL_DIR: root, CUFF_UPDATE_API: server.api, CUFF_TEST_MARK: mark, CUFF_RELEASE_KEY_FILE: KEY_FILE, GITHUB_TOKEN: '', GH_TOKEN: '' }, timeout: 30000, windowsHide: true,
+      env: { ...process.env, ...home.env, CUFF_INSTALL_DIR: root, CUFF_UPDATE_API: server.api, CUFF_RELEASE_KEY_FILE: KEY_FILE, GITHUB_TOKEN: '', GH_TOKEN: '' }, timeout: 60000, windowsHide: true,
     }, (err, stdout, stderr) => resolve({ code: err ? err.code : 0, text: String(stdout) + String(stderr) }));
   });
   assert.strictEqual(out.code, 0, out.text);
-  const [args, dir] = fs.readFileSync(mark, 'utf8').split('\n');
-  assert.strictEqual(args, '--restart');
-  assert.strictEqual(fs.realpathSync(dir), fs.realpathSync(path.join(root, 'versions', '2.1.0', 'bridge')));
+  assert.strictEqual(fs.realpathSync(home.running().dir), fs.realpathSync(path.join(root, 'versions', '2.1.0', 'bridge')));
+  // The launchers start whichever version is current: what a logon task points at.
+  assert.strictEqual(fs.readFileSync(path.join(root, 'start.js'), 'utf8'), releases.START_JS);
+  assert.strictEqual(fs.readFileSync(path.join(root, 'start.ps1'), 'utf8'), releases.START_PS1);
+  const stop = await new Promise((resolve) => execFile(process.execPath, [path.join(root, 'start.js'), '--stop'], { env: { ...process.env, ...home.env, CUFF_INSTALL_DIR: root }, timeout: 30000, windowsHide: true },
+    (err, stdout) => resolve(String(stdout))));
+  assert.match(stop, /Stopped the bridge/);
+});
+
+// --- the dictation setup outlives versions ---
+
+test('dictation still finds its Python and models after an update, and pruning never touches them', async (t) => {
+  const root = tmp(t);
+  const home = await bridgeHome(t);
+  const rels = { '2.1.0': { bundle: bundleOf(t, '2.1.0') }, '2.2.0': { bundle: bundleOf(t, '2.2.0') }, '2.3.0': { bundle: bundleOf(t, '2.3.0') } };
+  assert.strictEqual((await run(t, await releaseServer(t, rels, '2.1.0'), root, ['--live'], home.env)).code, 0);
+  // install.ps1 -Dictation, run from the release, makes the environment where the bridge will look for it.
+  const sttHome = releases.speechHome(path.join(root, 'versions', '2.1.0', 'bridge'), {});
+  assert.strictEqual(sttHome, path.join(root, 'stt'));
+  put(path.join(sttHome, '.venv', 'Scripts', 'python.exe'), 'python');
+  put(path.join(sttHome, 'models', 'wespeaker_en_voxceleb_CAM++.onnx'), 'model');
+  for (const v of ['2.2.0', '2.3.0']) {
+    const r = await run(t, await releaseServer(t, rels, v), root, ['--live'], home.env);
+    assert.strictEqual(r.code, 0, r.out);
+  }
+  assert.ok(!fs.existsSync(path.join(root, 'versions', '2.1.0')), '2.1.0 was pruned');
+  const now = path.join(root, 'versions', '2.3.0', 'bridge');
+  assert.strictEqual(releases.speechHome(now, {}), sttHome);
+  assert.ok(fs.existsSync(path.join(releases.speechHome(now, {}), '.venv', 'Scripts', 'python.exe')));
+  assert.ok(fs.existsSync(path.join(releases.speechHome(now, {}), 'models', 'wespeaker_en_voxceleb_CAM++.onnx')));
+  // The bridge resolves its speech paths with that same rule: STT_PY under speechHome(__dirname).
+  const src = fs.readFileSync(path.join(__dirname, 'bridge.js'), 'utf8');
+  assert.match(src, /const STT_HOME = speechHome\(__dirname\);/);
+  assert.match(src, /const STT_PY = path\.join\(STT_HOME, '\.venv'/);
+  assert.match(src, /CUFF_STT_HOME: STT_HOME/);
+});
+
+// --- moving a git checkout over to releases ---
+
+test('--switch-to-releases moves a git checkout over: installs, restarts on the release, moves the dictation setup', async (t) => {
+  // The install folder where the platform default would put it (LOCALAPPDATA / XDG_DATA_HOME), in a throwaway place.
+  const local = tmp(t, 'cuff-local-');
+  const root = path.join(local, 'cuff-code');
+  const byDefault = { CUFF_INSTALL_DIR: '', LOCALAPPDATA: local, XDG_DATA_HOME: local };
+  const home = await bridgeHome(t);
+  const server = await releaseServer(t, { '2.1.0': { bundle: bundleOf(t, '2.1.0') } }, '2.1.0');
+  // The checkout: a .git folder, the real start.js, a stand-in bridge that runs now, and a dictation setup in bridge/stt.
+  const checkout = tmp(t, 'cuff-clone-');
+  fs.mkdirSync(path.join(checkout, '.git'));
+  put(path.join(checkout, 'VERSION'), '2.0.0\n');
+  put(path.join(checkout, 'bridge', 'bridge.js'), STAND_IN);
+  for (const f of START_FILES) put(path.join(checkout, 'bridge', f), fs.readFileSync(path.join(__dirname, f), 'utf8'));
+  put(path.join(checkout, 'bridge', 'stt', '.venv', 'Scripts', 'python.exe'), 'python');
+  put(path.join(checkout, 'bridge', 'stt', '.venv', 'pyvenv.cfg'), 'home = x');
+  put(path.join(checkout, 'bridge', 'stt', 'models', 'speaker.onnx'), 'model');
+  put(path.join(checkout, 'bridge', 'stt', 'server.py'), '# code stays');
+  const env = { ...process.env, ...home.env, CUFF_INSTALL_DIR: root };
+  await runStart(checkout, env);
+  for (let i = 0; i < 40 && !home.running(); i++) await sleep(100);
+  assert.strictEqual(fs.realpathSync(home.running().dir), fs.realpathSync(path.join(checkout, 'bridge')));
+
+  // Without the switch a checkout is left to git.
+  const plain = await run(t, server, root, ['--live'], { ...home.env, ...byDefault }, { bridgeDir: path.join(checkout, 'bridge') });
+  assert.match(plain.out, /git pull[\s\S]*--switch-to-releases/);
+  assert.strictEqual(releases.readPointer(root, 'current'), '');
+
+  const r = await run(t, server, root, ['--live', '--switch-to-releases'], home.env, { bridgeDir: path.join(checkout, 'bridge') });
+  assert.strictEqual(r.code, 0, r.out);
+  assert.strictEqual(releases.readPointer(root, 'current'), '2.1.0');
+  assert.strictEqual(fs.realpathSync(home.running().dir), fs.realpathSync(path.join(root, 'versions', '2.1.0', 'bridge')), 'the release runs now');
+  assert.strictEqual(home.running().version, '2.1.0');
+  // The dictation setup moved beside the versions; the checkout's code stayed.
+  assert.ok(fs.existsSync(path.join(root, 'stt', '.venv', 'Scripts', 'python.exe')));
+  assert.ok(fs.existsSync(path.join(root, 'stt', 'models', 'speaker.onnx')));
+  assert.ok(!fs.existsSync(path.join(checkout, 'bridge', 'stt', '.venv')));
+  assert.ok(fs.existsSync(path.join(checkout, 'bridge', 'stt', 'server.py')));
+  // The checkout's own start.js now starts the release; so do the launchers.
+  assert.ok(releases.isSwitched(root, checkout));
+  assert.strictEqual(releases.installedBridge(path.join(checkout, 'bridge'), { env: { CUFF_INSTALL_DIR: root } }).version, '2.1.0');
+  assert.ok(fs.existsSync(path.join(root, 'start.ps1')));
+  assert.match(r.out, /No logon task|does not start/);
+  assert.match(r.out, /claude plugin marketplace add cmthoman-dev\/cuff-code/);
+  // And bridge.js --update in that checkout now updates the release instead of saying "git pull".
+  const again = await run(t, server, root, [], { ...home.env, ...byDefault }, { bridgeDir: path.join(checkout, 'bridge') });
+  assert.doesNotMatch(again.out, /git pull/);
+  assert.match(again.out, /Already on 2\.1\.0/);
+});
+
+test('--switch-to-releases undoes itself when the release does not come up', async (t) => {
+  const root = tmp(t);
+  const home = await bridgeHome(t);
+  const server = await releaseServer(t, { '2.1.0': { bundle: bundleOf(t, '2.1.0', { broken: true }) } }, '2.1.0');
+  const checkout = tmp(t, 'cuff-clone-');
+  fs.mkdirSync(path.join(checkout, '.git'));
+  put(path.join(checkout, 'VERSION'), '2.0.0\n');
+  put(path.join(checkout, 'bridge', 'bridge.js'), STAND_IN);
+  for (const f of START_FILES) put(path.join(checkout, 'bridge', f), fs.readFileSync(path.join(__dirname, f), 'utf8'));
+  put(path.join(checkout, 'bridge', 'stt', '.venv', 'Scripts', 'python.exe'), 'python');
+  const r = await run(t, server, root, ['--live', '--switch-to-releases'], home.env, { bridgeDir: path.join(checkout, 'bridge') });
+  assert.strictEqual(r.code, 1, r.out);
+  assert.match(r.out, /switch was undone/);
+  assert.strictEqual(releases.readPointer(root, 'current'), '');
+  assert.ok(!releases.isSwitched(root, checkout));
+  assert.ok(fs.existsSync(path.join(checkout, 'bridge', 'stt', '.venv', 'Scripts', 'python.exe')), 'the dictation setup did not move');
+  for (let i = 0; i < 40 && !home.running(); i++) await sleep(100);
+  assert.strictEqual(fs.realpathSync(home.running().dir), fs.realpathSync(path.join(checkout, 'bridge')), 'the checkout runs again');
 });
 
 // --- start.js follows the install ---

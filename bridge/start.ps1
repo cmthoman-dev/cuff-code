@@ -18,12 +18,13 @@
 #             switches to it and restarts the bridge. With it, -Check only
 #             says what is installed and what is newest, -Version 2.1.0 picks a release, and -Rollback goes
 #             back to the version before the last update. -Rollback and -Check also work alone.
-#             A git checkout is updated with git instead, and this says so.
+#             A git checkout is updated with git instead, and this says so; -SwitchToReleases moves it
+#             over to releases (bridge.js --update --switch-to-releases; docs/BRIDGE.md).
 #   -Here     start this copy even from a git worktree (CUFF_HERE=1 does the same). Run from a
 #             linked worktree (.claude\worktrees\<name>), the bridge starts from the main checkout
 #             instead, because the speech servers' setup folders only exist there.
 
-param([switch]$Stop, [switch]$Restart, [switch]$Setup, [switch]$Here, [switch]$Update, [switch]$Rollback, [switch]$Check, [string]$Version = '')
+param([switch]$Stop, [switch]$Restart, [switch]$Setup, [switch]$Here, [switch]$Update, [switch]$Rollback, [switch]$Check, [switch]$SwitchToReleases, [string]$Version = '')
 
 # CUFF_STATE_DIR moves the bridge's folder (as it does for the bridge itself and start.js).
 $state = if ($env:CUFF_STATE_DIR) { $env:CUFF_STATE_DIR } else { Join-Path $HOME '.cuffcode' }
@@ -44,7 +45,7 @@ function Get-BridgeProcessId {
     if ($conn) { $conn.OwningProcess } else { $null }
 }
 
-if ($Update -or $Rollback -or $Check) {
+if ($Update -or $Rollback -or $Check -or $SwitchToReleases) {
     # The updater is node's (update.js, next to this script): the same command on every system.
     $updateNode = $null
     if ($config -and $config.node) { $updateNode = $config.node }
@@ -53,6 +54,7 @@ if ($Update -or $Rollback -or $Check) {
     $updateArgs = @()
     if ($Rollback) { $updateArgs += '--rollback' }
     if ($Check) { $updateArgs += '--check' }
+    if ($SwitchToReleases) { $updateArgs += '--switch-to-releases' }
     if ($Version) { $updateArgs += '--version'; $updateArgs += $Version }
     & $updateNode (Join-Path $PSScriptRoot 'update.js') @updateArgs
     exit $LASTEXITCODE
@@ -144,8 +146,17 @@ if (-not $Here -and $env:CUFF_HERE -notmatch '^(1|true|yes)$') {
 # instead, when update.js installed one (the same rule as start.js and releases.js). -Here skips it.
 if (-not $Here -and $env:CUFF_HERE -notmatch '^(1|true|yes)$' -and $bridge -eq (Join-Path $PSScriptRoot 'bridge.js')) {
     try {
-        if (-not (Test-Path -LiteralPath (Join-Path (Split-Path $PSScriptRoot -Parent) '.git'))) {
-            $installRoot = if ($env:CUFF_INSTALL_DIR) { $env:CUFF_INSTALL_DIR } else { Join-Path $(if ($env:LOCALAPPDATA) { $env:LOCALAPPDATA } else { Join-Path $HOME 'AppData\Local' }) 'cuff-code' }
+        $installRoot = if ($env:CUFF_INSTALL_DIR) { $env:CUFF_INSTALL_DIR } else { Join-Path $(if ($env:LOCALAPPDATA) { $env:LOCALAPPDATA } else { Join-Path $HOME 'AppData\Local' }) 'cuff-code' }
+        $checkout = Split-Path $PSScriptRoot -Parent
+        # A git checkout runs itself, unless it was switched over to releases (bridge.js --update --switch-to-releases).
+        $switched = $false
+        $switchedFile = Join-Path $installRoot 'switched-from'
+        if (Test-Path -LiteralPath $switchedFile) {
+            foreach ($line in (Get-Content -LiteralPath $switchedFile)) {
+                if ($line.Trim() -and [string]::Equals(($line.Trim().TrimEnd('\', '/')), $checkout.TrimEnd('\', '/'), [StringComparison]::OrdinalIgnoreCase)) { $switched = $true }
+            }
+        }
+        if ($switched -or -not (Test-Path -LiteralPath (Join-Path $checkout '.git'))) {
             $currentFile = Join-Path $installRoot 'current'
             if (Test-Path -LiteralPath $currentFile) {
                 $current = ((Get-Content -LiteralPath $currentFile -TotalCount 1) -join '').Trim()

@@ -6,8 +6,8 @@
 // `node bridge/bridge.js --update | --check-update | --rollback` (with --version X.Y.Z, --no-restart,
 // --force, --root DIR) updates the bridge from a release (update.js) and exits. It starts no server, makes
 // no token and touches no state: it never meets the bridge that is running, which update.js restarts through
-// start.js --restart when it has switched versions.
-if (require.main === module && ['--update', '--check-update', '--rollback'].some((a) => process.argv.includes(a))) {
+// start.js --restart when it has switched versions. --switch-to-releases moves a git checkout over to releases.
+if (require.main === module && ['--update', '--check-update', '--rollback', '--switch-to-releases'].some((a) => process.argv.includes(a))) {
   const rest = process.argv.slice(2).map((a) => (a === '--update' ? null : a === '--check-update' ? '--check' : a)).filter((a) => a !== null);
   require('./update.js').main(rest).then((code) => process.exit(code));
   return;
@@ -37,10 +37,14 @@ const listen = require('./listen.js');
 const pictureRules = require('./pictures.js');
 const { validEmail, noteText, noteId, cutSummary, installCrashGuard, inside } = require('./safe.js');
 const answerTools = require('./answers.js');
-const { bridgeVersion } = require('./version.js');
+const { bridgeVersion, isGitCheckout } = require('./version.js');
+const { speechHome, releaseRootOf } = require('./releases.js');
 
 // The version of Cuff Code this bridge belongs to (the VERSION file; the apps' and the plugin's are the same number).
 const BRIDGE_VERSION = bridgeVersion(__dirname);
+// How this copy is updated: 'git' (a checkout, the developer setup: git pull) or 'release' (a release's bundle,
+// installed and updated with bridge.js --update). The phone app words its version notice by it.
+const BRIDGE_CHANNEL = isGitCheckout(path.dirname(__dirname)) ? 'git' : 'release';
 
 // A stray error in one request or background job is logged and the bridge keeps serving (the watch
 // would lose it until a restart otherwise); see installCrashGuard for when it still ends.
@@ -4239,10 +4243,11 @@ function checkIds(project, session) {
   if (session && !UUID_RE.test(session)) throw httpError(400, 'Bad session');
 }
 
-// The bridge's settings and the version it runs. The apps compare that version with their own and say so
-// when they differ. A constant, so it adds nothing to the time of a request.
+// The bridge's settings, the version it runs and how it is updated (channel: 'git' or 'release'). The apps
+// compare that version with their own and say so when they differ, in words that fit the channel.
+// Constants, so they add nothing to the time of a request.
 function settingsReply() {
-  return { ...bridgeSettings, version: BRIDGE_VERSION };
+  return { ...bridgeSettings, version: BRIDGE_VERSION, channel: BRIDGE_CHANNEL };
 }
 
 async function route(req) {
@@ -4801,7 +4806,12 @@ async function setupRoute(req, key) {
 // {text} or {error}. The phone app relays it to and from the watch.
 const STT_PORT = Number(process.env.CUFF_STT_PORT || 8791);
 const stt = { state: 'off', proc: null, error: '', foreignUntil: 0 }; // off | starting | ready
-const STT_PY = path.join(__dirname, 'stt', '.venv', 'Scripts', 'python.exe');
+// The speech server's code is this version's (stt/server.py); its Python environment and downloaded models are
+// in the speech home, which a release install keeps outside the version folders so that every update finds
+// them (releases.js, speechHome). The server is told where it is (CUFF_STT_HOME) for its models.
+const STT_HOME = speechHome(__dirname);
+const STT_PY = path.join(STT_HOME, '.venv', 'Scripts', 'python.exe');
+const STT_SERVER = path.join(__dirname, 'stt', 'server.py');
 
 function sttUp() {
   return new Promise((resolve) => {
@@ -4885,7 +4895,11 @@ function sttIsOurs(pid) {
   try {
     const r = spawnSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', `(Get-CimInstance Win32_Process -Filter 'ProcessId=${pid}').CommandLine`], { encoding: 'utf8', windowsHide: true, timeout: 20_000 });
     const plain = (s) => String(s).toLowerCase().replace(/\//g, '\\');
-    return plain(r.stdout || '').includes(plain(path.join(__dirname, 'stt', 'server.py')));
+    const cmd = plain(r.stdout || '');
+    if (cmd.includes(plain(STT_SERVER))) return true;
+    // After an update the server left running is the previous version's: <root>\versions\<v>\bridge\stt\server.py.
+    const root = releaseRootOf(__dirname);
+    return !!root && cmd.includes(plain(path.join(root, 'versions') + path.sep)) && /\\versions\\\d+\.\d+\.\d+\\bridge\\stt\\server\.py/.test(cmd);
   } catch { return false; }
 }
 
@@ -4897,7 +4911,7 @@ function sttIsOurs(pid) {
 // left alone. Answers 'keep', 'replaced' or 'foreign' (not ours: not touched, not used).
 async function sttReplaceOld() {
   let stamp = 0;
-  try { stamp = fs.statSync(path.join(__dirname, 'stt', 'server.py')).mtimeMs; } catch {}
+  try { stamp = fs.statSync(STT_SERVER).mtimeMs; } catch {}
   const hello = await sttHello();
   const current = hello && stamp && Math.abs(hello.stamp * 1000 - stamp) < 2000 && (hello.cpus || '') === STT_PIN.text;
   if (hello && hello.verified && (current || !stamp)) return 'keep';
@@ -4928,12 +4942,12 @@ async function sttEnsure() {
       return false;
     }
   }
-  if (!fs.existsSync(STT_PY)) { stt.error = 'Speech to text is not set up (bridge/stt)'; return false; }
+  if (!fs.existsSync(STT_PY)) { stt.error = 'Speech to text is not set up (no ' + path.join(STT_HOME, '.venv') + ': install.ps1 -Dictation)'; return false; }
   stt.state = 'starting';
   stt.error = '';
   // Given the list as it fits this computer (empty: all), so the server needs no warning of its own,
   // and the key of this start.
-  const proc = spawn(STT_PY, [path.join(__dirname, 'stt', 'server.py')], { windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'], env: withTelemetryOff({ ...process.env, CUFF_STT_CPUS: STT_PIN.text, CUFF_STT_SECRET: sttSecretNew() }) });
+  const proc = spawn(STT_PY, [STT_SERVER], { windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'], env: withTelemetryOff({ ...process.env, CUFF_STT_HOME: STT_HOME, CUFF_STT_CPUS: STT_PIN.text, CUFF_STT_SECRET: sttSecretNew() }) });
   stt.proc = proc;
   proc.stdout.on('data', (d) => { if (String(d).includes('ready on')) stt.state = 'ready'; });
   proc.stderr.on('data', () => {});
@@ -5268,6 +5282,10 @@ server.listen(PORT, HOST, () => {
   const pidFile = path.join(STATE_DIR, 'bridge.pid');
   try { fs.writeFileSync(pidFile, String(process.pid)); } catch {}
   process.on('exit', () => { try { if (fs.readFileSync(pidFile, 'utf8').trim() === String(process.pid)) fs.unlinkSync(pidFile); } catch {} });
+  // For update.js: which copy runs (its health check after a restart, and so that it never deletes the running version).
+  const runningFile = path.join(STATE_DIR, 'running.json');
+  try { fs.writeFileSync(runningFile, JSON.stringify({ pid: process.pid, version: BRIDGE_VERSION, channel: BRIDGE_CHANNEL, dir: __dirname }) + '\n'); } catch {}
+  process.on('exit', () => { try { if (JSON.parse(fs.readFileSync(runningFile, 'utf8')).pid === process.pid) fs.unlinkSync(runningFile); } catch {} });
   // The icon in the notification area: shows the bridge runs, opens the setup page. CUFF_TRAY=0 turns it off.
   if (process.platform === "win32" && process.env.CUFF_TRAY !== "0") {
     try {

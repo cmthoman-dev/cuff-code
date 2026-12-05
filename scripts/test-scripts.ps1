@@ -252,6 +252,22 @@ Test-Case 'a hash-locked requirements file is preferred, the plain pinned one is
     Assert-That ($r.Hashes -and (Split-Path $r.File -Leaf) -eq 'requirements-lock.txt') 'lock file not chosen'
     Assert-Equal ((Get-PinnedPackages -File $r.File)['six']) '1.16.0'
 }
+Test-Case 'the dictation setup of a release install is beside the versions, so every update finds it; a clone keeps its own' {
+    $saved = $env:CUFF_STT_HOME; $env:CUFF_STT_HOME = ''
+    try {
+        $inst = Join-Path $tmp 'inst'
+        Assert-Equal (Get-SpeechHome -Root (Join-Path $inst 'versions\2.1.0')) (Join-Path $inst 'stt')
+        Assert-Equal (Get-SpeechHome -Root (Join-Path $inst 'versions\2.2.0\')) (Join-Path $inst 'stt') 'after an update'
+        Assert-Equal (Get-SpeechHome -Root (Join-Path $tmp 'clone')) (Join-Path $tmp 'clone\bridge\stt')
+        Assert-Equal (Get-SpeechHome -Root (Join-Path $tmp 'versions\not-a-version')) (Join-Path $tmp 'versions\not-a-version\bridge\stt')
+        $env:CUFF_STT_HOME = Join-Path $tmp 'elsewhere'
+        Assert-Equal (Get-SpeechHome -Root (Join-Path $inst 'versions\2.1.0')) (Join-Path $tmp 'elsewhere')
+        # The same answer as the bridge's own rule (bridge\releases.js), which the bridge and the doctor use.
+        $env:CUFF_STT_HOME = ''
+        $js = (& $node.Path -e "console.log(require(process.argv[1]).speechHome(process.argv[2], {}))" (Join-Path $root 'bridge\releases.js') (Join-Path $inst 'versions\2.2.0\bridge')) -join ''
+        Assert-Equal $js (Get-SpeechHome -Root (Join-Path $inst 'versions\2.2.0'))
+    } finally { $env:CUFF_STT_HOME = $saved }
+}
 if ($env:CUFF_TEST_PYTHON -and (Test-Path $env:CUFF_TEST_PYTHON)) {
     Test-Case 'the installed-package check agrees with the real environment' {
         $req = Join-Path $root 'bridge\stt\requirements.txt'

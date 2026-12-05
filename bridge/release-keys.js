@@ -10,9 +10,12 @@
 //
 // Policy (verifyRelease):
 //   - Ed25519 must always verify.
-//   - ML-DSA must verify too when the running Node can check it (Node 24.6.0 or later). A release with no ML-DSA
-//     signature is refused then. On an older Node the ML-DSA signature cannot be checked: the Ed25519 one alone
-//     is accepted, with a warning that says to upgrade Node.js.
+//   - ML-DSA must verify too on Node 24.6.0 or later, which has it: the hybrid check is enforced there and only
+//     there. A release with no ML-DSA signature is refused then, and so is everything when such a Node's ML-DSA
+//     fails to start (pqMode 'broken': never a quiet fall back to Ed25519 alone). On an older Node the ML-DSA
+//     signature cannot be checked: the Ed25519 one alone is accepted, with a warning that says to upgrade
+//     Node.js, unless this install has checked an ML-DSA signature before (update.js keeps that in
+//     <install folder>/pq-verified), which it then refuses.
 //   - A signature that is present for a key we trust and does not verify is always a refusal, of either kind.
 //   - Signatures of keys we do not know are ignored (a release signed by an old and a new key, while this copy
 //     knows only the old one: key rotation).
@@ -54,6 +57,22 @@ function mlDsaSupported() {
     } catch { pqCache = false; }
   }
   return pqCache;
+}
+
+// Whether Node `version` ("v24.6.0") is `min` ("24.6.0") or later.
+function nodeAtLeast(version, min) {
+  const a = String(version).replace(/^v/, '').split('.').map((n) => parseInt(n, 10) || 0);
+  const b = String(min).split('.').map(Number);
+  for (let i = 0; i < 3; i++) if ((a[i] || 0) !== b[i]) return (a[i] || 0) > b[i];
+  return true;
+}
+
+// What this Node can do about the post-quantum signature: 'check' (it has ML-DSA: the check is enforced),
+// 'unavailable' (a Node before 24.6.0: it cannot), or 'broken' (24.6.0 or later, which should have it, but ML-DSA
+// failed to start: refused rather than quietly checking Ed25519 alone).
+function pqMode(version = process.version, supported = mlDsaSupported()) {
+  if (supported) return 'check';
+  return nodeAtLeast(version, MIN_NODE_FOR_ML_DSA) ? 'broken' : 'unavailable';
 }
 
 // One DER element at `at`: { tag, start, end }.
@@ -155,7 +174,7 @@ function verifyRelease(data, sigText, keys, { pq = mlDsaSupported() } = {}) {
   if (!edGood) return refuse('SHA256SUMS.sig has no good Ed25519 signature by a key this copy trusts (' + edKeys.map((k) => k.id).join(', ') + '): the release was not signed by the maintainer, or was changed.');
   if (pq && !pqGood) return refuse('SHA256SUMS.sig has no ML-DSA signature by a key this copy trusts (' + pqKeys.map((k) => k.id).join(', ') + '), which this Node.js can check: a release must carry both signatures.');
   if (!pq) warnings.push('This Node.js (' + process.version + ') cannot check the post-quantum (ML-DSA) signature, which needs Node.js ' + MIN_NODE_FOR_ML_DSA + ' or later, so the release was accepted on its Ed25519 signature alone. Upgrade Node.js to have releases checked against both.');
-  return { ok: true, error: '', signers, warnings };
+  return { ok: true, error: '', signers, warnings, pqChecked: pqGood };
 }
 
 // The private keys in a secret's text (one or more "-----BEGIN PRIVATE KEY-----" blocks): [{ alg, id, key }].
@@ -177,6 +196,6 @@ function signLines(data, privates) {
 }
 
 module.exports = {
-  KEY_FILE, MIN_NODE_FOR_ML_DSA, mlDsaSupported, describe, fingerprint, fingerprintOf, parseKeys, readKeyFile,
+  KEY_FILE, MIN_NODE_FOR_ML_DSA, mlDsaSupported, nodeAtLeast, pqMode, describe, fingerprint, fingerprintOf, parseKeys, readKeyFile,
   parseSignatures, verifyRelease, privateKeysIn, signLines,
 };
