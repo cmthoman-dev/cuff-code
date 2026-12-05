@@ -19,6 +19,7 @@ phone and the speech servers: [ARCHITECTURE.md](ARCHITECTURE.md). Installing it:
   - [Permission prompts](#permission-prompts)
 - [Files it keeps](#files-it-keeps)
 - [What it serves](#what-it-serves)
+  - [Pictures](#pictures)
   - [A coordinator's question cards](#a-coordinators-question-cards)
   - [Questions as notifications](#questions-as-notifications)
   - [Answering a session's question from the watch](#answering-a-sessions-question-from-the-watch)
@@ -62,8 +63,11 @@ like. The `cuff-code` plugin runs it each time a Claude session starts
 On macOS or Linux, `node bridge/start.js` does the same as `start.ps1` (`--stop`, `--restart`; it
 reads `node` from `config.json` too), and `node bridge/bridge.js` runs it in the foreground. For
 starting at login, use your own login item, launchd job, systemd user service or autostart entry
-that runs `node bridge/start.js`. The speech servers, picture thumbnails and the notification-area
-icon are Windows-only. The `cuff-code` plugin's hooks are plain `sh` and Node.js and should work
+that runs `node bridge/start.js`. The speech servers and the notification-area icon are
+Windows-only. Pictures in chats show there too: with [ImageMagick](https://imagemagick.org)
+installed (`magick` or `convert` on the PATH) the bridge makes them small as on Windows; without it,
+it sends each picture as it is, up to 1 MB, and the watch makes it small ([Pictures](#pictures)).
+The `cuff-code` plugin's hooks are plain `sh` and Node.js and should work
 there, but neither they nor the bridge itself have been tested on macOS or Linux
 ([what each system needs](SETUP.md#what-each-system-needs)).
 
@@ -194,6 +198,7 @@ Restart the bridge after a change.
 | `CUFF_FOCUS_QUIET_SEC` / `CUFF_IDLE_SEC` | `30` / `120` | When pushing is held back because you are at the computer: see `GET /api/push` [below](#what-it-serves). |
 | `CUFF_PERMISSION_WAIT` | `28800` | Seconds the permission hook waits for an answer. Read by the hook from the environment, not from `config.json` ([Permission prompts](#permission-prompts)). More than 28800 gains nothing: the plugin tells Claude Code to end the hook at 28900 seconds. |
 | `CUFF_TRAY` | on | `0` turns off the notification-area icon (Windows). |
+| `CUFF_PICTURE_TOOL` | Windows, else ImageMagick | `raw` sends pictures as they are, for the watch to make small ([Pictures](#pictures)); the tests use it. |
 | `CUFF_STT_PORT` | `8791` | Port of the dictation speech server (localhost only). It answers only the bridge: every connection must carry proof of a key the bridge makes each time it starts the server (`stt-secret`), so another program on the computer can neither send it audio nor replace your voiceprint. The bridge ends a server on this port only if it proves it knows the key, or its process runs `bridge/stt/server.py`; any other program there is left alone and dictation says so. |
 | `CUFF_STT_LOG_TEXT` | off | `1` writes what was said (each pass's words and context) to `stt.log`, to look into a bad transcript. Off, the log keeps lengths, times, word counts and voice-match scores only. Words already in an older `stt.log` stay there until you delete the file. |
 | `CUFF_STT_CPUS` | all | Logical CPUs the dictation and voice-match server may use, to keep it off cores busy with builds: numbers and ranges, e.g. `8-15` or `2,5,9-11`. Empty: all. [CPU lists](#cpu-lists). |
@@ -561,7 +566,7 @@ All under `%USERPROFILE%\.cuffcode\` (`~/.cuffcode/`):
 | `usage.json` | The last usage reading of each account: the week, the five-hour window and the Fable-only week, where its plan has them. |
 | `logins.json` | Which account each login folder's token belongs to (keyed by a hash of the token; no tokens). The desktop app can swap `~/.claude`'s token on an account switch while `claude auth status` still names the old account, so the bridge asks the token itself. |
 | `cloud-sent.jsonl` | What the watch sent to coordinators and threads, for the project chat. A send goes one way only, a single queued message to the coordinator session; the chat read back from that session holds the same message with the bridge's header, so `chat-lines.js` strips the header (and drops the bridge's "The watch is asking" requests to the Watch relay thread) and the watch shows the message once. |
-| `thumbs/` | Small JPEGs of pictures that file cards named. |
+| `thumbs/` | Small JPEGs of the pictures in chats ([Pictures](#pictures)), named by picture, the file's change time (`b` for a picture kept in a transcript), their size and the way they are drawn (`r2`). Copies named another way, or made more than 30 days ago, are deleted when the bridge starts. |
 
 ## What it serves
 
@@ -595,7 +600,7 @@ plugin's hook can tell the bridge from another program on the port before it sen
 | `GET`/`POST /api/model` | A session's model and effort. |
 | `GET /api/usage` | Weekly usage (of the chat's account) and a chat's context use, for the rings; also `fiveHour` and `fable` (the Fable models' own weekly limit), each -1 where the plan has none (or where the bridge could only read the weekly figure from a model turn). They come from one request to the usage endpoint with the CLI's own login. |
 | `GET /api/archived`, `POST /api/archive` | The watch's archive list. |
-| `GET /api/picture` | A small JPEG of a picture a file card named, only if the picture is an image (PNG, JPEG, GIF or BMP) inside the folder the session works in (for a session in a git worktree, also its repository) or inside that session's own scratchpad, the folder Claude Code keeps its temporary files in (`<temp folder>\claude\<16 hex digits>\<session id>\scratchpad`, where screenshots a session makes end up; `CLAUDE_CODE_TMPDIR` moves the temp folder): another image on the computer, another session's scratchpad or the rest of the temp folder is never served, nor one reached through a link that leads out of those folders. |
+| `GET /api/picture` | `?id=`: a picture in a chat, as `{data, type}` (base64; `image/jpeg`, a small copy) or, from a bridge that can't make small copies, `{data, type, raw: true}`, the picture as it is. Which pictures, and the reasons one is not shown: [Pictures](#pictures). |
 | `POST /api/voice`, `GET`/`POST /api/voices` | Starts the speech server; lists and picks voices, style and model. |
 | `POST`/`GET /api/speech` | Speech for a text, as Opus in pieces. |
 | `POST /api/transcribe`, `GET /api/transcribe/ready` | Dictation: audio streamed in, lines of JSON (live words, then the message) streamed out; whether the speech server is up (starting it if not). |
@@ -608,6 +613,46 @@ plugin's hook can tell the bridge from another program on the port before it sen
 - An older bridge or phone app without this: the watch asks for itself, as before.
 
 Any `GET` can carry `v=<version>` (empty the first time). The answer then names its version (`v`), and comes back as just `{"same": true, "v": …}` when the version asked with is still current: the watch asks for a chat every few seconds while Claude works, over Bluetooth, and most answers are the one it already has.
+
+### Pictures
+
+`GET /api/messages` carries a chat's pictures as cards whose items have `image` (an id to ask
+`GET /api/picture` for; empty when the picture can't be shown) and `v` (its version):
+
+- **`file`**: files Claude sent you (`SendUserFile`). A picture there (PNG, JPEG, GIF, BMP or WebP)
+  is served only from the folder the session works in (for a session in a git worktree, also its
+  repository), that session's own scratchpad (`<temp folder>\claude\<16 hex digits>\<session
+  id>\scratchpad`, where screenshots a session makes end up; `CLAUDE_CODE_TMPDIR` moves the temp
+  folder) or its own tool-results folder (`<projects folder>\<project>\<session id>\tool-results`,
+  where Claude Code keeps long tool output). A relative path is taken from the session's work
+  folder. Another image on the computer, another session's scratchpad or tool-results folder, or the
+  rest of the temp folder is never served, nor one reached through a link that leads out of those
+  folders (checked again on the real path when the picture is read).
+- **`picture`**: pictures you pasted into a message, with that message (a message that is only a
+  picture too).
+- **`seen`**: pictures a tool handed Claude (a screenshot from a browser or computer-use tool, an image
+  file it read), one card for a run of them, of the newest six; `text` says how many there were when
+  there were more. The watch fetches them only when you tap one.
+
+Pasted and seen pictures stay in the transcript: the bridge reads one from there when the watch asks
+for it (by the entry's uuid and the block's place in it). `v` is the file's change time (`b` for a
+picture in a transcript), so a file made again under the same name is fetched again; the watch keeps
+pictures by id and version.
+
+On Windows the bridge makes a small JPEG of each (at most 360 pixels on the longer side, its shape
+kept) in its background PowerShell: GDI+, with WIC (Windows' imaging component, which has its WebP
+codec) for what GDI+ can't open. It turns a photo the way its EXIF orientation says, draws
+see-through parts on white (a dark diagram on a clear background stays readable), and keeps a long
+thin picture's short side at 40 pixels at least by showing the middle of its long side. On macOS and
+Linux, ImageMagick does the same when it is installed; without it, the picture goes as it is
+(`raw: true`), up to 1 MB, and the watch makes it small, turns it and lays it on white itself.
+
+When a picture can't be shown, the answer says why, the watch shows that under the picture's name,
+and the bridge's log has a line `picture <id>: <why>`: the chat is no longer known to this run of the
+bridge (404, *Open the chat again*), the file is gone (404) or outside the chat's folders (403), the
+file is cut short (422: a PNG, JPEG or GIF without its end, which would otherwise come out partly
+black), Windows couldn't read it (500), or it is too big to send as it is (413). The watch asks for
+a picture that failed again when the chat is opened again.
 
 ### A coordinator's question cards
 

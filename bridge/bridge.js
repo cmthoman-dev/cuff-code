@@ -8,7 +8,7 @@ const fs = require('fs');
 const path = require('path');
 const os = require('os');
 const crypto = require('crypto');
-const { spawn, spawnSync } = require('child_process');
+const { spawn, spawnSync, execFile } = require('child_process');
 const { StringDecoder } = require('string_decoder');
 const net = require('net');
 const { qrSvg } = require('./qr.js');
@@ -416,7 +416,30 @@ const injectedEntry = (entry) => entry.type === 'user' && !!entry.origin
   && ((entry.origin.kind === 'task-notification' && entry.origin.subkind !== 'projects-relay')
     || (entry.origin.kind === 'peer' && !!entry.origin.handback));
 
-function turnsOf(entry, agent) {
+// The pictures in a user entry of the transcript [file]: ones you pasted (image blocks of your
+// message), and ones a tool handed Claude (image blocks in a tool's result: a screenshot, an image
+// file it read). Each gets an id made from the entry's uuid and where the block is in it; the
+// picture itself stays in the transcript until the watch asks for it.
+function entryPictures(entry, file) {
+  const out = { pasted: [], seen: [] };
+  const c = entry.message && entry.message.content;
+  if (!file || !Array.isArray(c) || !pictureRules.SESSION_ID.test(String(entry.uuid || ''))) return out;
+  c.forEach((b, i) => {
+    if (!b) return;
+    if (b.type === 'image') {
+      const id = blobPictureId(file, entry.uuid, [i], b);
+      if (id) out.pasted.push(pictureItem('Picture', id));
+    } else if (b.type === 'tool_result' && Array.isArray(b.content)) {
+      b.content.forEach((x, j) => {
+        const id = x && x.type === 'image' ? blobPictureId(file, entry.uuid, [i, j], x) : '';
+        if (id) out.seen.push(pictureItem('Picture', id));
+      });
+    }
+  });
+  return out;
+}
+
+function turnsOf(entry, agent, file) {
   // A message that came in through the cloud (a reply from the watch) is marked as a note to the
   // model, not as typed here; it is still what you said. A compaction summary is not.
   const peer = entry.type === 'user' && entry.origin && entry.origin.kind === 'peer';
@@ -429,10 +452,19 @@ function turnsOf(entry, agent) {
   }
   if (entry.type === 'user') {
     const text = messageText(entry);
-    if (!text || helperNote(text)) return [];
+    // Pictures: yours show with your message (a message that is only a picture too); those a tool
+    // handed Claude show as a small card on Claude's side, opened on the watch with a tap.
+    const pics = agent ? { pasted: [], seen: [] } : entryPictures(entry, file);
+    const cards = pics.pasted.length ? [{ kind: 'picture', text: '', items: pics.pasted.slice(0, 6) }] : [];
+    if (!text) {
+      if (cards.length) return [{ role: 'user', text: '', cards }];
+      if (pics.seen.length) return [{ role: 'assistant', text: '', card: { kind: 'seen', text: '', items: pics.seen.slice(0, 6) } }];
+      return [];
+    }
+    if (helperNote(text)) return [];
     const peer = /^Another Claude session sent a message:\s*([\s\S]*?)\n\s*\nThis came from another Claude session/.exec(text);
     if (peer) return [{ role: 'user', text: unmark(peer[1].trim()) }];
-    if (!text.startsWith('<')) return [{ role: 'user', text: unmark(text) }];
+    if (!text.startsWith('<')) return [{ role: 'user', text: unmark(text), ...(cards.length ? { cards } : {}) }];
     const out = [];
     for (const m of text.matchAll(/<relay ([^>]*)>[\s\S]*?<note>([\s\S]*?)<\/note>/g)) {
       const from = (/from="([^"]*)"/.exec(m[1]) || [])[1] || '';
@@ -453,7 +485,7 @@ function turnsOf(entry, agent) {
     else if (b.name === 'PushNotification' && b.input.message) out.push({ role: 'assistant', label: 'Notified you', text: String(b.input.message) });
     else if (/send_message$/.test(b.name) && b.input.session_id === '@parent' && b.input.message) out.push({ role: 'assistant', label: 'To coordinator', text: String(b.input.message) });
     else if (!agent) {
-      const card = cardOf(b, entry.cwd, entry.sessionId);
+      const card = cardOf(b, entry.cwd, entry.sessionId, file);
       if (card) out.push({ role: 'assistant', text: '', card });
     }
   }
@@ -472,7 +504,7 @@ const taskItems = (list) => list.slice(0, 12).map((t) => ({
   text: clip(t && (t.content || t.subject), 80),
   state: !t ? 0 : t.status === 'completed' ? 2 : t.status === 'in_progress' ? 1 : 0,
 }));
-function cardOf(b, cwd, sessionId) {
+function cardOf(b, cwd, sessionId, file) {
   const i = b.input;
   if (b.name === 'mcp__ccd_turn__wrap_up' && i.recap) {
     // Buttons that answer in words; the app's own actions (commit, open a PR) stay in the app.
@@ -492,7 +524,7 @@ function cardOf(b, cwd, sessionId) {
   }
   if (b.name === 'ExitPlanMode' && i.plan) return { kind: 'plan', text: clip(i.plan, 3000) };
   if (b.name === 'SendUserFile' && listOf(i.files).length) {
-    return { kind: 'file', text: clip(i.caption, 200), items: listOf(i.files).slice(0, 6).map((f) => ({ text: path.basename(String(f)), image: pictureId(String(f), cwd, sessionId) })) };
+    return { kind: 'file', text: clip(i.caption, 200), items: listOf(i.files).slice(0, 6).map((f) => pictureItem(path.basename(String(f)), pictureId(String(f), cwd, sessionId, file))) };
   }
   return null;
 }
@@ -856,61 +888,259 @@ async function speechRead(id, from) {
 }
 
 // --- Pictures ---
-// An image a session sent you (SendUserFile) shows on the watch as a small JPEG. Only files a
-// transcript's file cards named can be asked for, by an id the bridge gave out for them, and only
-// those inside the folder the session works in (and, for a session in a git worktree, the repository
-// it belongs to) or inside that session's own scratchpad (pictures.js): a card naming any other image
-// on the computer gets no id. The check is made again when the picture is read, on the real path, so
-// a link inside the folder can't lead out of it.
+// Pictures show on the watch as small JPEGs: ones a session sent you (SendUserFile), ones you pasted
+// into a message, and, a tap away, ones a tool handed Claude (a screenshot, an image file it read).
+// Only pictures a transcript names can be asked for, by an id the bridge gave out for them.
+// - A file card's picture: only inside the folder the session works in (for a session in a git
+//   worktree, also the repository it belongs to), that session's own scratchpad or its own
+//   tool-results folder (pictures.js): a card naming any other image on the computer gets no id. The
+//   check is made again when the picture is read, on the real path, so a link inside one of those
+//   folders can't lead out of it.
+// - A picture kept in the transcript itself (pasted, or in a tool's result): read from there when the
+//   watch asks for it, by the entry's uuid and the block's place in it.
+// Windows makes the small copy in the bridge's background shell (GDI+, and WIC for what GDI+ can't
+// open, such as WebP). Elsewhere ImageMagick makes it when it is installed; otherwise the picture goes
+// as it is, up to RAW_MAX, and the watch makes it small.
 const THUMB_DIR = path.join(STATE_DIR, 'thumbs');
 const THUMB_PX = 360;
+const THUMB_MIN = 40; // the short side of a long thin picture, at least
+const THUMB_DAYS = 30; // small copies older than this are cleared away when the bridge starts
+const RAW_MAX = 1024 * 1024;
 const MAX_PICTURES = 2000;
-// Besides the session's work folder, its own scratchpad in Claude Code's temp folder (pictures.js).
-const pictures = new Map(); // id -> { file, roots: [folders it may be in], scratch: [those of them that are scratchpads] }
+// id -> { file, roots: [folders it may be in], scratch: [those that are scratchpads], results: [those
+// that are tool-results folders] }, or { blob: { transcript, uuid, at: [block, block in it], ext } }.
+const pictures = new Map();
+// Card item -> what its id stands for: the turns of a chat are kept, so an id let go (MAX_PICTURES, or
+// one never given out by this run of the bridge) is given out again when the chat is next sent.
+const pictureSource = new WeakMap();
 const claudeTempDir = () => pictureRules.claudeTemp(os.tmpdir(), process.env.CLAUDE_CODE_TMPDIR);
-function pictureId(file, cwd, sessionId) {
-  const { roots, scratch } = pictureRules.pictureRoots(String(file), cwd, sessionId, claudeTempDir());
-  if (!roots.length) return '';
-  const where = path.resolve(String(file));
-  const id = crypto.createHash('sha1').update(where).digest('hex').slice(0, 16);
-  const had = pictures.get(id);
+// An id, not a secret: SHA-256 only so that no weak hash is in use anywhere.
+const sha16 = (t) => crypto.createHash('sha256').update(t).digest('hex').slice(0, 16);
+function keepPicture(id, rec) {
   pictures.delete(id); // newest last
-  pictures.set(id, { file: where, roots: [...new Set([...(had ? had.roots : []), ...roots])], scratch: [...new Set([...(had ? had.scratch : []), ...scratch])] });
+  pictures.set(id, rec);
   while (pictures.size > MAX_PICTURES) pictures.delete(pictures.keys().next().value);
+}
+/** A card's item for a picture: [id] is '' when it can't be shown. */
+function pictureItem(text, id) {
+  const item = { text, image: id };
+  if (id) pictureSource.set(item, pictures.get(id));
+  return item;
+}
+// A file a card names, in the session [sessionId] working in [cwd], whose transcript is [transcript].
+function pictureId(file, cwd, sessionId, transcript) {
+  const projects = transcript ? path.dirname(path.dirname(transcript)) : PROJECTS_DIR;
+  const { file: where, roots, scratch, results } = pictureRules.pictureRoots(String(file), cwd, sessionId, claudeTempDir(), projects);
+  if (!roots.length) return '';
+  const id = sha16(where);
+  const had = pictures.get(id);
+  const add = (k, now) => [...new Set([...((had && had[k]) || []), ...now])];
+  keepPicture(id, { file: where, roots: add('roots', roots), scratch: add('scratch', scratch), results: add('results', results) });
   return id;
 }
+// A picture inside a transcript entry: block [at] of entry [uuid] (and, for a tool's result, the block in it).
+function blobPictureId(transcript, uuid, at, b) {
+  const src = b && b.source;
+  const ext = src && src.type === 'base64' && typeof src.data === 'string' && src.data ? pictureRules.pastedExt(src.media_type) : '';
+  if (!ext) return '';
+  const id = sha16('blob\0' + uuid + '\0' + at.join('.'));
+  keepPicture(id, { blob: { transcript, uuid, at, ext } });
+  return id;
+}
+// What changes when the picture does: the file's change time ("b" for one in a transcript, which
+// doesn't change). The watch keeps pictures by id and this, so a file made again under the same name
+// is fetched again.
+function pictureVersion(rec) {
+  if (!rec) return '';
+  if (rec.blob) return 'b';
+  try { return String(Math.round(fs.statSync(rec.file).mtimeMs)); } catch { return ''; }
+}
+/** [card] as sent to the watch: each picture with its version (its id given out again if it was let go). */
+function pictureVersions(card) {
+  if (!card || !Array.isArray(card.items) || !card.items.some((x) => x && x.image)) return card;
+  return {
+    ...card,
+    items: card.items.map((x) => {
+      if (!x || !x.image) return x;
+      let rec = pictures.get(x.image);
+      if (!rec && pictureSource.get(x)) { rec = pictureSource.get(x); keepPicture(x.image, rec); }
+      return { ...x, v: pictureVersion(rec) };
+    }),
+  };
+}
+const logPicture = (id, why) => console.log(`[${new Date().toISOString()}] picture ${id}: ${why}`);
 
 async function picture(id) {
   const hit = pictures.get(id);
   if (!hit) throw httpError(404, 'Open the chat again to load this picture');
-  if (process.platform !== 'win32') throw httpError(501, 'Pictures need the bridge to run on Windows');
+  try {
+    return hit.blob ? await blobPicture(id, hit.blob) : await filePicture(id, hit);
+  } catch (e) {
+    if (e && e.status !== 403) logPicture(id, (e && e.message) || String(e));
+    throw e;
+  }
+}
+
+async function filePicture(id, hit) {
   let file;
   try { file = fs.realpathSync(hit.file); } catch { throw httpError(404, 'The file is gone'); }
   const real = (r) => { try { return fs.realpathSync(r); } catch { return ''; } };
-  // A scratchpad also has to be really inside Claude Code's temp folder: a link in place of one of its
-  // folders, leading elsewhere, does not make that place a scratchpad.
+  // A scratchpad also has to be really inside Claude Code's temp folder, and a tool-results folder
+  // inside the projects folder its path names: a link in place of one of their folders, leading
+  // elsewhere, does not make that place one of them.
   const tmpReal = hit.scratch.length ? real(claudeTempDir()) : '';
-  const allowed = (r) => real(r) && inside(real(r), file) && (!hit.scratch.includes(r) || (tmpReal && inside(tmpReal, real(r))));
+  const allowed = (r) => {
+    const rr = real(r);
+    if (!rr || !inside(rr, file)) return false;
+    if (hit.scratch.includes(r)) return !!tmpReal && inside(tmpReal, rr);
+    if ((hit.results || []).includes(r)) { const pr = real(path.dirname(path.dirname(path.dirname(r)))); return !!pr && inside(pr, rr); }
+    return true;
+  };
   if (!hit.roots.some(allowed)) throw httpError(403, "That picture is outside the chat's folder");
   let st;
   try { st = fs.statSync(file); } catch { throw httpError(404, 'The file is gone'); }
-  const out = path.join(THUMB_DIR, id + '-' + Math.round(st.mtimeMs) + '.jpg');
-  if (!fs.existsSync(out)) {
-    fs.mkdirSync(THUMB_DIR, { recursive: true });
-    // Made by the bridge's one background shell (see shellAsk), into a file of its own first: a
-    // half-written picture is never taken for a finished one.
-    const b64 = (t) => Buffer.from(t, 'utf8').toString('base64');
-    const part = out + '.part';
-    const r = await shellAsk(['thumb', b64(file), b64(part), String(THUMB_PX)].join('\t'), 20_000);
-    if (r !== 'ok' || !fs.existsSync(part)) throw httpError(500, "Couldn't read the picture");
-    fs.renameSync(part, out);
-  }
-  return { data: fs.readFileSync(out).toString('base64') };
+  const out = path.join(THUMB_DIR, pictureRules.thumbName(id, Math.round(st.mtimeMs), THUMB_PX));
+  if (fs.existsSync(out)) return { data: fs.readFileSync(out).toString('base64'), type: 'image/jpeg' };
+  if (!st.size) throw httpError(422, 'The picture file is empty');
+  const head = readBytes(file, 0, 16);
+  const tail = readBytes(file, Math.max(0, st.size - 65536), Math.min(st.size, 65536));
+  if (pictureRules.cutShort(head, tail)) throw httpError(422, 'The picture file is cut short');
+  return smallCopy(out, file, st.size);
 }
 
+async function blobPicture(id, blob) {
+  const out = path.join(THUMB_DIR, pictureRules.thumbName(id, 'b', THUMB_PX));
+  if (fs.existsSync(out)) return { data: fs.readFileSync(out).toString('base64'), type: 'image/jpeg' };
+  let entry = null;
+  try { entry = await entryOf(blob.transcript, blob.uuid); } catch {}
+  const content = entry && entry.message && entry.message.content;
+  let b = Array.isArray(content) ? content[blob.at[0]] : null;
+  if (blob.at.length > 1) b = b && Array.isArray(b.content) ? b.content[blob.at[1]] : null;
+  const data = b && b.source && typeof b.source.data === 'string' ? Buffer.from(b.source.data, 'base64') : null;
+  if (!data || !data.length) throw httpError(404, 'The picture is no longer in the chat');
+  if (pictureRules.cutShort(data.subarray(0, 16), data.subarray(-65536))) throw httpError(422, 'The picture is cut short');
+  fs.mkdirSync(THUMB_DIR, { recursive: true });
+  const src = path.join(THUMB_DIR, `${id}-src.${blob.ext}`);
+  await fs.promises.writeFile(src, data);
+  try { return await smallCopy(out, src, data.length); } finally { fs.promises.unlink(src).catch(() => {}); }
+}
+
+// The small copy of picture file [src] ([size] bytes), kept as [out]; or, where none can be made, the
+// picture as it is (raw), for the watch to make small.
+async function smallCopy(out, src, size) {
+  const tool = await pictureTool();
+  if (tool !== 'raw') {
+    fs.mkdirSync(THUMB_DIR, { recursive: true });
+    // Into a file of its own first: a half-written picture is never taken for a finished one.
+    const part = out + '.part';
+    const why = tool === 'shell' ? await shellThumb(src, part) : await magickThumb(tool, src, part);
+    if (!why && fs.existsSync(part)) {
+      fs.renameSync(part, out);
+      return { data: fs.readFileSync(out).toString('base64'), type: 'image/jpeg' };
+    }
+    fs.promises.unlink(part).catch(() => {});
+    logPicture(path.basename(out).slice(0, 16), `${tool === 'shell' ? 'PowerShell' : tool}: ${why || 'no picture made'}`);
+    if (tool === 'shell') throw httpError(500, "Windows couldn't read the picture");
+    // ImageMagick couldn't (a format it has no support for): as it is, below.
+  }
+  if (size > RAW_MAX) {
+    throw httpError(413, `Too big to send as it is (${(size / 1048576).toFixed(1)} MB): a bridge on Windows, or ImageMagick on this computer, makes pictures small first`);
+  }
+  return { data: (await fs.promises.readFile(src)).toString('base64'), type: pictureRules.typeOf(src), raw: true };
+}
+
+// How small copies are made: "shell" (Windows), the ImageMagick command found elsewhere, or "raw"
+// (none: the picture goes as it is). CUFF_PICTURE_TOOL=raw makes it raw anywhere (the tests).
+let magickFound = null;
+function pictureTool() {
+  if (process.env.CUFF_PICTURE_TOOL === 'raw') return Promise.resolve('raw');
+  if (process.platform === 'win32') return Promise.resolve('shell');
+  if (!magickFound) {
+    magickFound = new Promise((resolve) => {
+      const look = (bins) => {
+        if (!bins.length) { resolve(''); return; }
+        execFile(bins[0], ['-version'], { timeout: 5000, windowsHide: true }, (err, out) => (!err && /ImageMagick/.test(String(out)) ? resolve(bins[0]) : look(bins.slice(1))));
+      };
+      look(['magick', 'convert']);
+    });
+  }
+  return magickFound.then((m) => m || 'raw');
+}
+
+// ImageMagick: the first frame, turned upright, at most THUMB_PX across, on white. '' when it worked.
+const magickThumb = (bin, src, part) => new Promise((resolve) => {
+  execFile(bin, [src + '[0]', '-auto-orient', '-thumbnail', `${THUMB_PX}x${THUMB_PX}>`, '-background', 'white', '-alpha', 'remove', '-alpha', 'off', '-quality', '85', 'jpg:' + part],
+    { timeout: 20_000, windowsHide: true },
+    (err, _out, stderr) => resolve(err ? String(stderr || err.message).trim().split('\n')[0] || 'failed' : ''));
+});
+
+// The bridge's background shell (see shellAsk and SHELL_PS); '' when it worked, else why not.
+async function shellThumb(src, part) {
+  const b64 = (t) => Buffer.from(t, 'utf8').toString('base64');
+  const r = await shellAsk(['thumb', b64(src), b64(part), String(THUMB_PX), String(THUMB_MIN)].join('\t'), 20_000);
+  if (r === 'ok') return '';
+  return r ? r.replace(/^error\s*/, '') || 'failed' : 'no answer';
+}
+
+// The entry [uuid] of transcript [file], found by reading it from its end (the pictures asked for are
+// mostly recent ones), a few MB at a time and without holding up the bridge's other work.
+async function entryOf(file, uuid) {
+  const needle = Buffer.from(`"uuid":"${uuid}"`);
+  const fh = await fs.promises.open(file, 'r');
+  try {
+    const size = (await fh.stat()).size;
+    const read = async (from, len) => { const buf = Buffer.alloc(len); const { bytesRead } = await fh.read(buf, 0, len, from); return buf.subarray(0, bytesRead); };
+    const STEP = 4 * 1024 * 1024;
+    let hit = -1;
+    for (let end = size; end > 0 && hit < 0;) {
+      const from = Math.max(0, end - STEP);
+      const buf = await read(from, Math.min(size, end + needle.length) - from);
+      const at = buf.lastIndexOf(needle);
+      if (at >= 0) hit = from + at;
+      end = from;
+    }
+    if (hit < 0) return null;
+    let start = hit;
+    while (start > 0) {
+      const from = Math.max(0, start - STEP);
+      const nl = (await read(from, start - from)).lastIndexOf(10);
+      if (nl >= 0) { start = from + nl + 1; break; }
+      start = from;
+    }
+    let stop = hit;
+    while (stop < size) {
+      const buf = await read(stop, Math.min(STEP, size - stop));
+      const nl = buf.indexOf(10);
+      if (nl >= 0) { stop += nl; break; }
+      stop += buf.length;
+      if (!buf.length) break;
+    }
+    return JSON.parse((await read(start, stop - start)).toString('utf8'));
+  } finally {
+    await fh.close();
+  }
+}
+
+// Small copies drawn an older way, or made more than THUMB_DAYS ago, are cleared away at the start
+// (in the background: nothing waits on it).
+function clearOldThumbs() {
+  fs.promises.readdir(THUMB_DIR).then(async (names) => {
+    const now = Date.now();
+    for (const n of names) {
+      const p = path.join(THUMB_DIR, n);
+      try {
+        const st = await fs.promises.stat(p);
+        if (st.isFile() && pictureRules.staleThumb(n, st.mtimeMs, now, THUMB_DAYS * 86_400_000)) await fs.promises.unlink(p);
+      } catch {}
+    }
+  }).catch(() => {});
+}
+setImmediate(clearOldThumbs);
+
 // What the bridge's background shell runs (see shellAsk): it answers each line it is sent, either
-// who is at the computer (an empty line) or a small copy of a picture (thumb, source, target, size;
-// the paths as base64, so any letter in a file name survives the pipe).
+// who is at the computer (an empty line) or a small copy of a picture (thumb, source, target, size,
+// least short side; the paths as base64, so any letter in a file name survives the pipe), answered
+// with "ok" or "error <why>".
 const SHELL_PS = `
 Add-Type @'
 using System; using System.Runtime.InteropServices;
@@ -923,22 +1153,64 @@ public static class CwScreen {
 '@
 Add-Type -AssemblyName System.Drawing
 function Text64($t) { [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($t)) }
-function Thumb($src, $out, $px) {
-  $i = [System.Drawing.Image]::FromFile($src)
+$script:wic = $false
+# The picture in file $src as a GDI+ image, and its EXIF orientation (1 when it has none). What GDI+
+# can't open (WebP) goes through WIC, Windows' imaging component, which has the codecs Windows has.
+function Open-Picture($src) {
+  $bytes = [IO.File]::ReadAllBytes($src)
   try {
-    $s = [Math]::Min(1, $px / [Math]::Max($i.Width, $i.Height)); $w = [Math]::Max(1, [int]($i.Width * $s)); $h = [Math]::Max(1, [int]($i.Height * $s))
-    $b = New-Object System.Drawing.Bitmap $w, $h
+    $i = [System.Drawing.Image]::FromStream((New-Object IO.MemoryStream(, $bytes)), $true, $true)
+    $o = 1
+    if ($i.PropertyIdList -contains 0x0112) { $o = [int][BitConverter]::ToUInt16($i.GetPropertyItem(0x0112).Value, 0) }
+    return @($i, $o)
+  } catch {}
+  if (-not $script:wic) { Add-Type -AssemblyName PresentationCore, WindowsBase; $script:wic = $true }
+  $d = [System.Windows.Media.Imaging.BitmapDecoder]::Create((New-Object IO.MemoryStream(, $bytes)), [System.Windows.Media.Imaging.BitmapCreateOptions]::IgnoreColorProfile, [System.Windows.Media.Imaging.BitmapCacheOption]::OnLoad)
+  $f = $d.Frames[0]
+  $o = 1
+  foreach ($q in @('System.Photo.Orientation', '/ifd/{ushort=274}', '/app1/ifd/{ushort=274}')) {
+    try { $v = $f.Metadata.GetQuery($q); if ($v) { $o = [int]$v; break } } catch {}
+  }
+  $e = New-Object System.Windows.Media.Imaging.PngBitmapEncoder
+  $e.Frames.Add([System.Windows.Media.Imaging.BitmapFrame]::Create($f))
+  $png = New-Object IO.MemoryStream
+  $e.Save($png); $png.Position = 0
+  return @([System.Drawing.Image]::FromStream($png), $o)
+}
+function Thumb($src, $out, $px, $min) {
+  $p = Open-Picture $src; $i = $p[0]; $o = $p[1]
+  try {
+    # Turned the way the camera says is up.
+    $turn = @{ 2 = 'RotateNoneFlipX'; 3 = 'Rotate180FlipNone'; 4 = 'Rotate180FlipX'; 5 = 'Rotate90FlipX'; 6 = 'Rotate90FlipNone'; 7 = 'Rotate270FlipX'; 8 = 'Rotate270FlipNone' }[$o]
+    if ($turn) { $i.RotateFlip([System.Drawing.RotateFlipType]$turn) }
+    $W = [double]$i.Width; $H = [double]$i.Height
+    # 1.0, not 1: with an integer first, PowerShell picks Math.Min(int, int) and the scale rounds to 0 (a 1x1 picture).
+    $s = [Math]::Min(1.0, $px / [Math]::Max($W, $H))
+    # A long thin picture keeps a short side of $min pixels at least; its long side is then cut to $px, about its middle.
+    if ([Math]::Min($W, $H) * $s -lt $min) { $s = $min / [Math]::Min($W, $H) }
+    $cw = [Math]::Min($W, $px / $s); $ch = [Math]::Min($H, $px / $s)
+    $w = [Math]::Max(1, [int][Math]::Round($cw * $s)); $h = [Math]::Max(1, [int][Math]::Round($ch * $s))
+    $b = New-Object System.Drawing.Bitmap($w, $h, [System.Drawing.Imaging.PixelFormat]::Format24bppRgb)
+    $g = [System.Drawing.Graphics]::FromImage($b)
+    $ia = New-Object System.Drawing.Imaging.ImageAttributes
     try {
-      $g = [System.Drawing.Graphics]::FromImage($b); $g.Clear([System.Drawing.Color]::Black)
-      $g.InterpolationMode = 'HighQualityBicubic'; $g.DrawImage($i, 0, 0, $w, $h); $g.Dispose()
-      $b.Save($out, [System.Drawing.Imaging.ImageFormat]::Jpeg)
-    } finally { $b.Dispose() }
+      # White under what is see-through: a dark drawing on a clear background stays readable.
+      $g.Clear([System.Drawing.Color]::White)
+      $g.InterpolationMode = 'HighQualityBicubic'; $g.PixelOffsetMode = 'HighQuality'; $g.CompositingQuality = 'HighQuality'
+      # The edges are blended with the picture's own pixels, not with the black beyond them.
+      $ia.SetWrapMode([System.Drawing.Drawing2D.WrapMode]::TileFlipXY)
+      $g.DrawImage($i, (New-Object System.Drawing.Rectangle(0, 0, $w, $h)), [single](($W - $cw) / 2), [single](($H - $ch) / 2), [single]$cw, [single]$ch, [System.Drawing.GraphicsUnit]::Pixel, $ia)
+      $jpeg = [System.Drawing.Imaging.ImageCodecInfo]::GetImageEncoders() | Where-Object { $_.MimeType -eq 'image/jpeg' }
+      $q = New-Object System.Drawing.Imaging.EncoderParameters(1)
+      $q.Param[0] = New-Object System.Drawing.Imaging.EncoderParameter([System.Drawing.Imaging.Encoder]::Quality, [long]85)
+      $b.Save($out, $jpeg, $q)
+    } finally { $ia.Dispose(); $g.Dispose(); $b.Dispose() }
   } finally { $i.Dispose() }
 }
 while ($null -ne ($line = [Console]::In.ReadLine())) {
   $a = $line.Split([char]9)
   if ($a[0] -eq 'thumb') {
-    try { Thumb (Text64 $a[1]) (Text64 $a[2]) ([double]$a[3]); $r = 'ok' } catch { $r = 'error' }
+    try { Thumb (Text64 $a[1]) (Text64 $a[2]) ([double]$a[3]) ([double]$a[4]); $r = 'ok' } catch { $r = 'error ' + ($_.Exception.Message -replace '\\s+', ' ') }
   } else {
     $l = New-Object CwScreen+LII; $l.cbSize = 8; [void][CwScreen]::GetLastInputInfo([ref]$l)
     $idle = [uint32]([Environment]::TickCount -band 0xFFFFFFFF) - $l.dwTime
@@ -1027,14 +1299,14 @@ function readBytes(file, start, len) {
 
 // The turns in a run of transcript lines. Most lines of a long session are tool output and
 // harness records, some of them huge: only the ones that can hold a turn are parsed.
-function linesToTurns(lines) {
+function linesToTurns(lines, file) {
   const out = [];
   for (const l of lines) {
     if (!l || !(l.includes('"type":"user"') || l.includes('"type":"assistant"') || l.includes('queued_command'))) continue;
     let e;
     try { e = JSON.parse(l); } catch { continue; }
     const time = Date.parse(e.timestamp || '') || 0;
-    for (const t of turnsOf(e)) out.push({ ...t, time });
+    for (const t of turnsOf(e, undefined, file)) out.push({ ...t, time });
   }
   return out;
 }
@@ -1050,7 +1322,7 @@ function mergeTurns(turns) {
     let last = out[out.length - 1];
     if (t.role === 'user') planAt = null; // an earlier turn keeps its list as it stood
     if (!t.card) {
-      out.push({ role: t.role, label: t.label || '', time: t.time, parts: [t.text], cards: [] });
+      out.push({ role: t.role, label: t.label || '', time: t.time, parts: [t.text], cards: t.cards ? [...t.cards] : [] });
       continue;
     }
     const joins = last && t.role === 'assistant' && !t.label && last.role === 'assistant' && !last.label;
@@ -1079,6 +1351,14 @@ function mergeTurns(turns) {
       }
       if (c.kind !== 'next') continue;
     }
+    // Pictures a tool handed Claude one after another (a run of screenshots) make one card, of the
+    // newest few; its text says how many there were. A new card: the cached turns stay as they are.
+    const prev = last.cards[last.cards.length - 1];
+    if (c.kind === 'seen' && prev && prev.kind === 'seen') {
+      const count = (prev.count || prev.items.length) + c.items.length;
+      last.cards[last.cards.length - 1] = { ...prev, items: [...prev.items, ...c.items].slice(-6), count, text: count > 6 ? `${count} pictures` : '' };
+      continue;
+    }
     last.cards.push(c);
   }
   // A message whose only card was the task list, now shown further on, is left empty.
@@ -1100,7 +1380,7 @@ function sessionTurns(file, n) {
       const buf = readBytes(file, c.size, size - c.size);
       const end = buf.lastIndexOf(10) + 1; // a line still being written waits for the next read
       if (end > 0) {
-        c.turns.push(...linesToTurns(buf.toString('utf8', 0, end).split('\n')));
+        c.turns.push(...linesToTurns(buf.toString('utf8', 0, end).split('\n'), file));
         c.size += end;
       }
     }
@@ -1128,7 +1408,7 @@ function sessionTurns(file, n) {
     end = from;
     if (from > 0 && cut === 0) { carry = buf; continue; }
     carry = buf.subarray(0, cut);
-    blocks.unshift(linesToTurns(buf.toString('utf8', cut).split('\n')));
+    blocks.unshift(linesToTurns(buf.toString('utf8', cut).split('\n'), file));
     count = mergeTurns(blocks.flat()).length;
   }
   const turns = blocks.flat();
@@ -1165,7 +1445,7 @@ function listMessages(projectId, sessionId, n, agent) {
       text = '…\n\n' + kept;
     }
     if (text.length > max + 4) text = text.slice(0, max) + '…';
-    return { role: m.role, label: m.label, time: m.time || 0, text, cards: m.cards || [] };
+    return { role: m.role, label: m.label, time: m.time || 0, text, cards: (m.cards || []).map(pictureVersions) };
   });
 }
 
