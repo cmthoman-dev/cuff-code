@@ -894,7 +894,9 @@ async function picture(id) {
   if (!hit.roots.some(allowed)) throw httpError(403, "That picture is outside the chat's folder");
   let st;
   try { st = fs.statSync(file); } catch { throw httpError(404, 'The file is gone'); }
-  const out = path.join(THUMB_DIR, id + '-' + Math.round(st.mtimeMs) + '.jpg');
+  // The size is in the name, so a copy made at another size (or by the bridge before 1x1 copies were
+  // fixed, whose names had no size) is never served again.
+  const out = path.join(THUMB_DIR, id + '-' + Math.round(st.mtimeMs) + '-' + THUMB_PX + '.jpg');
   if (!fs.existsSync(out)) {
     fs.mkdirSync(THUMB_DIR, { recursive: true });
     // Made by the bridge's one background shell (see shellAsk), into a file of its own first: a
@@ -926,7 +928,8 @@ function Text64($t) { [Text.Encoding]::UTF8.GetString([Convert]::FromBase64Strin
 function Thumb($src, $out, $px) {
   $i = [System.Drawing.Image]::FromFile($src)
   try {
-    $s = [Math]::Min(1, $px / [Math]::Max($i.Width, $i.Height)); $w = [Math]::Max(1, [int]($i.Width * $s)); $h = [Math]::Max(1, [int]($i.Height * $s))
+    # 1.0, not 1: with an integer first, PowerShell picks Math.Min(int, int) and the scale rounds to 0 (a 1x1 picture).
+    $s = [Math]::Min(1.0, [double]$px / [Math]::Max($i.Width, $i.Height)); $w = [Math]::Max(1, [int]($i.Width * $s)); $h = [Math]::Max(1, [int]($i.Height * $s))
     $b = New-Object System.Drawing.Bitmap $w, $h
     try {
       $g = [System.Drawing.Graphics]::FromImage($b); $g.Clear([System.Drawing.Color]::Black)

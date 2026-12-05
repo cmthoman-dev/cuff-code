@@ -561,7 +561,7 @@ All under `%USERPROFILE%\.cuffcode\` (`~/.cuffcode/`):
 | `usage.json` | The last usage reading of each account: the week, the five-hour window and the Fable-only week, where its plan has them. |
 | `logins.json` | Which account each login folder's token belongs to (keyed by a hash of the token; no tokens). The desktop app can swap `~/.claude`'s token on an account switch while `claude auth status` still names the old account, so the bridge asks the token itself. |
 | `cloud-sent.jsonl` | What the watch sent to coordinators and threads, for the project chat. A send goes one way only, a single queued message to the coordinator session; the chat read back from that session holds the same message with the bridge's header, so `chat-lines.js` strips the header (and drops the bridge's "The watch is asking" requests to the Watch relay thread) and the watch shows the message once. |
-| `thumbs/` | Small JPEGs of pictures that file cards named. |
+| `thumbs/` | Small JPEGs of pictures that file cards named (at most 360 pixels on the longer side, the picture's shape kept), named by picture, the file's change time and that size. |
 
 ## What it serves
 
@@ -595,7 +595,7 @@ plugin's hook can tell the bridge from another program on the port before it sen
 | `GET`/`POST /api/model` | A session's model and effort. |
 | `GET /api/usage` | Weekly usage (of the chat's account) and a chat's context use, for the rings; also `fiveHour` and `fable` (the Fable models' own weekly limit), each -1 where the plan has none (or where the bridge could only read the weekly figure from a model turn). They come from one request to the usage endpoint with the CLI's own login. |
 | `GET /api/archived`, `POST /api/archive` | The watch's archive list. |
-| `GET /api/picture` | A small JPEG of a picture a file card named, only if the picture is an image (PNG, JPEG, GIF or BMP) inside the folder the session works in (for a session in a git worktree, also its repository) or inside that session's own scratchpad, the folder Claude Code keeps its temporary files in (`<temp folder>\claude\<16 hex digits>\<session id>\scratchpad`, where screenshots a session makes end up; `CLAUDE_CODE_TMPDIR` moves the temp folder): another image on the computer, another session's scratchpad or the rest of the temp folder is never served, nor one reached through a link that leads out of those folders. |
+| `GET /api/picture` | A small JPEG (at most 360 pixels on the longer side) of a picture a file card named, only if the picture is an image (PNG, JPEG, GIF or BMP) inside the folder the session works in (for a session in a git worktree, also its repository) or inside that session's own scratchpad, the folder Claude Code keeps its temporary files in (`<temp folder>\claude\<16 hex digits>\<session id>\scratchpad`, where screenshots a session makes end up; `CLAUDE_CODE_TMPDIR` moves the temp folder): another image on the computer, another session's scratchpad or the rest of the temp folder is never served, nor one reached through a link that leads out of those folders. |
 | `POST /api/voice`, `GET`/`POST /api/voices` | Starts the speech server; lists and picks voices, style and model. |
 | `POST`/`GET /api/speech` | Speech for a text, as Opus in pieces. |
 | `POST /api/transcribe`, `GET /api/transcribe/ready` | Dictation: audio streamed in, lines of JSON (live words, then the message) streamed out; whether the speech server is up (starting it if not). |

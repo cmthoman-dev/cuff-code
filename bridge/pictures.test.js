@@ -70,6 +70,27 @@ test('the work folder still counts, with a worktree\'s repository, and never a w
 const BRIDGE = path.join(__dirname, 'bridge.js');
 const TOKEN = 'test-token-0123456789abcdef';
 const PNG = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==', 'base64');
+// A 24-bit BMP of [w] x [h], red on the left half and blue on the right.
+function bmp(w, h) {
+  const row = Math.ceil((w * 3) / 4) * 4;
+  const b = Buffer.alloc(54 + row * h);
+  b.write('BM', 0); b.writeUInt32LE(b.length, 2); b.writeUInt32LE(54, 10);
+  b.writeUInt32LE(40, 14); b.writeInt32LE(w, 18); b.writeInt32LE(h, 22); b.writeUInt16LE(1, 26); b.writeUInt16LE(24, 28);
+  b.writeUInt32LE(row * h, 34);
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) { const at = 54 + y * row + x * 3; if (x < w / 2) b[at + 2] = 220; else b[at] = 220; }
+  return b;
+}
+// The width and height a JPEG's frame header gives, or null.
+function jpegSize(b) {
+  if (b[0] !== 0xff || b[1] !== 0xd8) return null;
+  for (let at = 2; at + 9 < b.length;) {
+    if (b[at] !== 0xff) return null;
+    const marker = b[at + 1];
+    if (marker >= 0xc0 && marker <= 0xcf && ![0xc4, 0xc8, 0xcc].includes(marker)) return { w: b.readUInt16BE(at + 7), h: b.readUInt16BE(at + 5) };
+    at += 2 + b.readUInt16BE(at + 2);
+  }
+  return null;
+}
 const freePort = () => new Promise((resolve) => { const s = net.createServer(); s.listen(0, '127.0.0.1', () => { const p = s.address().port; s.close(() => resolve(p)); }); });
 const get = (port, url) => new Promise((resolve, reject) => {
   http.get({ host: '127.0.0.1', port, path: url, headers: { Authorization: 'Bearer ' + TOKEN } }, (res) => {
@@ -89,13 +110,14 @@ test('a bridge serves a picture from the session\'s own scratchpad and from nowh
   const work = path.join(root, 'work');
   for (const d of [mine, others, tasks, outside, work, 'cfg/projects/p', 'state', 'desktop'].map((d) => (path.isAbsolute(d) ? d : path.join(root, d)))) fs.mkdirSync(d, { recursive: true });
   fs.writeFileSync(path.join(mine, 'shot.png'), PNG);
+  fs.writeFileSync(path.join(mine, 'big.bmp'), bmp(800, 600));
   fs.writeFileSync(path.join(others, 'shot.png'), PNG);
   fs.writeFileSync(path.join(tasks, 'shot.png'), PNG);
   fs.writeFileSync(path.join(outside, 'secret.png'), PNG);
   // A link inside the scratchpad that leads out of it (skipped where links can't be made).
   let linked = false;
   try { fs.symlinkSync(outside, path.join(mine, 'link'), 'junction'); linked = true; } catch {}
-  const files = [path.join(mine, 'shot.png'), path.join(others, 'shot.png'), path.join(tasks, 'shot.png'), path.join(outside, 'secret.png'), path.join(mine, 'link', 'secret.png')];
+  const files = [path.join(mine, 'shot.png'), path.join(others, 'shot.png'), path.join(tasks, 'shot.png'), path.join(outside, 'secret.png'), path.join(mine, 'link', 'secret.png'), path.join(mine, 'big.bmp')];
   const own = Object.fromEntries(Object.entries(process.env).filter(([k]) => !/^CUFF_|^CLAUDE_CODE_TMPDIR$/.test(k)));
   const proc = spawn(process.execPath, [BRIDGE], { stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true, env: {
     ...own, CUFF_CLAUDE_BIN: process.execPath, CLAUDE_CONFIG_DIR: path.join(root, 'cfg'), CUFF_STATE_DIR: path.join(root, 'state'),
@@ -125,6 +147,16 @@ test('a bridge serves a picture from the session\'s own scratchpad and from nowh
       const ok = await get(port, '/api/picture?id=' + ids[0]);
       assert.strictEqual(ok.status, 200);
       assert.ok(ok.json.data.length > 100);
+      // A bigger picture is made small for the watch, keeping its shape: 360 across, not a 1x1 dot
+      // (which the watch stretched into a dark box).
+      const st = fs.statSync(path.join(mine, 'big.bmp'));
+      // A copy left by an older bridge, under the name it used then, is not served again.
+      fs.mkdirSync(path.join(root, 'state', 'thumbs'), { recursive: true });
+      fs.writeFileSync(path.join(root, 'state', 'thumbs', ids[5] + '-' + Math.round(st.mtimeMs) + '.jpg'), 'stale');
+      const big = await get(port, '/api/picture?id=' + ids[5]);
+      assert.strictEqual(big.status, 200, JSON.stringify(big.json));
+      const jpg = Buffer.from(big.json.data, 'base64');
+      assert.deepStrictEqual(jpegSize(jpg), { w: 360, h: 270 });
       // The link in the scratchpad is a name inside it, so it gets an id; reading it is refused, as it leads out.
       if (linked) {
         assert.ok(ids[4]);
