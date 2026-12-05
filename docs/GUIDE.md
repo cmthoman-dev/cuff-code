@@ -201,8 +201,16 @@ chat's pages you are on.
 
 <img src="guide/annotated/chat-file.png" width="340" alt="A file card with a picture">
 
-1. **File**: files Claude sent you. A picture (PNG, JPEG, GIF or BMP) shows in the card, made
-   small by your computer for the watch.
+1. **File**: files Claude sent you. A picture (PNG, JPEG, GIF, BMP or WebP) shows in the card, made
+   small by your computer for the watch: as wide as the card, no taller than most of the screen, a
+   long thin one at least a finger's width high. A grey box says *Loading picture…* until it
+   arrives; when it can't be shown, the card has the file's name and why (the file is gone, cut
+   short, too big to send). Opening the chat again tries once more.
+
+Pictures you pasted into a message show under it in a **Picture** card. Pictures a tool handed
+Claude (a screenshot, an image file it read) show as a small **Claude looked at a picture** card:
+tap *Picture · tap to show* to see one. See [BRIDGE.md](BRIDGE.md#pictures) for which pictures the
+bridge serves.
 
 <img src="guide/annotated/chat-working.png" width="340" alt="A chat while Claude works">
 

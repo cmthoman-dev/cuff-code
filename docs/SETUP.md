@@ -261,7 +261,7 @@ and what has not:
 | The `cuff-code` plugin (starts the bridge, sends permission prompts, holds helper limits) | yes | its hooks are plain `sh` and Node.js, nothing Windows-only, so it should work: **untested** | the same: **untested** |
 | Notification-area icon | yes | no | no |
 | Dictation and the computer voice ([step 6](#6-optional-dictation-on-your-computer), [7](#7-optional-a-natural-voice-from-your-computer)) | yes | no: they use Windows Python and WSL | no: same |
-| Picture cards (thumbnails of files Claude names) | yes | no | no |
+| Pictures in chats ([BRIDGE.md](BRIDGE.md#pictures)) | yes | made small by ImageMagick if installed (`brew install imagemagick`), else sent as they are up to 1 MB and made small on the watch | the same (`sudo apt install imagemagick`); tested on Linux |
 | Allowing the phone in | Windows Firewall: allow Node.js on private networks when asked | allow `node` to accept incoming connections when asked | open the port to your own network if a firewall is on, for example `sudo ufw allow from 192.168.1.0/24 to any port 8477 proto tcp` (your network's range) |
 | Finding the computer's address | the setup page lists it (or `ipconfig`) | the setup page lists it (or `ipconfig getifaddr en0`) | the setup page lists it (or `hostname -I`) |
 
