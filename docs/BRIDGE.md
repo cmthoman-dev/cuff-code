@@ -283,18 +283,21 @@ conversation is the same transcript the watch reads. Needs Claude Code 2.1.332 o
 - **Working or not:** what `claude agents --json` reports (`busy` / `idle`), looked at every
   1.2 s during a turn and every 15 s otherwise. Turns started elsewhere (the phone, a helper
   agent's hand-back, a finished background task's notice) show as working too. The service also
-  says `busy` while a helper agent the chat started is open as a task, which is the right thing
-  while it works: the chat shows as working for as long as a helper is at work. But a helper that
-  hands in its report and stops with background work of its own still going (a Monitor it started
-  and left) stays open, and the service goes on saying `busy` (the notice says the agent "is
-  waiting on its own background work"): the report is in, the chat read as working until that
-  work ended or someone stopped it. So `busy` is checked against the transcript. It is taken as
-  stale, and the chat as idle, when the last turn is closed, nothing has been said for 45
-  seconds, no message was just sent, and no helper is at work: every helper the chat started
-  has reported (a hand-back, a task notice, or a stop) and none has been sent another message
-  since, and none has written to its own transcript in the last 45 seconds (a helper can resume
-  by itself). A helper still at work, an open turn or a message just said keeps it working. The
-  next turn (your message, a hand-back, a notice, a helper resuming) starts it again.
+  says `busy` while a helper agent the chat started in the background is open as a task: from its
+  start until it ends, and longer for a helper that hands in its report and stops with background
+  work of its own still going (a Monitor it started and left; the notice says the agent "is
+  waiting on its own background work"). That is the helper at work, not the chat: the turn that
+  started it has answered, and the session waits for your next message. Taken at its word, the
+  chat read as working until every helper was done, so its reply was not read aloud and what you
+  sent meanwhile was logged as "queued mid-turn". So `busy` is checked against the transcript. It
+  is taken as stale, and the chat as idle, when the last turn is closed, no message was just sent
+  (15 s for it to show up), and either Claude Code has written the entry that ends a turn
+  (`system` / `turn_duration`, after the last message, with no message queued after it) or
+  nothing has been said for 45 seconds. With that entry the turn is over at once, so the reply is
+  read aloud as soon as it is written, whatever the helpers are doing. An open turn or a message
+  just said keeps it working. The next turn (your message, a hand-back, a notice) starts it again,
+  and its reply is read aloud the same way. The helpers themselves show as working under Helpers
+  and in the chat's background jobs.
   Replies are read from the transcript, as for every chat, so `/api/wait` and `/api/push` work as
   before.
 - **Hand-backs and task notices:** a helper agent's final report (a "peer" user entry marked
@@ -349,7 +352,7 @@ the harness moved to the background, an agent launched asynchronously). It ends 
 `<task-notification>` for it arrives (`completed` is *done*; `failed`; `killed` is *stopped*), when
 an agent's hand-back arrives, or when a `TaskStop` for it succeeds; an agent that is sent a
 message (`SendMessage`) after that is running again, until it reports again. The same reading
-tells [working or not](#chats-as-background-sessions-remote-control) which helpers are still at work. A job with no report 12 hours
+tells the [helper limit](#the-cuff-code-plugin-and-its-hooks) which helpers are still at work. A job with no report 12 hours
 after it started shows as *lost*: its session was most likely cut off. Each job has its
 description (or the first line of its command), its kind, when it started and, from that, how long
 it has run or ran.

@@ -21,7 +21,7 @@ const path = require('path');
 const crypto = require('crypto');
 const http = require('http');
 const { spawn } = require('child_process');
-const { staleBusy } = require('./background.js');
+const { staleBusy, turnClosed } = require('./background.js');
 
 const BRIDGE = path.join(__dirname, 'bridge.js');
 const TOKEN = 'test-token-0123456789';
@@ -409,16 +409,33 @@ test('push: a reply written while a turn was open is still found by the next che
 
 test('staleBusy: busy by the service with nothing at work', () => {
   const now = 1_000_000;
-  const o = { open: false, said: now - 60_000, sentAt: 0, now, settleMs: 45_000, graceMs: 15_000, helpers: 0, helperWrote: Infinity, helperActiveMs: 45_000 };
-  assert.strictEqual(staleBusy(o), true, 'turn closed, quiet for a minute, no helper running: the service is holding a finished helper open');
+  const o = { open: false, ended: false, said: now - 60_000, sentAt: 0, now, settleMs: 45_000, graceMs: 15_000 };
+  assert.strictEqual(staleBusy(o), true, 'turn closed, quiet for a minute: the service is holding a helper open');
   assert.strictEqual(staleBusy({ ...o, open: true }), false, 'a turn is open (a hand-back, a tool call)');
-  assert.strictEqual(staleBusy({ ...o, said: now - 5_000 }), false, 'the reply was a moment ago');
+  assert.strictEqual(staleBusy({ ...o, said: now - 5_000 }), false, 'the reply was a moment ago, and its turn is not closed yet');
+  assert.strictEqual(staleBusy({ ...o, said: now - 2_000, ended: true }), true, 'the reply was a moment ago and Claude Code closed the turn: over at once');
+  assert.strictEqual(staleBusy({ ...o, open: true, ended: true }), false, 'an open turn is never over');
   assert.strictEqual(staleBusy({ ...o, sentAt: now - 3_000 }), false, 'a message was just typed in and is not in the transcript yet');
+  assert.strictEqual(staleBusy({ ...o, sentAt: now - 3_000, ended: true }), false, 'the same, after a closed turn');
   assert.strictEqual(staleBusy({ ...o, sentAt: now - 120_000 }), true, 'a message that left no trace for a long while');
   assert.strictEqual(staleBusy({ ...o, sentAt: o.said - 1000 }), true, 'a message already in the transcript, its turn over');
-  // A helper at work keeps the chat working, however quiet the chat itself is.
-  assert.strictEqual(staleBusy({ ...o, helpers: 1 }), false, 'a helper that has not reported');
-  assert.strictEqual(staleBusy({ ...o, helpers: 3 }), false, 'several of them');
-  assert.strictEqual(staleBusy({ ...o, helperWrote: 10_000 }), false, 'a helper that reported but is writing again (resumed on its own)');
-  assert.strictEqual(staleBusy({ ...o, helperWrote: 300_000 }), true, 'a helper that reported long ago and has been quiet since');
+});
+
+test('turnClosed: the turn_duration entry after the last message closes the turn, unless something was queued since', () => {
+  const lines = (...entries) => entries.map((e) => JSON.stringify(e));
+  const enqueue = { type: 'queue-operation', operation: 'enqueue', content: '<task-notification>…</task-notification>' };
+  const dequeue = { type: 'queue-operation', operation: 'dequeue' };
+  const remove = { type: 'queue-operation', operation: 'remove', content: '<task-notification>…</task-notification>' };
+  const bookkeeping = { type: 'data-flow-records' };
+  assert.strictEqual(turnClosed(lines(human('Hi.'), reply('Hello.'), turnEnded())), true);
+  assert.strictEqual(turnClosed(lines(human('Hi.'), reply('Hello.'), turnEnded(), bookkeeping, { type: 'pr-link' })), true, 'bookkeeping after it changes nothing');
+  assert.strictEqual(turnClosed(lines(human('Hi.'), reply('Hello.'))), false, 'answered, not closed yet');
+  assert.strictEqual(turnClosed(lines(reply('Hello.'), turnEnded(), human('And?'))), false, 'a new turn');
+  assert.strictEqual(turnClosed(lines(reply('Hello.'), turnEnded(), handBack())), false, 'a hand-back starts a turn');
+  assert.strictEqual(turnClosed(lines(reply('Hello.'), turnEnded(), enqueue)), false, 'a notice queued to start the next turn');
+  assert.strictEqual(turnClosed(lines(reply('Hello.'), turnEnded(), enqueue, remove)), true, 'and removed again');
+  assert.strictEqual(turnClosed(lines(enqueue, reply('Hello.'), dequeue, turnEnded())), true, 'one queued during the turn and taken');
+  assert.strictEqual(turnClosed(lines(reply('Hello.'), turnEnded(), { ...human('Side note.'), isSidechain: true })), true, "a helper's entries are not the chat's");
+  assert.strictEqual(turnClosed(lines(reply('Hello.'), turnEnded(), queuedHandBack())), false, 'a queued command');
+  assert.strictEqual(turnClosed([]), false);
 });
