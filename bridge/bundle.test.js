@@ -37,6 +37,15 @@ test('the bridge bundle holds what runs on the computer and nothing else, and is
   assert.throws(() => build({ root: ROOT, tag: 'v0.0.1' }), /not v/);
 });
 
+test('the bundle\'s gzip header is the same on every system: OS byte 3 (Unix), no time', () => {
+  const { bytes } = build({ root: ROOT });
+  assert.deepStrictEqual([...bytes.subarray(0, 4)], [0x1f, 0x8b, 8, 0], 'gzip, deflate, no flags (no name, no comment)');
+  assert.deepStrictEqual([...bytes.subarray(4, 8)], [0, 0, 0, 0], 'no modification time');
+  // zlib writes the OS byte of the system it runs on (10 on Windows, 3 on Linux and macOS): fixed, so they agree.
+  assert.strictEqual(bytes[9], 3);
+  assert.ok(zlib.gunzipSync(bytes).length > 0, 'still a gzip file that unpacks');
+});
+
 // --- the tar reader ---
 
 test('tar: files with long names and any size come back as they went in', () => {

@@ -24,6 +24,7 @@ const FILES = ['VERSION', 'LICENSE', 'NOTICE', 'install.ps1', 'install.sh', 'uni
 // Left out of the folders above: tests, local tool folders and what a machine makes while running.
 const SKIP_DIRS = new Set(['__pycache__', '.venv', 'venv', 'models', 'node_modules']);
 const SKIP_FILE = /(\.test\.js|\.pyc|\.log)$|^\.gitignore$|^test_[^/]*\.py$/;
+const GZIP_OS_UNIX = 3;
 
 function walk(dir, rel, out) {
   for (const name of fs.readdirSync(dir).sort()) {
@@ -68,10 +69,15 @@ function build({ root = ROOT, tag = '' } = {}) {
     mode: /\.sh$/.test(rel) ? 0o755 : 0o644,
   }));
   const gz = zlib.gzipSync(pack(entries, { mtime: 0 }), { level: 9 });
+  // The gzip header's OS byte (RFC 1952) says which system wrote the file: zlib puts in this one's (Windows,
+  // macOS and Linux differ), and nothing reads it. Fixed to 3 (Unix), so a rebuild on any system has the same
+  // header. The modification time in the header is 0 already. (The compressed bytes themselves come from the zlib
+  // in Node.js, so a rebuild to compare with a release uses the release's Node.js major version: 26.)
+  gz[9] = GZIP_OS_UNIX;
   return { name: 'bridge-bundle-v' + version + '.tar.gz', bytes: gz, files: entries.length };
 }
 
-module.exports = { collect, build };
+module.exports = { collect, build, GZIP_OS_UNIX };
 
 if (require.main === module) {
   const args = process.argv.slice(2);
