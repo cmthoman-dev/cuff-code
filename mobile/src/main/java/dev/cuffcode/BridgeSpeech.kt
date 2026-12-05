@@ -1,14 +1,12 @@
 package dev.cuffcode
 
+import android.content.Context
 import org.json.JSONObject
 import java.io.InputStream
 import java.io.OutputStream
-import java.net.HttpURLConnection
 import java.net.InetSocketAddress
 import java.net.Socket
 import java.net.URL
-import javax.net.ssl.SSLSocket
-import javax.net.ssl.SSLSocketFactory
 
 /**
  * Voice messages turned into text on the PC (the bridge's speech server: Whisper, on its graphics card or its CPU).
@@ -19,8 +17,8 @@ import javax.net.ssl.SSLSocketFactory
 object BridgeSpeech {
 
     /** The bridge's speech server is up (it starts on this call if it wasn't). */
-    fun ready(url: String, token: String): Boolean = try {
-        val conn = URL("$url/api/transcribe/ready").openConnection() as HttpURLConnection
+    fun ready(context: Context, url: String, token: String): Boolean = try {
+        val conn = Bridge.open(context, "$url/api/transcribe/ready")
         conn.connectTimeout = 3000
         conn.readTimeout = 3000
         conn.setRequestProperty("Authorization", "Bearer $token")
@@ -37,20 +35,14 @@ object BridgeSpeech {
      * Streams [audio] (from the watch, until it ends) to the bridge and each answer line to [line].
      * Returns when the bridge has sent its last line.
      */
-    fun stream(url: String, token: String, pause: Double, audio: InputStream, line: (String) -> Unit) {
+    fun stream(context: Context, url: String, token: String, pause: Double, audio: InputStream, line: (String) -> Unit) {
         val u = URL("$url/api/transcribe?pause=$pause")
         val https = u.protocol == "https"
         val port = if (u.port > 0) u.port else if (https) 443 else 80
         val raw = Socket().apply { tcpNoDelay = true; connect(InetSocketAddress(u.host, port), 5000) }
+        // Held to the bridge's pinned key, or checked the usual way, name included, before the token goes over it.
         val sock = if (https) {
-            (SSLSocketFactory.getDefault() as SSLSocketFactory).createSocket(raw, u.host, port, true).also { s ->
-                // A bare TLS socket checks the certificate but not whose it is: have it check the name
-                // too, as an https request does, before the token goes over it.
-                (s as? SSLSocket)?.let { tls ->
-                    tls.sslParameters = tls.sslParameters.apply { endpointIdentificationAlgorithm = "HTTPS" }
-                    tls.startHandshake()
-                }
-            }
+            try { BridgeTls.secureSocket(raw, u.host, port, Bridge.pinFor(context, url)) } catch (e: Exception) { raw.close(); throw e }
         } else raw
         // A message is five minutes at most and its text follows within a minute: a connection silent
         // for longer than that has died (the computer asleep, the network gone), and waiting on it

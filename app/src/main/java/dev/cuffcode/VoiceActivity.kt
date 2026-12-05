@@ -362,7 +362,7 @@ class VoiceActivity : ComponentActivity() {
     }
 
     /** The bridge (the PC whose speech server turns it into text), for the phone to relay to. */
-    private fun where(): String = Settings(this).let { JSONObject().put("url", it.url).put("token", it.token).put("pause", it.voicePause).toString() }
+    private fun where(): String = Settings(this).let { JSONObject().put("url", it.url).put("token", it.token).put("pin", it.pin).put("pause", it.voicePause).toString() }
 
     /** The phone to relay through, and whether it is nearby (Bluetooth) or only reached through the cloud. */
     private class Phone(val id: String, val nearby: Boolean)
@@ -508,14 +508,14 @@ class VoiceActivity : ComponentActivity() {
         try {
             val up = diag.timed("dserver") {
                 waitForServer {
-                    try { withContext(Dispatchers.IO) { DirectSpeech.ready(base, settings.token, probe) } }
+                    try { withContext(Dispatchers.IO) { DirectSpeech.ready(base, settings.token, settings.pin, probe) } }
                     catch (e: kotlinx.coroutines.CancellationException) { throw e }
                     catch (e: Exception) { throw DirectUnreachable(e.message ?: "no answer") }
                 }
             }
             if (!up) { pipe.discard(); throw NeedsFallback("the speech server isn't ready") }
             return withContext(Dispatchers.IO) {
-                val d = try { diag.timed("dopen") { DirectSpeech.open(base, settings.token, settings.voicePause.toDouble(), probe) } }
+                val d = try { diag.timed("dopen") { DirectSpeech.open(base, settings.token, settings.pin, settings.voicePause.toDouble(), probe) } }
                 catch (e: Exception) { throw DirectUnreachable(e.message ?: "the stream wouldn't open") }
                 openDirect = d.close
                 val link = answers(d.input, "The PC")
