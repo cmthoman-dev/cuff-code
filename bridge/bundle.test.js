@@ -17,7 +17,7 @@ const VERSION = fs.readFileSync(path.join(ROOT, 'VERSION'), 'utf8').trim();
 
 test('the bridge bundle holds what runs on the computer and nothing else, and is the same bytes every time', () => {
   const files = collect(ROOT);
-  for (const need of ['VERSION', 'bridge/bridge.js', 'bridge/start.js', 'bridge/update.js', 'bridge/tar.js', 'bridge/releases.js', 'bridge/version.js', 'hooks/hooks.json', '.claude-plugin/plugin.json', 'install.ps1', 'scripts/common.ps1', 'LICENSE']) {
+  for (const need of ['VERSION', 'bridge/bridge.js', 'bridge/start.js', 'bridge/update.js', 'bridge/tar.js', 'bridge/releases.js', 'bridge/version.js', 'bridge/release-keys.js', 'bridge/release-key.pub', 'hooks/hooks.json', '.claude-plugin/plugin.json', 'install.ps1', 'scripts/common.ps1', 'LICENSE']) {
     assert.ok(files.includes(need), need + ' is in the bundle');
   }
   assert.ok(!files.some((f) => /\.test\.js$/.test(f) || /(^|\/)test_/.test(f)), 'no tests');

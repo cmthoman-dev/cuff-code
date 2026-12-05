@@ -3,6 +3,15 @@
 // Claude Code projects and sessions to the Wear OS app, and runs prompts
 // through the local `claude` CLI. Run it on the machine where Claude Code lives.
 'use strict';
+// `node bridge/bridge.js --update | --check-update | --rollback` (with --version X.Y.Z, --no-restart,
+// --force, --root DIR) updates the bridge from a release (update.js) and exits. It starts no server, makes
+// no token and touches no state: it never meets the bridge that is running, which update.js restarts through
+// start.js --restart when it has switched versions.
+if (require.main === module && ['--update', '--check-update', '--rollback'].some((a) => process.argv.includes(a))) {
+  const rest = process.argv.slice(2).map((a) => (a === '--update' ? null : a === '--check-update' ? '--check' : a)).filter((a) => a !== null);
+  require('./update.js').main(rest).then((code) => process.exit(code));
+  return;
+}
 const http = require('http');
 const fs = require('fs');
 const path = require('path');

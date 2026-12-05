@@ -21,7 +21,7 @@ object VersionNotice {
     fun mismatch(app: String?, bridge: String?): String? {
         val mine = parse(app) ?: return null
         val theirs = parse(bridge)
-        val update = "Update the bridge with  node bridge/update.js  on the computer."
+        val update = "Update the bridge with  node bridge/bridge.js --update  on the computer."
         if (theirs == null) {
             return "This app is version $app. The bridge did not report a version, so it is an older release (versions are reported from 2.1.0 on). $update"
         }
