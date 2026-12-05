@@ -106,9 +106,12 @@ made). The bridge tells its own:
 
 - in its log's first line (`Cuff Code bridge 2.1.0 listening on ...`) and on the setup page's checklist;
 - as `version` in the answer of `GET /api/settings` (the token is needed, as for everything but
-  `/api/identity`), which the phone app reads when it pairs the watch. When the app's version is not the
+  `/api/identity`), with `channel`: `release` for a copy installed from a release bundle, `git` for a git
+  checkout. The phone app reads both when it pairs the watch. When the app's version is not the
   bridge's, it says so in one line under the pairing result (nothing stops working: the two just work best
-  at the same version). A bridge older than 2.1.0 reports none, which reads as older too.
+  at the same version), with advice that fits the channel: `bridge.js --update` for a release install,
+  `git pull` for a checkout, and nothing at all for a checkout that is ahead of the app (main's next version,
+  which has no apps yet). A bridge older than 2.1.0 reports neither, which reads as older too.
 
 **Updating from a release.** A release has a *bridge bundle* (`bridge-bundle-vX.Y.Z.tar.gz`: the bridge,
 the plugin and the installer scripts, without tests or apps), a `SHA256SUMS` file and its signature,
@@ -125,14 +128,28 @@ These options make `bridge.js` run the updater (`update.js`) and exit: no server
 in `~/.cuffcode` touched, so it never clashes with the bridge that is running, which it restarts at the end. (`node bridge/start.js --update`
 and `.\bridge\start.ps1 -Update` are aliases; `-Rollback`, `-Check` and `-Version 2.1.0` are the PowerShell
 spellings of the options; `node bridge/update.js` is the same thing run directly.) Other options: `--no-restart`
-(switch, but restart the bridge yourself), `--force` (do it though that version is the current one), `--root DIR`.
+(switch, but restart the bridge yourself; nothing is deleted then), `--force` (do it though that version is the
+current one), `--root DIR`, and `--switch-to-releases` (below).
 
 In order, it: asks GitHub for the release (no token or account is needed: the repository is public); downloads the bundle,
 `SHA256SUMS` and `SHA256SUMS.sig`; **checks the signature** (below), and stops there if it is missing or bad; checks the
 bundle's SHA-256 against the now-trusted `SHA256SUMS`; unpacks the bundle into a new folder; checks that the folder says it is
 the release's version; points `current` at it; and restarts the bridge with `start.js --restart`. Nothing is
-changed before the checks pass, and a version already unpacked is not touched. The version before stays for
-`--rollback` (running it again goes forward again); older ones are deleted.
+changed before the checks pass, and a version already unpacked is not touched.
+
+**The health check.** After the restart it asks the bridge's port (`CUFF_PORT`, or the one in `config.json`) for
+`/api/identity` for up to 15 seconds (`CUFF_UPDATE_HEALTH_SEC`), wants the proof that the bridge knows the token, and
+wants the bridge that answers to be the new version (the bridge notes which copy runs in `running.json` in its folder).
+If it does not come up, the update undoes itself: `current` and `previous` go back to what they were, the version
+before is restarted (and checked the same way), and the command says so and exits with 1. The new version stays
+unpacked for a look.
+
+**What is deleted, and when.** Only after a restart that the health check confirmed: then every version but the current
+one, the previous one (for `--rollback`; running it again goes forward again) and the one the running bridge was started
+from is deleted. So `--no-restart`, however often, never deletes the version that still runs. A folder is first renamed
+to `versions/.trash-*` and then deleted: if Windows keeps a file in it locked, what is left is that `.trash-*` folder (the
+next update deletes it), never half a version under its real name. `--force` over a version that is there renames the old
+folder aside the same way first, and refuses the version the bridge runs now.
 
 **Signatures.** The release workflow signs `SHA256SUMS` twice, with two different kinds of key, and the updater wants
 both: an **Ed25519** key (the established standard) and an **ML-DSA-65** key (NIST's *post-quantum* signature, FIPS 204,
@@ -145,11 +162,13 @@ committed in the repository and shipped inside every bundle; `SHA256SUMS.sig` ha
 `SHA256SUMS`:
 
 - the Ed25519 signature must always verify;
-- the ML-DSA signature must verify too, when the running Node.js can check it. That needs **Node.js 24.6.0 or later**
-  (the first release with ML-DSA in `crypto`; Node 18 to 22 do not have it). A release with no ML-DSA signature is refused
-  then;
+- the ML-DSA signature must verify too on **Node.js 24.6.0 or later** (the first release with ML-DSA in `crypto`; Node 18
+  to 22 do not have it). **The hybrid check is enforced there, and only there.** A release with no ML-DSA signature is
+  refused then, and so is any update when such a Node's ML-DSA fails to start (it is never quietly dropped);
 - on an older Node.js the ML-DSA signature cannot be checked, so the Ed25519 signature alone is accepted, and the updater
-  prints a warning that says to upgrade Node.js for the post-quantum check;
+  prints a warning that says to upgrade Node.js for the post-quantum check. But once an install has checked an ML-DSA
+  signature, it notes that (`<install folder>/pq-verified`) and from then on refuses to drop to Ed25519 alone: run the
+  update with a newer Node.js (or delete that file, if you mean to);
 - a signature that is present for a key this copy trusts and does not verify is always a refusal, of either kind;
 - there is no switch to skip any of it. An unsigned release, one signed by other keys, or one changed after signing is refused.
 
@@ -158,7 +177,9 @@ signatures by keys this copy does not know yet are ignored, and a release signed
 accepted by a copy that knows either ([the maintainer's steps](SETUP.md#the-signing-key-once)). A copy whose
 `release-key.pub` is still the placeholder (a clone from before the first keys were made) cannot verify anything and says
 so: update it with `git pull`, or unpack a bundle you have [checked by hand](SETUP.md#verifying-a-download). The build
-attestation is a further check by hand: it shows which commit and workflow built the files.
+attestation is a further check by hand: it shows which commit and workflow built the files. What the signatures do not
+protect against (being held back on an older signed release, a takeover of the maintainer's GitHub account):
+[SECURITY.md](../SECURITY.md#updates-what-the-signatures-protect-and-what-they-do-not).
 
 Where it keeps the versions (the *install folder*; the bridge's own folder `~/.cuffcode` with the token,
 settings and logs is never touched, and neither are your chats):
@@ -168,7 +189,17 @@ settings and logs is never touched, and neither are your chats):
 <install folder>/versions/2.0.2/    the one before, for --rollback
 <install folder>/current            a text file: "2.1.0"
 <install folder>/previous           a text file: "2.0.2"
+<install folder>/stt/               the dictation setup: the speech server's .venv and its models/ (install.ps1 -Dictation)
+<install folder>/start.js, start.ps1   launchers that start the version in use (a logon task points at start.ps1)
+<install folder>/switched-from      git checkouts moved over with --switch-to-releases
+<install folder>/pq-verified        an ML-DSA signature was checked here once: Ed25519 alone is refused from then on
 ```
+
+**The dictation setup is shared by every version.** It is several GB, so `install.ps1 -Dictation` makes it once, in
+`<install folder>\stt` (beside the versions, never inside one), and every version's bridge, the doctor and the installer
+look for it there (`CUFF_STT_HOME` names another folder). An update keeps it, a pruned version takes nothing of it
+along, and the speech server is started from the new version's `server.py` with that environment. A git checkout keeps
+its own in `bridge\stt` as before.
 
 The folder is `%LOCALAPPDATA%\cuff-code` on Windows and `$XDG_DATA_HOME/cuff-code` (default
 `~/.local/share/cuff-code`) elsewhere; `CUFF_INSTALL_DIR` or `--root` names another, and an `update.js`
@@ -178,15 +209,32 @@ run from any copy that is not a git checkout (the bundle you unpacked, the plugi
 release in use, and say so (`--here` / `-Here` starts the copy you ran instead). So the plugin's hook, a logon
 task and the setup page's Restart button all start the version you updated to.
 
-To start from a release instead of a clone: download `bridge-bundle-vX.Y.Z.tar.gz`, `SHA256SUMS` and
-`SHA256SUMS.sig` from the release, [check them](SETUP.md#verifying-a-download), unpack the bundle anywhere, and run
-`node bridge/bridge.js --update` from the unpacked folder (it installs the newest release into the install folder; the
-unpacked copy can then go).
+To start from a release (the [quick start](SETUP.md#quick-start) does this): download `bridge-bundle-vX.Y.Z.tar.gz`,
+`SHA256SUMS` and `SHA256SUMS.sig` from the release, [check them](SETUP.md#verifying-a-download), unpack the bundle
+anywhere, and run `node bridge/bridge.js --update` from the unpacked folder (it installs the newest release into the
+install folder, checked again with the keys of the copy you checked by hand; the unpacked copy can then go).
 
 **A git checkout is developer mode.** It is updated with `git pull` and
 `node bridge/start.js --restart`; `--update` run in one says so and does nothing (unless you name an install
 folder with `--root` or `CUFF_INSTALL_DIR`), and `start.js` in a checkout always runs itself. From a checkout
 you cannot `--rollback`; use `git`.
+
+**Moving a checkout over to releases** (an install made from a clone, as the docs used to describe):
+
+```powershell
+node bridge\bridge.js --update --switch-to-releases     # or: .\bridge\start.ps1 -SwitchToReleases
+```
+
+It installs the newest release into the install folder (checked with the checkout's own `release-key.pub`, which needs
+a `git pull` first if it is still the placeholder), notes the checkout in `switched-from` (from then on the checkout's
+`start.js` and `start.ps1`, and so a plugin or logon task that runs them, start the release; `--here` / `-Here` still runs
+the checkout itself), restarts the bridge on the release and runs the health check. Only if that passes does it go on:
+it stops the speech server and moves the dictation setup (`bridge\stt\.venv` and `bridge\stt\models`) to
+`<install folder>\stt`, and points the logon task "Cuff Code bridge", if it starts the checkout's `start.ps1`, at
+`<install folder>\start.ps1`. It prints the commands that move the plugin's marketplace from the checkout to GitHub. If
+the release does not come up, the switch is undone and the checkout runs as before. A folder it cannot move (a file
+open, another drive) is said, with what to do; running the command again finishes the job. To go back to the checkout,
+delete its line from `switched-from` (and move `stt\.venv` back if you want dictation from it).
 
 The downloader accepts https only (plain http only for this computer's own address, which the tests use), reads the
 bundle with its own small tar reader that refuses links, devices, absolute paths and `..`, and caps the sizes.
@@ -195,9 +243,11 @@ bundle with its own small tar reader that refuses links, devices, absolute paths
 and `CUFF_RELEASE_KEY_FILE` at another key file, but only for a source on this computer's own address (the tests use both).
 Dictation, the computer voice and the rest of the bridge still run on Node.js 18 or later; only the post-quantum check of an update needs 24.6.0.
 
-What an update does not do: it does not update the plugin Claude Code has installed (`claude plugin marketplace update cuff-code`
-then `claude plugin update cuff-code@cuff-code`: the plugin's version is the release's), the dictation or voice
-setup (run the installer again with `-Dictation` / `-Tts`), or the apps (install the release's APKs).
+What an update does not do: it does not update the plugin Claude Code has installed (the plugin follows releases on its
+own channel: `claude plugin marketplace update cuff-code` then `claude plugin update cuff-code@cuff-code` fetch the
+published release's, or auto-update does), the packages of the dictation or voice setup (the setup itself is kept; run
+the installer of the new version with `-Dictation` / `-Tts` when a release changes their package lists), or the apps
+(install the release's APKs).
 
 ## Setup page
 
@@ -600,10 +650,13 @@ there is none (a background service that started before Node.js was installed or
 with the Node.js the bridge noted in `node-path` in its folder at its last start; with neither it does
 nothing, so a permission prompt shows on the computer only. On Windows `sh` comes with Git for Windows,
 which Claude Code needs there anyway. Nothing in the hooks is Windows-specific. The plugin's version
-(`.claude-plugin/plugin.json`) goes up whenever a hook or a script it runs changes: a hook answers
-questions from 1.4.1, starts the bridge from the main checkout inside a git worktree from 1.5.0,
-and has `start.js --stop` check who holds the port before it ends anything from 1.5.1.
-To update the plugin, see [SETUP.md](SETUP.md#chats-on-your-phone-and-desktop).
+(`.claude-plugin/plugin.json`) is the product's version, and the plugin is released with the product: the
+marketplace (`.claude-plugin/marketplace.json`) takes it from the `release` branch, which moves to a release's
+tag when that release is published, so a hook change reaches installed copies with the next release, together
+with the apps and the bridge bundle of the same number. (Before the one version, a hook answered questions
+from 1.4.1, started the bridge from the main checkout inside a git worktree from 1.5.0, and had
+`start.js --stop` check who holds the port before it ends anything from 1.5.1.)
+To update the plugin, see [SETUP.md](SETUP.md#updating).
 
 ### Permission prompts
 
@@ -649,6 +702,7 @@ All under `%USERPROFILE%\.cuffcode\` (`~/.cuffcode/`):
 | `relay-renew.json` | When each project's Watch relay thread was last renewed (`CUFF_RELAY_RENEW`). |
 | `bridge.log`, `bridge.err.log` | Output of a bridge started by `start.ps1` or `start.js`. |
 | `bridge.pid` | The running bridge's process number, for `start.ps1` and `start.js` to stop it (removed when the bridge exits normally). |
+| `running.json` | Which copy runs: its process number, version, channel (`git` or `release`) and folder, written at each start and removed when it exits normally. The updater reads it for its health check, and so that it never deletes the version that runs ([Versions and updating](#versions-and-updating)). |
 | `node-path` | The Node.js the bridge runs with (its path, one line, written at each start), for the plugin's hooks when a session's PATH has no `node` ([the plugin](#the-cuff-code-plugin-and-its-hooks)). |
 | `restart-sessions.log` | What `node bridge/restart-sessions.js` did, each time it ran. |
 | `private-browser.cmd` | A two-line launcher for your default browser's private window, made when the setup page's Add account opens the sign-in (Windows). |
