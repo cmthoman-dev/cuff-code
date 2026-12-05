@@ -2,8 +2,10 @@ name: Release
 # Cuts a release from a version tag: vMAJOR.MINOR.PATCH, e.g. v1.2.0 (see "Releases" in docs/SETUP.md).
 #   git tag v1.2.0 && git push origin v1.2.0
 # It runs the tests, builds both apps signed with the release key, checks the signatures, and leaves a DRAFT
-# GitHub release with the two APKs, SHA256SUMS and the licence lists, plus a build provenance attestation.
-# Nothing is published until you publish the draft yourself.
+# GitHub release with the two APKs, the bridge bundle (what `node bridge/update.js` installs), SHA256SUMS and the
+# licence lists, plus a build provenance attestation. One tag, one version for everything: the tag must equal the
+# VERSION file and the plugin's version (scripts/check-version.js). Nothing is published until you publish the draft
+# yourself.
 #
 # Never triggered by a pull request, and never pull_request_target: the release key must not meet code from a fork.
 on:
@@ -36,6 +38,9 @@ jobs:
           # The whole history, to see that the tagged commit is on main.
           fetch-depth: 0
           persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 26
       - name: Check the tag and work out the version
         id: version
         env:
@@ -58,6 +63,9 @@ jobs:
           # Only a commit that is on main is released.
           git merge-base --is-ancestor "$SHA" origin/main || fail "The commit tagged $TAG is not on main. Release from main."
           name="$((10#$major)).$((10#$minor)).$((10#$patch))"
+          # One version for the whole product: the tag, the VERSION file (the apps and the bridge read it) and the
+          # plugin's version are the same number. If they are not, fix them on main and tag again.
+          node scripts/check-version.js --tag "$TAG"
           echo "name=$name" >> "$GITHUB_OUTPUT"
           echo "code=$code" >> "$GITHUB_OUTPUT"
           echo "Releasing $TAG: versionName $name, versionCode $code"
@@ -86,6 +94,12 @@ jobs:
       - run: node --check bridge/tasks.js
       - run: node --check bridge/chat-lines.js
       - run: node --check bridge/recent.js
+      - run: node --check bridge/update.js
+      - run: node --check bridge/releases.js
+      - run: node --check bridge/version.js
+      - run: node --check bridge/tar.js
+      - run: node --check scripts/build-bridge-bundle.js
+      - run: node --check scripts/check-version.js
       # Run from inside the folder: newer Node takes "bridge/" as a file to run, not a folder to search.
       - run: node --test
         working-directory: bridge
@@ -116,6 +130,9 @@ jobs:
       - uses: gradle/actions/setup-gradle@8da46b539cd8fe6ab27ca75128919a18d757604c # v6.4.1
         with:
           cache-disabled: true
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 26
 
       # Stop here, loudly, if the key is not there: never fall back to the debug key for a release.
       - name: Check the release secrets and unpack the key
@@ -220,12 +237,24 @@ jobs:
           mkdir dist
           cp app/build/outputs/apk/release/app-release.apk "dist/watch-app-$TAG.apk"
           cp mobile/build/outputs/apk/release/mobile-release.apk "dist/phone-app-$TAG.apk"
+          # The bridge bundle: what runs on the computer (bridge, plugin, installer), built from the tagged commit.
+          node scripts/build-bridge-bundle.js --out dist --tag "$TAG"
+          bundle="dist/bridge-bundle-$TAG.tar.gz"
+          [ -s "$bundle" ] || { echo "::error::The bridge bundle was not built."; exit 1; }
+          listing="$(tar -tzf "$bundle")"
+          case "$listing" in
+            *"cuff-code-bridge-$VERSION_NAME/VERSION"*) ;;
+            *) echo "::error::The bridge bundle has no VERSION."; exit 1 ;;
+          esac
+          if printf '%s\n' "$listing" | grep -E '\.test\.js$|/app/|/mobile/' > /dev/null; then echo "::error::The bridge bundle holds tests or apps."; exit 1; fi
+          [ "$(tar -xzOf "$bundle" "cuff-code-bridge-$VERSION_NAME/VERSION" | tr -d '[:space:]')" = "$VERSION_NAME" ] || { echo "::error::The bundle's VERSION is not $VERSION_NAME."; exit 1; }
+          [ "$(tar -xzOf "$bundle" "cuff-code-bridge-$VERSION_NAME/.claude-plugin/plugin.json" | grep -m1 '"version"' | tr -cd '0-9.')" = "$VERSION_NAME" ] || { echo "::error::The bundle's plugin version is not $VERSION_NAME."; exit 1; }
           # The lists are taken out of the APKs themselves: what is attached is what the apps show.
           unzip -p dist/watch-app-"$TAG".apk assets/open_source_licences.txt > dist/licences-watch-app.txt
           unzip -p dist/phone-app-"$TAG".apk assets/open_source_licences.txt > dist/licences-phone-app.txt
           [ -s dist/licences-watch-app.txt ] && [ -s dist/licences-phone-app.txt ]
           cd dist
-          sha256sum -- *.apk > SHA256SUMS
+          sha256sum -- *.apk *.tar.gz > SHA256SUMS
           sha256sum --check SHA256SUMS
           ls -l
 
@@ -247,6 +276,6 @@ jobs:
             echo "::error::A release for $TAG already exists. Delete it (and its draft) first if you mean to build it again."
             exit 1
           fi
-          gh release create "$TAG" --draft --verify-tag --title "$TAG" --generate-notes dist/*.apk dist/SHA256SUMS dist/licences-*.txt
+          gh release create "$TAG" --draft --verify-tag --title "$TAG" --generate-notes dist/*.apk dist/*.tar.gz dist/SHA256SUMS dist/licences-*.txt
           echo "Draft release $TAG created. Read it, then publish it on GitHub." >> "$GITHUB_STEP_SUMMARY"
           if [ "$PRIVATE_REPO" = "true" ]; then echo "No build attestation: GitHub keeps them only for public repositories." >> "$GITHUB_STEP_SUMMARY"; fi
