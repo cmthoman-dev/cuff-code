@@ -1,8 +1,8 @@
 package dev.cuffcode
 
 /**
- * What counts as a bridge address, and whether sending a token to it in plain http is safe enough
- * to say nothing. Plain Kotlin, no Android classes, so it can be tested on the PC.
+ * What counts as a bridge address, and as a pairing (an https address with a token and a pin). Plain
+ * Kotlin, no Android classes, so it can be tested on the PC.
  *
  * The watch app and the phone app each carry a copy of this file (they share no code); the two
  * must stay identical, and a test fails when they are not. Change both.
@@ -23,9 +23,6 @@ object BridgeUrl {
         /** What is saved and used: "scheme://host[:port]", with no path. */
         val origin: String get() = "$scheme://$hostPort"
     }
-
-    /** The warning shown beside a plain-http address that leaves the home network. */
-    const val WARNING = "Plain http outside your home network: the token would cross the internet unencrypted. Use https, or a VPN."
 
     /**
      * A bridge address as it is saved: http or https, a host, an optional port, and nothing else (a
@@ -48,45 +45,15 @@ object BridgeUrl {
     }
 
     /**
-     * The warning to show for [text], an address as typed or saved, or null when there is nothing to
-     * say: https, a private address, or something that is not an address. A missing scheme is read as
-     * [defaultScheme], as the watch does.
+     * The address of a pairing, or null when it is not one: an https bridge address (with no user
+     * name, path or query), a token of 8 characters or more, and the pin of the bridge's key
+     * ([BridgeTls.isPin]). Plain http, or a missing pin, is no pairing: the apps would refuse it.
      */
-    fun warningFor(text: String?, defaultScheme: String = "http"): String? {
-        val t = text?.trim().orEmpty()
-        val address = parseRequest(if ("://" in t) t else "$defaultScheme://$t") ?: return null
-        return if (address.scheme == "http" && !isPrivateHost(address.host)) WARNING else null
-    }
-
-    /**
-     * Whether [host] is a place only the local network (or this device) reaches: 127/8, 10/8,
-     * 172.16/12, 192.168/16, 169.254/16, and 100.64/10 (VPN and carrier-internal addresses, such as
-     * Tailscale's); IPv6 ::1, fc00::/7 and fe80::/10, and IPv4 addresses written as ::ffff:a.b.c.d;
-     * `localhost`, `*.local`, and a bare machine name that starts with a letter (no one outside resolves one). Anything
-     * else, including a name this cannot place, counts as public.
-     */
-    fun isPrivateHost(host: String): Boolean {
-        val h = host.trim().removePrefix("[").removeSuffix("]").lowercase().trimEnd('.')
-        if (h.isEmpty()) return false
-        ipv4(h)?.let { return privateV4(it) }
-        if (':' in h) {
-            val g = ipv6(h) ?: return false
-            if (g.take(5).all { it == 0 } && g[5] == 0xffff) return privateV4(intArrayOf(g[6] shr 8, g[6] and 255, g[7] shr 8, g[7] and 255))
-            if (g.take(7).all { it == 0 } && g[7] == 1) return true
-            return (g[0] and 0xfe00) == 0xfc00 || (g[0] and 0xffc0) == 0xfe80
-        }
-        if (h == "localhost" || h.endsWith(".localhost") || h.endsWith(".local")) return true
-        // A bare machine name. Not a number (some systems read 134744072 as 8.8.8.8) or 0x08080808.
-        return '.' !in h && h[0] in 'a'..'z'
-    }
-
-    private fun privateV4(q: IntArray): Boolean = when (q[0]) {
-        10, 127 -> true
-        169 -> q[1] == 254
-        172 -> q[1] in 16..31
-        192 -> q[1] == 168
-        100 -> q[1] in 64..127
-        else -> false
+    fun pairing(url: String?, token: String?, pin: String?): Address? {
+        val address = parse(url) ?: return null
+        if (address.scheme != "https") return null
+        if (token == null || token.trim().length < 8 || !BridgeTls.isPin(pin?.trim())) return null
+        return address
     }
 
     private fun parseWith(text: String?, anyPath: Boolean): Address? {

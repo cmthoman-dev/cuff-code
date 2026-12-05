@@ -9,13 +9,14 @@ import java.util.concurrent.TimeUnit
 import javax.net.ssl.SSLException
 
 /**
- * Pairs the watch with the bridge without adb. The bridge's setup page (on the computer) shows a
- * link, `cuffcode://pair?url=<bridge address>&token=<token>&pin=<pin>`, as a QR code and as text.
- * This takes that link (scanned, pasted or opened) and sends the address, token and pin to the watch
- * app over the Wear OS link, as a request the watch answers once it has saved them.
+ * Pairs the watch with the bridge, the one way it is set: the bridge's setup page (on the computer)
+ * shows a link, `cuffcode://pair?url=<bridge's https address>&token=<token>&pin=<pin>`, as a QR code
+ * and as text. This takes that link (scanned, pasted or opened) and sends the address, token and pin
+ * to the watch app over the Wear OS link, as a request the watch answers once it has saved them.
  *
  * The pin is the SHA-256 of the bridge's https key ([BridgeTls]): with it, the phone and watch talk to
- * that bridge and nothing else. A link to a tunnel has none; its certificate is checked the usual way.
+ * that bridge and nothing else, whatever way they reach it. A link without one, or to a plain http
+ * address, is not taken.
  *
  * The link holds the token, so it is as secret as the token. It is only ever kept by the watch.
  */
@@ -23,26 +24,30 @@ object Pairing {
     const val PATH = "/cuff-code/pair"
     const val SCHEME = "cuffcode"
 
-    /** The bridge [address] (see [BridgeUrl.parse]: no user name, no path), the token, and the [pin] of its key ("" for none). */
-    class Link(val address: BridgeUrl.Address, val token: String, val pin: String = "") {
+    /** The bridge's https [address] (see [BridgeUrl.parse]: no user name, no path), the token, and the [pin] of its key. */
+    class Link(val address: BridgeUrl.Address, val token: String, val pin: String) {
         val url: String get() = address.origin
     }
 
     /**
-     * The bridge address and token in [text], or null if it is not a pairing link. The address is
-     * taken apart and checked, not matched against a pattern: `http://192.168.1.5@evil.com` is a link
-     * to evil.com, whatever its start looks like.
+     * The bridge's https address, token and pin in [text], or null if it is not a pairing link (see
+     * [BridgeUrl.pairing]). The address is taken apart and checked, not matched against a pattern:
+     * `https://192.168.1.5@evil.com` is a link to evil.com, whatever its start looks like.
      */
     fun parse(text: String?): Link? {
-        val uri = runCatching { Uri.parse(text.orEmpty().trim()) }.getOrNull() ?: return null
-        if (uri.scheme != SCHEME || uri.host != "pair") return null
-        val address = BridgeUrl.parse(uri.getQueryParameter("url")) ?: return null
+        val uri = link(text) ?: return null
         val token = uri.getQueryParameter("token").orEmpty().trim()
-        if (token.length < 8) return null
-        // A pin is only of use with https; one that is damaged spoils the link rather than being dropped.
         val pin = uri.getQueryParameter("pin").orEmpty().trim()
-        if (pin.isNotEmpty() && (!BridgeTls.isPin(pin) || address.scheme != "https")) return null
+        val address = BridgeUrl.pairing(uri.getQueryParameter("url"), token, pin) ?: return null
         return Link(address, token, pin)
+    }
+
+    /** A cuffcode://pair link that [parse] does not take: from a bridge that did not use https yet (plain http, no pin). */
+    fun isOld(text: String?): Boolean = link(text) != null && parse(text) == null
+
+    private fun link(text: String?): Uri? {
+        val uri = runCatching { Uri.parse(text.orEmpty().trim()) }.getOrNull() ?: return null
+        return if (uri.scheme == SCHEME && uri.host == "pair") uri else null
     }
 
     /** Checks the bridge from the phone, then hands the watch the address and token. Blocks: run it off the main thread. Returns what to tell the user. */
@@ -51,8 +56,7 @@ object Pairing {
         when (val code = check(link)) {
             200 -> lines += "The phone reaches the bridge, and it accepts the token."
             401 -> return "The bridge refused the token. The code on its setup page may be old: show it again and scan the new one."
-            WRONG_KEY -> return "Not paired: whatever answered at ${link.url} is not the bridge in the code (its https key is different). Show the code on the bridge's setup page again and scan it; if this happens again, something on this network is in the way."
-            426 -> return "Not paired: the bridge answers your network over https now, and this code is for plain http. Show the pairing code on its setup page again and scan the new one."
+            WRONG_KEY -> return "Not paired: whatever answered at ${link.url} is not the bridge in the code (its https key is different). Show the code on the bridge's setup page again and scan it. If you reach the bridge another way (a tunnel or proxy), it must pass https through to the bridge rather than answer it itself."
             else -> lines += if (code == 0) {
                 "The phone can't reach ${link.url} right now. Pairing goes ahead anyway; check that the phone is on your home Wi-Fi or its tunnel."
             } else {
@@ -78,9 +82,10 @@ object Pairing {
             conn.disconnect()
         }
     } catch (e: SSLException) {
-        // The handshake failed. With a pin that is a different key: someone else answering (not a
-        // network that is down, which fails before any TLS). The token was not sent.
-        if (link.pin.isNotEmpty()) WRONG_KEY else 0
+        // The handshake failed: a different key, someone else answering (not a network that is down,
+        // which fails before any TLS), or a route that answers https itself instead of passing it
+        // through to the bridge. The token was not sent.
+        WRONG_KEY
     } catch (e: Exception) {
         0
     }

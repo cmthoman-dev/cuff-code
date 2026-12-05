@@ -12,7 +12,7 @@ import java.net.URL
  * Voice messages turned into text on the PC (the bridge's speech server: Whisper, on its graphics card or its CPU).
  * The watch's audio goes up as it is recorded and the words come back as they are recognised, both at
  * once over one request. HttpURLConnection can't read the answer before the upload ends, so this
- * speaks HTTP/1.1 on a plain socket: a chunked POST up, lines of JSON down.
+ * speaks HTTP/1.1 on a socket of its own (TLS, held to the pin): a chunked POST up, lines of JSON down.
  */
 object BridgeSpeech {
 
@@ -36,14 +36,13 @@ object BridgeSpeech {
      * Returns when the bridge has sent its last line.
      */
     fun stream(context: Context, url: String, token: String, pause: Double, audio: InputStream, line: (String) -> Unit) {
+        // https only, held to the bridge's pinned key before the token goes over it; plain http is refused unopened.
+        if (!BridgeTls.isHttps(url)) throw BridgeTls.NotPaired("The bridge is reached over https only: pair the watch again")
+        val pin = Bridge.pinFor(context, url) ?: throw BridgeTls.NotPaired("That is not the bridge this phone relays to")
         val u = URL("$url/api/transcribe?pause=$pause")
-        val https = u.protocol == "https"
-        val port = if (u.port > 0) u.port else if (https) 443 else 80
+        val port = if (u.port > 0) u.port else 443
         val raw = Socket().apply { tcpNoDelay = true; connect(InetSocketAddress(u.host, port), 5000) }
-        // Held to the bridge's pinned key, or checked the usual way, name included, before the token goes over it.
-        val sock = if (https) {
-            try { BridgeTls.secureSocket(raw, u.host, port, Bridge.pinFor(context, url)) } catch (e: Exception) { raw.close(); throw e }
-        } else raw
+        val sock = try { BridgeTls.secureSocket(raw, u.host, port, pin) } catch (e: Exception) { raw.close(); throw e }
         // A message is five minutes at most and its text follows within a minute: a connection silent
         // for longer than that has died (the computer asleep, the network gone), and waiting on it
         // would keep this app's foreground service up for good.

@@ -18,21 +18,30 @@ import javax.net.ssl.SSLSocketFactory
 import javax.net.ssl.X509TrustManager
 
 /**
- * https to the bridge on the home network, with its own certificate. The bridge makes its key and a
- * self-signed certificate itself; the pairing link carries the "pin", the SHA-256 of the key (of its
- * SubjectPublicKeyInfo, base64url without padding), and a connection with a pin accepts a server
- * that shows that key and nothing else: no certificate authority, no other key, whatever its name.
- * The host name is not checked (the bridge's address is an IP that no certificate names); the key
- * stands in for it. The bridge keeps its key when it renews the certificate, so the pin holds.
+ * https to the bridge, with its own certificate, whatever way the phone or watch reaches it (the home
+ * network, a tunnel: the route is the user's). The bridge makes its key and a self-signed certificate
+ * itself; the pairing link carries the "pin", the SHA-256 of the key (of its SubjectPublicKeyInfo,
+ * base64url without padding), and every connection accepts a server that shows that key and nothing
+ * else: no certificate authority, not even for a certificate a public one signed, no other key,
+ * whatever its name. The host name is not checked (the bridge's address may be an IP that no
+ * certificate names); the key stands in for it. The bridge keeps its key when it renews the
+ * certificate, so the pin holds. A route that answers https itself (with its own certificate) rather
+ * than passing it through to the bridge fails the check, as it should.
  *
- * Without a pin (an address with a certificate of its own, such as a tunnel's), https is checked the
- * usual way. Plain http stays plain: nothing here turns one into the other, and nothing falls back.
+ * There is no other way: a plain http address, or no pin, is refused ([NotPaired]) before anything is
+ * sent, and nothing falls back.
  *
  * Plain Kotlin, no Android classes, so it can be tested on the PC. The watch app and the phone app
  * each carry a copy of this file (they share no code); the two must stay identical, and a test fails
  * when they are not. Change both.
  */
 object BridgeTls {
+
+    /** Why a connection was not even tried: the address is not https, or there is no pin to hold it to. Pairing again fixes it. */
+    class NotPaired(message: String) : java.io.IOException(message)
+
+    /** Whether [url] is one the apps would connect to: https, nothing else. */
+    fun isHttps(url: String?): Boolean = url != null && url.trim().startsWith("https://", ignoreCase = true)
 
     /** Whether [text] has the shape of a pin: 43 characters of base64url (32 bytes, no padding). */
     fun isPin(text: String?): Boolean = text != null && text.length == 43 && text.all { it in 'A'..'Z' || it in 'a'..'z' || it in '0'..'9' || it == '-' || it == '_' }
@@ -81,36 +90,36 @@ object BridgeTls {
     }
     private val pinned = ConcurrentHashMap<String, Pinned>()
 
+    /** The pinned factory and name check for [pin]; [NotPaired] when there is none, or it is not a pin's shape. */
+    private fun pinnedFor(pin: String?): Pinned {
+        if (pin.isNullOrEmpty()) throw NotPaired("No pin for the bridge's key: pair the watch again (scan the code on the bridge's setup page with the phone app)")
+        if (!isPin(pin)) throw NotPaired("The bridge's certificate pin is damaged: pair the watch again")
+        return pinned.getOrPut(pin) { Pinned(pin) }
+    }
+
     /**
-     * A connection to [url]. With a [pin] and an https address it trusts only the pinned key; an
-     * https address without a pin is checked the usual way; an http address is plain. A pin that is
-     * not a pin's shape is refused rather than ignored.
+     * A connection to [url], an https address, that trusts only the key [pin] names. A plain http
+     * address, or no pin, is refused ([NotPaired]) without connecting.
      */
     fun open(url: String, pin: String?): HttpURLConnection {
-        val conn = URL(url).openConnection() as HttpURLConnection
-        if (conn is HttpsURLConnection && !pin.isNullOrEmpty()) {
-            require(isPin(pin)) { "The bridge's certificate pin is damaged: pair the watch again" }
-            val p = pinned.getOrPut(pin) { Pinned(pin) }
-            conn.sslSocketFactory = p.factory
-            conn.hostnameVerifier = p.host
-        }
+        if (!isHttps(url)) throw NotPaired("The bridge is reached over https only: pair the watch again (scan the code on the bridge's setup page with the phone app)")
+        val p = pinnedFor(pin)
+        val conn = URL(url).openConnection() as HttpsURLConnection
+        conn.sslSocketFactory = p.factory
+        conn.hostnameVerifier = p.host
         return conn
     }
 
     /**
      * TLS over [raw], a socket already connected to [host]:[port], for the dictation stream (which
-     * HttpURLConnection can't carry): held to [pin] when there is one, else checked the usual way,
-     * the name included (a bare TLS socket checks the certificate but not whose it is). The handshake
-     * is done here, so nothing is sent before the server has been checked.
+     * HttpURLConnection can't carry), held to the key [pin] names; no pin is refused ([NotPaired]).
+     * The handshake is done here, so nothing is sent before the server has been checked.
      */
     fun secureSocket(raw: Socket, host: String, port: Int, pin: String?): Socket {
-        val pinnedTo = pin?.takeIf { it.isNotEmpty() }
-        if (pinnedTo != null) require(isPin(pinnedTo)) { "The bridge's certificate pin is damaged: pair the watch again" }
-        val factory = if (pinnedTo != null) pinned.getOrPut(pinnedTo) { Pinned(pinnedTo) }.factory else SSLSocketFactory.getDefault() as SSLSocketFactory
-        val tls = factory.createSocket(raw, host, port, true) as SSLSocket
-        if (pinnedTo == null) tls.sslParameters = tls.sslParameters.apply { endpointIdentificationAlgorithm = "HTTPS" }
+        val p = pinnedFor(pin)
+        val tls = p.factory.createSocket(raw, host, port, true) as SSLSocket
         tls.startHandshake()
-        if (pinnedTo != null && !matches(tls.session.peerCertificates, pinnedTo)) {
+        if (!matches(tls.session.peerCertificates, pin!!)) {
             tls.close()
             throw javax.net.ssl.SSLPeerUnverifiedException("This is not the bridge you paired with")
         }

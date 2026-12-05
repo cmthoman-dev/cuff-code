@@ -279,13 +279,13 @@ class MainActivity : ComponentActivity() {
     }
 
     /**
-     * Pairing from the shell: `adb shell am start ... --es url <url> --es token <token> [--es pin <pin>]`;
-     * the address and token are required together, the pin of the bridge's https key goes with an
-     * https address of the bridge itself. (Without adb the phone app sends them: see [DoneListener.onRequest].)
+     * Pairing from the shell: `adb shell am start ... --es url <url> --es token <token> --es pin <pin>`,
+     * the command the bridge's setup page and pair.ps1 give; the https address, token and pin of the
+     * bridge's key are required together. (Without adb the phone app sends them: see [DoneListener.onRequest].)
      *
      * Any app on the watch can start this activity with those extras, so nothing is saved until the
      * person has seen where the watch would be pointed and tapped Pair: a screen shows the address
-     * (never the token). The address must be a plain http or https one, with no user name in it.
+     * (never the token). The address must be an https one, with no user name in it.
      * True when that screen was put up.
      */
     private fun askToPair(intent: Intent?): Boolean {
@@ -295,9 +295,9 @@ class MainActivity : ComponentActivity() {
         if (url.isNullOrBlank() || token.isNullOrBlank()) return false
         // The intent stays with the activity: don't leave the token in it.
         intent?.removeExtra("token")
-        val address = BridgeUrl.parse(url)
-        if (address == null || (pin.isNotEmpty() && (!BridgeTls.isPin(pin) || address.scheme != "https"))) {
-            android.widget.Toast.makeText(this, "That is not a bridge address (or its pin is damaged), so the watch was not paired.", android.widget.Toast.LENGTH_LONG).show()
+        val address = BridgeUrl.pairing(url, token, pin)
+        if (address == null) {
+            android.widget.Toast.makeText(this, "Not paired: that needs the bridge's https address, token and pin (copy the command from its setup page again).", android.widget.Toast.LENGTH_LONG).show()
             return false
         }
         val ask = Screen.PairConfirm(address) {
@@ -2946,42 +2946,49 @@ fun PairConfirmScreen(ask: Screen.PairConfirm, cancel: () -> Unit) {
     ListScreen {
         item { Header("Pair?") }
         item { Note("Pair with ${ask.address.hostPort}?") }
-        BridgeUrl.warningFor(ask.address.origin)?.let { warning -> item { Note(warning) } }
         item { Note("Only if you just started this: it points the watch at that bridge.") }
         item { RowChip("Pair", primary = true, onClick = ask.accept) }
         item { RowChip("Cancel", onClick = cancel) }
     }
 }
 
+/**
+ * Where the watch reaches the bridge. The address, token and pin are never typed here: they come only
+ * from pairing (the phone app scans the code on the bridge's setup page, or the adb command it gives),
+ * and this screen says which bridge the watch is paired with, or how to pair it.
+ */
 @Composable
 fun SetupScreen(settings: Settings, done: () -> Unit) {
-    var url by remember { mutableStateOf(settings.url) }
-    var token by remember { mutableStateOf(settings.token) }
+    var paired by remember { mutableStateOf(settings.configured) }
+    var where by remember { mutableStateOf(BridgeUrl.parse(settings.url)?.hostPort.orEmpty()) }
     var viaPhone by remember { mutableStateOf(settings.viaPhone) }
-    val editUrl = rememberTextInput("Bridge URL") { settings.url = it; url = settings.url }
-    val editToken = rememberTextInput("Bridge token") { settings.token = it; token = settings.token }
-    // First run: the phone app may send the address and token (Paired); leave once they are in.
+    // Not paired yet: the phone app sends the address, token and pin (Paired); leave once they are in.
     val firstRun = remember { !settings.configured }
     LaunchedEffect(Paired.count) {
         if (Paired.count == 0) return@LaunchedEffect
-        url = settings.url
-        token = settings.token
-        if (firstRun && settings.configured) done()
+        paired = settings.configured
+        where = BridgeUrl.parse(settings.url)?.hostPort.orEmpty()
+        if (firstRun && paired) done()
     }
     ListScreen {
         item { Header("Bridge setup") }
-        if (firstRun) item { Note("Easiest: open Cuff Code on the phone and scan the pairing code from the bridge's setup page.") }
-        item { RowChip("Bridge URL", url.ifEmpty { "Not set" }, onClick = editUrl) }
-        // A plain-http address away from the home network would send the token across the internet in clear.
-        BridgeUrl.warningFor(url, if (viaPhone) "http" else "https")?.let { warning -> item { Note(warning) } }
-        item { RowChip("Token", if (token.isEmpty()) "Not set" else "Set", onClick = editToken) }
+        item { Note(if (paired) "Paired with $where" else "Not paired") }
+        item {
+            Note(
+                when {
+                    settings.pairedBeforeHttps && !paired -> "Paired before the bridge used https: pair again. Open Cuff Code on the phone and scan the pairing code on the bridge's setup page."
+                    !paired -> "To pair: open Cuff Code on the phone and scan the pairing code on the bridge's setup page."
+                    else -> "To change it, pair again: scan the code on the bridge's setup page with the phone app."
+                }
+            )
+        }
         item {
             RowChip("Connection", if (viaPhone) "Through phone" else "Watch Wi-Fi / LTE") {
                 settings.viaPhone = !viaPhone
                 viaPhone = settings.viaPhone
             }
         }
-        item { RowChip("Done", primary = true, enabled = url.isNotEmpty() && token.isNotEmpty(), onClick = done) }
+        item { RowChip("Done", primary = true, enabled = paired, onClick = done) }
     }
 }
 

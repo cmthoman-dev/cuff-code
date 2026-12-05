@@ -4,8 +4,8 @@ import android.content.Context
 import java.net.HttpURLConnection
 
 /**
- * The bridge this phone makes requests to for the watch: the origin (scheme, host and port) of the
- * address the watch last named, and the pin of its https key ([BridgeTls]) when it has one. The phone
+ * The bridge this phone makes requests to for the watch: the origin (https, host and port) of the
+ * address the watch last named, and the pin of its https key ([BridgeTls]). The phone
  * learns them from the watch's own messages that carry the bridge's address and token (pairing, the
  * check for replies, what the watch shows, a wait for a reply), and from pairing the watch itself.
  *
@@ -28,7 +28,7 @@ object Bridge {
         known ?: prefs(context).getString("origin", "").orEmpty().also { known = it }
     }
 
-    /** The pin of the remembered bridge's key, empty when it has none (plain http, or a tunnel's own certificate). */
+    /** The pin of the remembered bridge's key, empty before the phone has learnt one. */
     fun pin(context: Context): String = knownPin ?: synchronized(lock) {
         knownPin ?: prefs(context).getString("pin", "").orEmpty().also { knownPin = it }
     }
@@ -36,13 +36,15 @@ object Bridge {
     /**
      * Remembers the bridge [url] names, and its [pin] (null: the message said nothing about one, so
      * the pin kept for that same bridge stays). False, and nothing remembered, when [url] is not an
-     * address of a bridge or [pin] is not a pin.
+     * https address of a bridge or there is no pin for it: plain http, or no pin, is never taken.
      */
     fun learn(context: Context, url: String?, pin: String? = null): Boolean {
-        val origin = BridgeUrl.parseRequest(url)?.origin ?: return false
-        if (!pin.isNullOrEmpty() && !BridgeTls.isPin(pin)) return false
+        val address = BridgeUrl.parseRequest(url) ?: return false
+        if (address.scheme != "https") return false
+        val origin = address.origin
         synchronized(lock) {
             val keep = if (pin == null && origin == origin(context)) pin(context) else pin.orEmpty()
+            if (!BridgeTls.isPin(keep)) return false
             if (origin != known || keep != knownPin) {
                 known = origin
                 knownPin = keep
@@ -57,20 +59,20 @@ object Bridge {
      * as the one. The watch's [pin] for it, when its message has one, replaces the one kept.
      */
     fun allows(context: Context, url: String?, pin: String? = null): Boolean {
-        if (BridgeUrl.parseRequest(url) == null) return false
+        if (BridgeUrl.parseRequest(url)?.scheme != "https") return false
         val have = origin(context)
-        if (have.isEmpty()) return learn(context, url, pin)
+        // None yet, or one from before the bridge used https (plain http, no pin): this one is it.
+        if (!BridgeTls.isHttps(have) || !BridgeTls.isPin(pin(context))) return learn(context, url, pin)
         if (!BridgeUrl.sameOrigin(have, url)) return false
         if (pin != null && pin != pin(context)) return learn(context, url, pin)
         return true
     }
 
     /**
-     * A connection to [url]: held to the remembered pin when [url] is the remembered bridge, checked
-     * the usual way otherwise (see [BridgeTls.open]).
+     * A connection to [url], held to the remembered pin; anything but the remembered bridge (no pin)
+     * is refused ([BridgeTls.open]).
      */
-    fun open(context: Context, url: String): HttpURLConnection =
-        BridgeTls.open(url, if (BridgeUrl.sameOrigin(origin(context), url)) pin(context) else null)
+    fun open(context: Context, url: String): HttpURLConnection = BridgeTls.open(url, pinFor(context, url))
 
     /** The "pin" a message from the watch carries; null when it carries none (an older watch app). */
     fun pinIn(message: org.json.JSONObject): String? = if (message.has("pin")) message.optString("pin") else null

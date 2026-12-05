@@ -1,5 +1,6 @@
 package dev.cuffcode
 
+import dev.cuffcode.TestBridgeKey as Fixture
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -12,15 +13,10 @@ import java.io.File
 import java.net.HttpURLConnection
 import java.net.InetSocketAddress
 import java.net.Socket
-import java.security.KeyFactory
 import java.security.KeyStore
 import java.security.cert.CertificateException
-import java.security.cert.CertificateFactory
 import java.security.cert.X509Certificate
-import java.security.spec.PKCS8EncodedKeySpec
-import java.util.Base64
 import javax.net.ssl.HttpsURLConnection
-import javax.net.ssl.KeyManagerFactory
 import javax.net.ssl.SSLContext
 import javax.net.ssl.SSLException
 import javax.net.ssl.SSLServerSocket
@@ -32,17 +28,7 @@ import kotlin.concurrent.thread
  */
 class BridgeTlsTest {
 
-    /** Two made-up keys and certificates, for these tests only, as the bridge makes them, with their pins as the bridge works them out. */
-    private object Fixture {
-        const val PIN_A = "qovJFSn8htpqu_HYfKiVwGvIrAkrCGQ4CbwyGakr7JE"
-        const val KEY_A = "MIGHAgEAMBMGByqGSM49AgEGCCqGSM49AwEHBG0wawIBAQQgPXwWXpvPGao/BBXyuiv8bg6KUcq75nc7f2NEtG+rVsyhRANCAAQX46QsqKbS8ITHPEGEYvL2JAXyEGFc7UE4sqJAuBtIjOhNipM1DmZ9NZLGlrO65JEw8Az2vS7q3ujIx1FLeL09"
-        const val CERT_A = "MIIBsDCCAVagAwIBAgIQQ5s0XbCOO/65a8J2fep/dTAKBggqhkjOPQQDAjAvMRIwEAYDVQQKDAlDdWZmIENvZGUxGTAXBgNVBAMMEEN1ZmYgQ29kZSBicmlkZ2UwHhcNMjYwMTAxMDAwMDAwWhcNMzUxMjMwMDAwMDAwWjAvMRIwEAYDVQQKDAlDdWZmIENvZGUxGTAXBgNVBAMMEEN1ZmYgQ29kZSBicmlkZ2UwWTATBgcqhkjOPQIBBggqhkjOPQMBBwNCAAQX46QsqKbS8ITHPEGEYvL2JAXyEGFc7UE4sqJAuBtIjOhNipM1DmZ9NZLGlrO65JEw8Az2vS7q3ujIx1FLeL09o1QwUjAMBgNVHRMBAf8EAjAAMA4GA1UdDwEB/wQEAwIHgDATBgNVHSUEDDAKBggrBgEFBQcDATAdBgNVHQ4EFgQU+dF2nC5GIC5i1NeT2fwIsEBAxDIwCgYIKoZIzj0EAwIDSAAwRQIgSQ6NlTYt5qXKcOP+jcBH6ZmEwYhfKPkgfy+rjNZ62y0CIQDI2c9pcqTOORJQB9NQh9rQAC5+gHSX47ZXBDa9WEE/iQ=="
-        const val PIN_B = "9qQDPJG4tIUgkfXkTlrxvirnVt0X8ZglRbVZCgtTEV8"
-        const val CERT_B = "MIIBsTCCAVagAwIBAgIQRYk9v0J0fhSItlfV7m9KzTAKBggqhkjOPQQDAjAvMRIwEAYDVQQKDAlDdWZmIENvZGUxGTAXBgNVBAMMEEN1ZmYgQ29kZSBicmlkZ2UwHhcNMjYwMTAxMDAwMDAwWhcNMzUxMjMwMDAwMDAwWjAvMRIwEAYDVQQKDAlDdWZmIENvZGUxGTAXBgNVBAMMEEN1ZmYgQ29kZSBicmlkZ2UwWTATBgcqhkjOPQIBBggqhkjOPQMBBwNCAARiqJxK0poSAx9t5D2H/PvKghcmGvw6Jo+SIZOyPNlMgDzNnbP3poJQD8hRF60XBBPJtdJ43i8N7tE1xl+Z3fdvo1QwUjAMBgNVHRMBAf8EAjAAMA4GA1UdDwEB/wQEAwIHgDATBgNVHSUEDDAKBggrBgEFBQcDATAdBgNVHQ4EFgQU/sDo2yWq7GrAvSyf2+sTISnn/L4wCgYIKoZIzj0EAwIDSQAwRgIhALTKHUludffnB95cZBHOJisy+BwciPniywAfNWJwGhhiAiEAziZpf1JNgLjiKyYozx6l1/esoNCr8PES9hHGbmmCbKw="
-    }
-
-    private fun cert(b64: String): X509Certificate =
-        CertificateFactory.getInstance("X.509").generateCertificate(Base64.getDecoder().decode(b64).inputStream()) as X509Certificate
+    private fun cert(b64: String): X509Certificate = Fixture.cert(b64)
 
     // ---- A bridge stand-in: https with certificate A, answering every request with 200 "ok" ----
 
@@ -50,11 +36,7 @@ class BridgeTlsTest {
     private var handshakes = 0
 
     private fun serve(): Int {
-        val key = KeyFactory.getInstance("EC").generatePrivate(PKCS8EncodedKeySpec(Base64.getDecoder().decode(Fixture.KEY_A)))
-        val store = KeyStore.getInstance("PKCS12").apply { load(null, null); setKeyEntry("bridge", key, CharArray(0), arrayOf(cert(Fixture.CERT_A))) }
-        val kmf = KeyManagerFactory.getInstance(KeyManagerFactory.getDefaultAlgorithm()).apply { init(store, CharArray(0)) }
-        val ctx = SSLContext.getInstance("TLS").apply { init(kmf.keyManagers, null, null) }
-        val s = ctx.serverSocketFactory.createServerSocket(0, 50, java.net.InetAddress.getLoopbackAddress()) as SSLServerSocket
+        val s = Fixture.serverSocket()
         server = s
         thread(isDaemon = true) {
             while (!s.isClosed) {
@@ -138,17 +120,49 @@ class BridgeTlsTest {
         } catch (_: SSLException) {}
     }
 
-    @Test fun withoutAPinTheUsualChecksApplyAndASelfSignedCertificateIsRefused() {
+    /**
+     * A certificate the system trusts (a public certificate authority's, as a tunnel or proxy would
+     * show) is no way in: without a pin nothing is opened, and with a pin only the pinned key counts.
+     * Here the server's certificate is made one the system trusts, for the length of the test.
+     */
+    @Test fun aCertificateTheSystemTrustsStillNeedsThePin() {
         val port = serve()
+        val trustA = javax.net.ssl.TrustManagerFactory.getInstance(javax.net.ssl.TrustManagerFactory.getDefaultAlgorithm()).apply {
+            init(KeyStore.getInstance("PKCS12").apply { load(null, null); setCertificateEntry("ca", cert(Fixture.CERT_A)) })
+        }
+        val systemTrusting = SSLContext.getInstance("TLS").apply { init(null, trustA.trustManagers, null) }
+        val oldFactory = HttpsURLConnection.getDefaultSSLSocketFactory()
+        val oldNames = HttpsURLConnection.getDefaultHostnameVerifier()
+        val oldContext = SSLContext.getDefault()
         try {
-            get(BridgeTls.open("https://127.0.0.1:$port/api/home", null))
-            fail("a self-signed certificate was accepted without a pin")
-        } catch (_: SSLException) {}
+            HttpsURLConnection.setDefaultSSLSocketFactory(systemTrusting.socketFactory)
+            HttpsURLConnection.setDefaultHostnameVerifier { _, _ -> true }
+            SSLContext.setDefault(systemTrusting)
+            // The system would take it: an ordinary connection gets through.
+            assertEquals("ok", get(java.net.URL("https://127.0.0.1:$port/api/home").openConnection() as HttpURLConnection))
+            // The apps do not, without the pin: refused before connecting, for no pin or an empty one.
+            for (none in listOf(null, "")) {
+                try { BridgeTls.open("https://127.0.0.1:$port/api/home", none); fail("opened without a pin") } catch (_: BridgeTls.NotPaired) {}
+                try { BridgeTls.secureSocket(Socket(), "127.0.0.1", port, none); fail("a socket without a pin") } catch (_: BridgeTls.NotPaired) {}
+            }
+            // And a pin for another key is refused, though the system trusts the certificate.
+            try { get(BridgeTls.open("https://127.0.0.1:$port/api/home", Fixture.PIN_B)); fail("the system's trust stood in for the pin") } catch (_: SSLException) {}
+        } finally {
+            HttpsURLConnection.setDefaultSSLSocketFactory(oldFactory)
+            HttpsURLConnection.setDefaultHostnameVerifier(oldNames)
+            SSLContext.setDefault(oldContext)
+        }
     }
 
-    @Test fun plainHttpStaysPlainAndADamagedPinIsRefused() {
-        assertFalse(BridgeTls.open("http://127.0.0.1:1/api/home", Fixture.PIN_A) is HttpsURLConnection)
-        try { BridgeTls.open("https://127.0.0.1:1/api/home", "not-a-pin"); fail("damaged pin used") } catch (_: IllegalArgumentException) {}
+    @Test fun plainHttpIsRefusedWithOrWithoutAPinAndADamagedPinToo() {
+        for (url in listOf("http://127.0.0.1:1/api/home", "HTTP://192.168.1.5:8477/api/home", "127.0.0.1:1/api/home", "ftp://127.0.0.1/x", "")) {
+            for (pin in listOf(Fixture.PIN_A, null)) {
+                try { BridgeTls.open(url, pin); fail("opened $url") } catch (_: BridgeTls.NotPaired) {}
+            }
+        }
+        assertFalse(BridgeTls.isHttps("http://127.0.0.1:1"))
+        assertTrue(BridgeTls.isHttps("https://127.0.0.1:1"))
+        try { BridgeTls.open("https://127.0.0.1:1/api/home", "not-a-pin"); fail("damaged pin used") } catch (_: BridgeTls.NotPaired) {}
     }
 
     @Test fun oneFactoryPerPinSoConnectionsAndSessionsAreReused() {

@@ -118,17 +118,14 @@ class SecretPrefsTest {
 
     @Test fun theSettingsTokenGoesThroughIt() {
         val context = ApplicationProvider.getApplicationContext<Context>()
-        context.getSharedPreferences("bridge", Context.MODE_PRIVATE).edit().clear().commit()
+        val prefs = context.getSharedPreferences("bridge", Context.MODE_PRIVATE)
+        prefs.edit().clear().commit()
         val settings = Settings(context)
         assertFalse(settings.configured)
-        settings.url = "http://192.168.1.5:8477"
-        assertFalse(settings.configured)
-        settings.token = "  abcdef123456 "
+        settings.pair("https://192.168.1.5:8477", "  abcdef123456 ", TestBridgeKey.PIN_A)
         assertEquals("abcdef123456", settings.token)
         assertTrue(settings.configured)
         assertEquals("abcdef123456", Settings(context).token)
-        settings.token = ""
-        assertFalse(settings.configured)
     }
 
     @Test fun bothAppsCarryTheSameCopy() {
