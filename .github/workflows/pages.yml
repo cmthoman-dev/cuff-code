@@ -1,0 +1,19 @@
+name: Pages
+# Republishes the website (https://cmthoman-dev.github.io/cuff-code/) when the docs change on main, so the
+# site always has the newest docs without anyone pushing anything for it. The publishing itself is on the
+# gh-pages branch (.github/workflows/publish.yml there), which takes the newer of main's and gh-pages'
+# copy of each doc and lays the landing page over them. This file only calls it. It builds nothing.
+on:
+  push:
+    branches: [main]
+    paths: ['docs/**']
+  workflow_dispatch: # Actions, Pages, Run workflow: republish by hand
+permissions:
+  contents: read
+jobs:
+  publish:
+    permissions:
+      contents: read
+      pages: write
+      id-token: write
+    uses: cmthoman-dev/cuff-code/.github/workflows/publish.yml@gh-pages
