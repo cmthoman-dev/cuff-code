@@ -123,7 +123,13 @@ function render() {
     [s.accounts.length > 0, s.accounts.length ? 'Claude Code CLI signed in' : 'Claude Code CLI is not signed in: add an account below, or run claude auth login'],
     [s.desktop, s.desktop ? 'Claude desktop app found' : 'Claude desktop app data not found (projects and its sessions won\'t show)'],
     [lan, lan ? 'Reachable on your network (' + (s.host || '0.0.0.0') + ')' + (everywhere ? '' : ' and, for this page, the permission hook and the tray icon, on this computer (127.0.0.1)') :'Only reachable from this computer: set CUFF_HOST to this computer\'s address on your network (or 0.0.0.0) for the phone and watch'],
-    ...(everywhere ? [[false, 'The bridge listens on every network interface over plain HTTP, so the token is readable by anyone on those networks. Set CUFF_HOST to this computer\'s one home-network address (the bridge then also listens on 127.0.0.1, so this page keeps working), allow only the phone through the firewall, or reach the bridge through a TLS tunnel.']] : []),
+    ...(lan ? [s.tls
+      ? [!s.lanHttp, s.lanHttp
+        ? 'CUFF_LAN_HTTP is on: the bridge also answers plain http from your network, which shows the token to anyone there who listens. Pair the watch again (below) and turn it off.'
+        : 'The network gets https only, with this bridge\'s own certificate; the pairing code holds the pin of its key (' + s.tls.pin.slice(0, 12) + '…)']
+      : [false, 'No https certificate (see the bridge\'s log): the phone and watch cannot reach the bridge over the network']] : []),
+    ...(everywhere ? [[false, 'The bridge listens on every network interface. Set CUFF_HOST to this computer\'s one home-network address (the bridge then also listens on 127.0.0.1, so this page keeps working), or allow only the phone through the firewall.']] : []),
+    ...(s.plainRefused && !s.lanHttp ? [[false, 'A phone or watch at ' + s.plainRefused.from + ' asked over plain http (' + new Date(s.plainRefused.at).toLocaleString() + ') and was told to pair again: it was paired before the bridge used https. Show the pairing code below and scan it with the phone app.']] : []),
     [true, 'Node.js ' + s.node],
   ].map(([ok, t]) => '<div class="' + (ok ? 'ok' : 'warn') + '">' + (ok ? '✓ ' : '! ') + esc(t) + '</div>').join('');
 
@@ -140,12 +146,12 @@ function render() {
     + '<p class="muted">This computer\'s own Claude login (<code>~/.claude</code>) follows the desktop app'
     + (s.desktopLogin ? ' and is on ' + esc(s.desktopLogin) + ' now' : '') + '. It isn\'t an account here: each account\'s chats run in its own folder (as background chats you also see in that account\'s apps), whichever account the desktop app is on. Every folder uses this computer\'s instructions, settings, plugins and skills.</p>';
 
-  const urls = s.ips.map((ip) => 'http://' + ip + ':' + s.port);
+  const urls = s.ips.map((ip) => (s.tls ? 'https://' : 'http://') + ip + ':' + s.port);
   $('pair').innerHTML = (lan ? '' : '<p class="warn">The bridge is only reachable from this computer (see Checks): the phone cannot use this code until CUFF_HOST is 0.0.0.0, or you give the address of a tunnel that reaches it.</p>')
     + '<label for="pairUrl">Address the phone reaches the bridge at</label>'
-    + '<input type="text" id="pairUrl" value="' + esc(pairUrl || urls[0] || '') + '" placeholder="http://192.168.1.20:' + s.port + '">'
+    + '<input type="text" id="pairUrl" value="' + esc(pairUrl || urls[0] || '') + '" placeholder="https://192.168.1.20:' + s.port + '">'
     + '<p class="muted">This computer: ' + (urls.map((u) => '<code class="pick" data-url="' + esc(u) + '" style="cursor:pointer">' + esc(u) + '</code>').join(' ') || 'no network address found')
-    + '. Use one the phone can reach, or your tunnel\'s URL.</p>'
+    + '. Use one the phone can reach, or your tunnel\'s URL. For this computer\'s own address the code also holds the pin of the bridge\'s https key, and the phone and watch accept that key and no other; a tunnel\'s address is checked the usual way.</p>'
     + '<div class="row"><button class="primary" id="showPair">Show pairing code</button></div>'
     + '<div id="pairBox" style="display:none">'
     + '<p class="muted">Anyone who sees this code can use the bridge: it holds the token. It hides itself after two minutes.</p>'
@@ -165,7 +171,7 @@ function render() {
   $('copy').onclick = async () => {
     try { const p = await call('/setup/pairing?url=' + encodeURIComponent($('pairUrl').value.trim())); await navigator.clipboard.writeText(p.adb); say('Copied'); } catch (e) { say(e.message, 8000); }
   };
-  $('adb').textContent = 'adb shell am start -n dev.cuffcode/.MainActivity --es url "' + ($('pairUrl').value.trim() || 'http://THIS-COMPUTER:' + s.port) + '" --es token "<the token: Copy command fills it in>"';
+  $('adb').textContent = 'adb shell am start -n dev.cuffcode/.MainActivity --es url "' + ($('pairUrl').value.trim() || 'https://THIS-COMPUTER:' + s.port) + '" --es token "<the token: Copy command fills it in>"' + (s.tls ? ' --es pin "<the pin: Copy command fills it in>"' : '');
   if (shown) { $('pairBox').style.display = 'block'; $('qr').innerHTML = shown.svg; $('pairLink').textContent = shown.link; }
 
   // The two CPU lists are a grid of tick boxes, one per logical CPU; the list itself ("8-15",

@@ -5,11 +5,12 @@
 # (USB or wireless debugging; `adb devices` must list them).
 #
 #   .\bridge\pair.ps1                      installs both apps and pairs the watch
-#   .\bridge\pair.ps1 -Url http://10.0.0.5:8477   uses this bridge address instead of the guessed one
+#   .\bridge\pair.ps1 -Url https://10.0.0.5:8477  uses this bridge address instead of the guessed one
 #   .\bridge\pair.ps1 -PairOnly            only sends the address and token to the watch
 #
 # The token is read from %USERPROFILE%\.cuffcode\token (the bridge writes it on its first start; the
-# folder and the port follow CUFF_STATE_DIR and CUFF_PORT, as for the bridge)
+# folder and the port follow CUFF_STATE_DIR and CUFF_PORT, as for the bridge), and the pin of the
+# bridge's https key from tls-cert.pem there (by bridge\tls-cert.js, with Node)
 # and is not printed or logged here. It is an argument of the last adb command, though, so a program
 # that lists processes can read it while that runs, and a PowerShell transcript or command log
 # (if you have one on) would record it: see docs/SETUP.md, "Pair with adb instead".
@@ -46,9 +47,18 @@ if (-not $Url) {
     # The address of this computer on the home network: the adapter that has the default route.
     $route = Get-NetRoute -DestinationPrefix '0.0.0.0/0' -ErrorAction SilentlyContinue | Sort-Object RouteMetric | Select-Object -First 1
     $ip = if ($route) { (Get-NetIPAddress -InterfaceIndex $route.InterfaceIndex -AddressFamily IPv4 | Select-Object -First 1).IPAddress } else { $null }
-    if (-not $ip) { throw "Could not tell this computer's address: pass -Url http://<address>:$port" }
-    $Url = "http://${ip}:$port"
+    if (-not $ip) { throw "Could not tell this computer's address: pass -Url https://<address>:$port" }
+    $Url = "https://${ip}:$port"
 }
+
+# The pin of the bridge's https key, for an address of this computer (none for a tunnel's): the watch
+# then accepts that key and no other. Node works it out, as the bridge does.
+$pin = ''
+$nodeExe = (Get-Command node -ErrorAction SilentlyContinue).Source
+$nodeNoted = Join-Path $state 'node-path'
+if (-not $nodeExe -and (Test-Path $nodeNoted)) { $nodeExe = (Get-Content $nodeNoted -Raw).Trim() }
+if ($nodeExe) { $pin = ((& $nodeExe (Join-Path $PSScriptRoot 'tls-cert.js') --pin $state $Url) -join '').Trim() }
+if ($Url -match '^https://' -and -not $pin) { Write-Warning "No pin for $Url (a tunnel's address, or no certificate yet: start the bridge once). The watch will check its certificate the usual way." }
 
 $root = Split-Path $PSScriptRoot -Parent
 if (-not $PairOnly) {
@@ -66,5 +76,6 @@ if (-not $PairOnly) {
     & $adb -s $Watch install -r $watchApk
     & $adb -s $Watch shell cmd package compile -m speed -f dev.cuffcode | Out-Null
 }
-& $adb -s $Watch shell am start -n dev.cuffcode/.MainActivity --es url $Url --es token $token | Out-Null
+$pinArgs = if ($pin) { @('--es', 'pin', $pin) } else { @() }
+& $adb -s $Watch shell am start -n dev.cuffcode/.MainActivity --es url $Url --es token $token @pinArgs | Out-Null
 "The watch now uses the bridge at $Url."
