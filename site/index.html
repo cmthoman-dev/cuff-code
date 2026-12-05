@@ -1,0 +1,328 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Cuff Code: Claude Code on your wrist</title>
+<meta name="description" content="A Wear OS app, a phone relay and a bridge on your computer: work with your Claude Code sessions from your watch. Open source, private, runs on your own computer.">
+<meta property="og:title" content="Cuff Code: Claude Code on your wrist">
+<meta property="og:description" content="Build conversationally, off the cuff, on the go.">
+<meta property="og:image" content="https://cmthoman-dev.github.io/cuff-code/demo/poster.jpg">
+<meta name="theme-color" content="#140E0B">
+<style>
+  :root {
+    --bg: #140E0B; --bg2: #1C1511; --surface: #2A201C; --line: #3D302A;
+    --accent: #D97757; --light: #F2B49C; --text: #F5EDE8; --dim: #B8A79E;
+    --round: 50%;
+  }
+  * { box-sizing: border-box; }
+  html { scroll-behavior: smooth; }
+  body { margin: 0; background: var(--bg); color: var(--text); font: 17px/1.6 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif; -webkit-font-smoothing: antialiased; }
+  a { color: var(--light); text-underline-offset: 3px; }
+  a:hover { color: #fff; }
+  .wrap { max-width: 1120px; margin: 0 auto; padding: 0 24px; }
+  code { font: 0.9em Consolas, 'SFMono-Regular', Menlo, monospace; background: var(--surface); padding: 2px 6px; border-radius: 6px; color: var(--light); }
+
+  /* Top bar */
+  header.bar { position: sticky; top: 0; z-index: 10; background: rgba(20, 14, 11, 0.85); backdrop-filter: blur(10px); border-bottom: 1px solid #241b17; }
+  header.bar .wrap { display: flex; align-items: center; gap: 28px; height: 60px; }
+  .brand { display: flex; align-items: center; gap: 10px; font-weight: 700; color: var(--text); text-decoration: none; font-size: 18px; }
+  .brand i { width: 22px; height: 22px; border-radius: 50%; border: 3px solid var(--accent); border-right-color: #4a3c35; transform: rotate(-45deg); }
+  nav { display: flex; gap: 22px; margin-left: auto; font-size: 15px; }
+  nav a { color: var(--dim); text-decoration: none; }
+  nav a:hover { color: var(--text); }
+  @media (max-width: 720px) { nav a:not(.gh) { display: none; } }
+
+  /* Hero */
+  .hero { position: relative; overflow: hidden; padding: 84px 0 96px; background: radial-gradient(circle at 72% 45%, #3a2920 0%, var(--bg) 58%); }
+  .hero .wrap { display: grid; grid-template-columns: 1.1fr 0.9fr; gap: 48px; align-items: center; }
+  .kicker { color: var(--accent); font-weight: 650; letter-spacing: 0.08em; text-transform: uppercase; font-size: 14px; }
+  h1 { font-size: clamp(42px, 6vw, 72px); line-height: 1.04; margin: 14px 0 20px; letter-spacing: -0.02em; }
+  h1 em { font-style: normal; color: var(--light); }
+  .lede { font-size: 20px; color: var(--dim); max-width: 34em; margin: 0 0 32px; }
+  .cta { display: flex; flex-wrap: wrap; gap: 14px; }
+  .btn { display: inline-flex; align-items: center; gap: 10px; padding: 14px 24px; border-radius: 999px; font-weight: 650; text-decoration: none; font-size: 16px; }
+  .btn.primary { background: var(--accent); color: #1a0f0a; }
+  .btn.primary:hover { background: var(--light); color: #1a0f0a; }
+  .btn.ghost { border: 2px solid #4a3c35; color: var(--text); }
+  .btn.ghost:hover { border-color: var(--accent); color: var(--text); }
+  .note { margin-top: 22px; font-size: 14px; color: #8f817a; }
+  .hero .wrap > * { min-width: 0; }
+  @media (max-width: 860px) { .hero .wrap { grid-template-columns: 1fr; } .hero { padding-top: 48px; } }
+
+  /* The watch */
+  .watch { position: relative; width: min(380px, 80vw); aspect-ratio: 1; margin: 0 auto; }
+  .watch::before { content: ''; position: absolute; inset: -18px; border-radius: 50%; background: linear-gradient(145deg, #3a3633, #161514 55%, #0c0b0b); box-shadow: 0 40px 90px rgba(0, 0, 0, 0.65), inset 0 2px 0 rgba(255, 255, 255, 0.07); }
+  .watch::after { content: ''; position: absolute; right: -30px; top: 38%; width: 16px; height: 24%; border-radius: 6px; background: linear-gradient(90deg, #2a2725, #121110); }
+  .watch .face { position: absolute; inset: 0; border-radius: 50%; overflow: hidden; background: #000; box-shadow: 0 0 0 2px #050505; }
+  .watch .face img { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; transition: opacity 0.8s ease; }
+  .watch .face img.on { opacity: 1; }
+  .shots { display: flex; justify-content: center; gap: 8px; margin-top: 34px; }
+  .shots button { width: 9px; height: 9px; border-radius: 50%; border: 0; padding: 0; background: #4a3c35; cursor: pointer; }
+  .shots button.on { background: var(--accent); }
+  .caption { text-align: center; color: var(--dim); font-size: 15px; margin-top: 10px; min-height: 1.6em; }
+
+  /* Sections */
+  section { padding: 88px 0; }
+  section.alt { background: var(--bg2); border-top: 1px solid #241b17; border-bottom: 1px solid #241b17; }
+  h2 { font-size: clamp(30px, 4vw, 42px); line-height: 1.15; margin: 0 0 14px; letter-spacing: -0.01em; }
+  .intro { color: var(--dim); font-size: 19px; max-width: 40em; margin: 0 0 48px; }
+
+  /* Video */
+  .video { position: relative; border-radius: 18px; overflow: hidden; border: 1px solid var(--line); background: #000; box-shadow: 0 30px 80px rgba(0, 0, 0, 0.5); }
+  .video video { display: block; width: 100%; height: auto; }
+
+  /* Features */
+  .grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 22px; }
+  @media (max-width: 900px) { .grid { grid-template-columns: repeat(2, 1fr); } }
+  @media (max-width: 600px) { .grid { grid-template-columns: 1fr; } }
+  .card { background: var(--surface); border: 1px solid var(--line); border-radius: 22px; padding: 28px 26px 26px; }
+  .card .mini { width: 132px; height: 132px; border-radius: 50%; overflow: hidden; margin: 0 0 22px; box-shadow: 0 0 0 6px #171210, 0 14px 30px rgba(0, 0, 0, 0.5); }
+  .card .mini img { width: 100%; height: 100%; display: block; }
+  .card h3 { margin: 0 0 8px; font-size: 20px; }
+  .card p { margin: 0; color: var(--dim); font-size: 16px; }
+
+  /* How it works */
+  .flow { display: grid; grid-template-columns: repeat(4, 1fr); gap: 0; align-items: stretch; margin-top: 8px; }
+  .node { position: relative; background: var(--surface); border: 1px solid var(--line); border-radius: 20px; padding: 24px 20px; text-align: center; margin: 0 22px; }
+  .node:not(:last-child)::after { content: ''; position: absolute; right: -46px; top: 50%; width: 46px; height: 3px; background: var(--accent); }
+  .node b { display: block; font-size: 19px; margin-bottom: 4px; }
+  .node span { color: var(--dim); font-size: 14px; }
+  .node.hot { border-color: var(--accent); }
+  .flow-notes { display: grid; grid-template-columns: repeat(3, 1fr); gap: 22px; margin-top: 44px; }
+  .flow-notes div { color: var(--dim); font-size: 16px; }
+  .flow-notes b { color: var(--text); display: block; margin-bottom: 4px; }
+  @media (max-width: 860px) {
+    .flow { grid-template-columns: 1fr; gap: 26px; }
+    .node { margin: 0; }
+    .node:not(:last-child)::after { right: auto; left: 50%; top: auto; bottom: -27px; width: 3px; height: 26px; }
+    .flow-notes { grid-template-columns: 1fr; }
+  }
+
+  /* Privacy */
+  .privacy { display: grid; grid-template-columns: 1fr 1fr; gap: 48px; align-items: start; }
+  .checks { list-style: none; padding: 0; margin: 0; }
+  .checks li { position: relative; padding: 0 0 18px 38px; color: var(--dim); }
+  .checks li b { color: var(--text); }
+  .checks li::before { content: ''; position: absolute; left: 0; top: 5px; width: 20px; height: 20px; border-radius: 50%; border: 2px solid var(--accent); background: radial-gradient(circle, var(--accent) 0 4px, transparent 5px); }
+  @media (max-width: 860px) { .privacy { grid-template-columns: 1fr; } }
+
+  /* Get started */
+  .steps { counter-reset: s; display: grid; grid-template-columns: repeat(2, 1fr); gap: 22px; }
+  @media (max-width: 760px) { .steps { grid-template-columns: 1fr; } }
+  .step { counter-increment: s; background: var(--surface); border: 1px solid var(--line); border-radius: 20px; padding: 26px 26px 24px 78px; position: relative; }
+  .step::before { content: counter(s); position: absolute; left: 24px; top: 24px; width: 36px; height: 36px; border-radius: 50%; background: var(--accent); color: #1a0f0a; font-weight: 700; display: flex; align-items: center; justify-content: center; }
+  .step h3 { margin: 0 0 6px; font-size: 18px; }
+  .step p { margin: 0; color: var(--dim); font-size: 15.5px; }
+  .needs { margin-top: 36px; color: var(--dim); font-size: 15.5px; }
+  .needs b { color: var(--text); }
+
+  /* Docs */
+  .docs { display: grid; grid-template-columns: repeat(3, 1fr); gap: 16px; }
+  @media (max-width: 760px) { .docs { grid-template-columns: 1fr; } }
+  .docs a { display: block; text-decoration: none; background: var(--surface); border: 1px solid var(--line); border-radius: 16px; padding: 18px 20px; color: var(--text); }
+  .docs a:hover { border-color: var(--accent); }
+  .docs a span { display: block; color: var(--dim); font-size: 14.5px; margin-top: 2px; }
+
+  /* Footer */
+  footer { padding: 56px 0 64px; border-top: 1px solid #241b17; color: #8f817a; font-size: 14px; }
+  footer .tag { font-size: 26px; color: var(--light); font-weight: 600; margin-bottom: 18px; }
+  footer p { margin: 0 0 8px; max-width: 60em; }
+
+  @media (prefers-reduced-motion: reduce) { html { scroll-behavior: auto; } .watch .face img { transition: none; } }
+</style>
+</head>
+<body>
+
+<header class="bar">
+  <div class="wrap">
+    <a class="brand" href="#top"><i></i>Cuff Code</a>
+    <nav>
+      <a href="#demo">Demo</a>
+      <a href="#features">Features</a>
+      <a href="#how">How it works</a>
+      <a href="#privacy">Privacy</a>
+      <a href="#start">Get started</a>
+      <a class="gh" href="https://github.com/cmthoman-dev/cuff-code">GitHub</a>
+    </nav>
+  </div>
+</header>
+
+<main id="top">
+  <div class="hero">
+    <div class="wrap">
+      <div>
+        <div class="kicker">Open source · Wear OS</div>
+        <h1>Claude Code,<br><em>on your wrist.</em></h1>
+        <p class="lede">Step away from your desk and keep building. Talk a change through with Claude, answer its questions with a
+          tap, and allow or deny its requests from your watch, while Claude Code keeps working on your own computer.</p>
+        <div class="cta">
+          <a class="btn primary" href="#demo">▶ Watch the demo</a>
+          <a class="btn ghost" href="https://github.com/cmthoman-dev/cuff-code">View on GitHub</a>
+        </div>
+        <p class="note">Free and open source (Apache 2.0). Bring your own Claude Code and Anthropic account. Beta, Windows first.</p>
+      </div>
+      <div>
+        <div class="watch" aria-label="The Cuff Code watch app">
+          <div class="face" id="face">
+            <img class="on" src="guide/screens/home.png" alt="Home: a new chat, and your projects">
+            <img src="guide/screens/chat-reply.png" alt="A reply from Claude, with Reply at the bottom">
+            <img src="guide/screens/dictation-listening.png" alt="Dictation: your words appear as you speak">
+            <img src="guide/screens/chat-question.png" alt="Claude needs your answer">
+            <img src="guide/screens/home-updates.png" alt="Updates: the chats that need you come first">
+          </div>
+        </div>
+        <div class="shots" id="dots"></div>
+        <div class="caption" id="cap">Your projects and sessions</div>
+      </div>
+    </div>
+  </div>
+
+  <section id="demo" class="alt">
+    <div class="wrap">
+      <h2>See it in four minutes</h2>
+      <p class="intro">The real watch app, from starting a session to answering Claude hands-free. Made, fittingly, in a conversation with
+        Claude Code from a watch.</p>
+      <div class="video">
+        <video controls playsinline preload="none" poster="demo/poster.jpg" src="demo/cuff-code-demo.mp4"></video>
+      </div>
+    </div>
+  </section>
+
+  <section id="features">
+    <div class="wrap">
+      <h2>Everything a session needs, on a round screen</h2>
+      <p class="intro">Reading and replying is the start. Every screen is in the <a href="https://github.com/cmthoman-dev/cuff-code/blob/main/docs/GUIDE.md">user guide</a>.</p>
+      <div class="grid">
+        <div class="card">
+          <div class="mini"><img src="guide/screens/dictation-listening.png" alt="" loading="lazy"></div>
+          <h3>Talk it through</h3>
+          <p>Dictate to a speech server on your own computer. Your words appear as you say them, then you send.</p>
+        </div>
+        <div class="card">
+          <div class="mini"><img src="guide/screens/chat-question.png" alt="" loading="lazy"></div>
+          <h3>Answer with a tap</h3>
+          <p>Claude's questions arrive as options. Permission prompts too: allow or deny from your wrist.</p>
+        </div>
+        <div class="card">
+          <div class="mini"><img src="guide/screens/chat-dim.png" alt="" loading="lazy"></div>
+          <h3>Hands-free conversation</h3>
+          <p>Replies are read aloud in a natural voice, and the microphone opens by itself when Claude asks you something.</p>
+        </div>
+        <div class="card">
+          <div class="mini"><img src="guide/screens/home-updates.png" alt="" loading="lazy"></div>
+          <h3>See what needs you</h3>
+          <p>One list of every chat, with the ones waiting on you at the top. A tile shows your latest chats.</p>
+        </div>
+        <div class="card">
+          <div class="mini"><img src="guide/screens/model-workers.png" alt="" loading="lazy"></div>
+          <h3>Models, effort and helpers</h3>
+          <p>Switch a session's model and effort, follow its background helpers, and cap how many run at once.</p>
+        </div>
+        <div class="card">
+          <div class="mini"><img src="guide/screens/chat-bar.png" alt="" loading="lazy"></div>
+          <h3>Usage at a glance</h3>
+          <p>Rings round the edge show your weekly usage and the context window. Six colour themes, your choice.</p>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <section id="how" class="alt">
+    <div class="wrap">
+      <h2>How it works</h2>
+      <p class="intro">Claude Code keeps running on your computer. The watch is a window onto it.</p>
+      <div class="flow">
+        <div class="node hot"><b>Watch</b><span>Wear OS app and tile</span></div>
+        <div class="node"><b>Phone</b><span>relay app, over Bluetooth</span></div>
+        <div class="node"><b>Bridge</b><span>on your computer, over your Wi-Fi or a tunnel home</span></div>
+        <div class="node hot"><b>Claude Code</b><span>your sessions, as they are</span></div>
+      </div>
+      <div class="flow-notes">
+        <div><b>Your sessions, as they are</b>The bridge runs the <code>claude</code> command and reads Claude Code's own session files. Nothing to migrate.</div>
+        <div><b>Terminal sessions too</b>The <code>cuff-code</code> plugin sends permission prompts and Claude's questions from sessions in your terminal to the watch.</div>
+        <div><b>On the go</b>At home it's your Wi-Fi. Away, route the phone through a secure tunnel to your own network.</div>
+      </div>
+    </div>
+  </section>
+
+  <section id="privacy">
+    <div class="wrap privacy">
+      <div>
+        <h2>Private by design</h2>
+        <p class="intro" style="margin-bottom:0">Everything runs on your own computer. There is no Cuff Code server to trust, because there isn't one.</p>
+      </div>
+      <ul class="checks">
+        <li><b>No telemetry, no Cuff Code server.</b> Nothing is sent to us, ever.</li>
+        <li><b>Your voice stays home.</b> Dictation and read-aloud voices run on your computer, and your voice isn't stored.</li>
+        <li><b>Your own Claude account.</b> Claude Code talks to Anthropic directly, as it always does. More than one account works too.</li>
+        <li><b>Only your voice.</b> Optional voice match ignores other people talking nearby; the voiceprint stays on your computer.</li>
+      </ul>
+    </div>
+  </section>
+
+  <section id="start" class="alt">
+    <div class="wrap">
+      <h2>Get started</h2>
+      <p class="intro">About twenty minutes. The <a href="https://github.com/cmthoman-dev/cuff-code/blob/main/docs/SETUP.md">setup guide</a> has every step.</p>
+      <div class="steps">
+        <div class="step"><h3>Download the apps</h3><p>The watch and phone APKs are on the <a href="https://github.com/cmthoman-dev/cuff-code/releases">Releases</a> page, with checksums. Or build them yourself.</p></div>
+        <div class="step"><h3>Run the installer</h3><p>Clone the repository and run <code>install.ps1 -Lan</code>. It asks before every step; <code>-WhatIf</code> shows them first.</p></div>
+        <div class="step"><h3>Install on your devices</h3><p>Open the phone APK on your phone. Install the watch app over wireless debugging.</p></div>
+        <div class="step"><h3>Pair</h3><p>Run <code>node bridge/start.js --setup</code>, show the pairing code, and scan it with the phone app.</p></div>
+      </div>
+      <p class="needs"><b>You'll need:</b> Windows 10 or 11, Claude Code signed in, Node.js 18+, git, and a Wear OS 3+ watch paired with an
+        Android phone. Optional: Python 3.12 for dictation, WSL 2 for the natural voice. macOS and Linux are untested.</p>
+    </div>
+  </section>
+
+  <section id="docs">
+    <div class="wrap">
+      <h2>Read more</h2>
+      <p class="intro">The documentation lives with the code.</p>
+      <div class="docs">
+        <a href="https://github.com/cmthoman-dev/cuff-code/blob/main/docs/GUIDE.md">User guide<span>Every screen, with pictures</span></a>
+        <a href="https://github.com/cmthoman-dev/cuff-code/blob/main/docs/SETUP.md">Setup<span>Install, extras, updates, troubleshooting</span></a>
+        <a href="https://github.com/cmthoman-dev/cuff-code/blob/main/docs/ARCHITECTURE.md">Architecture<span>How the parts fit together</span></a>
+        <a href="https://github.com/cmthoman-dev/cuff-code/blob/main/docs/BRIDGE.md">The bridge<span>Settings and the plugin's hooks</span></a>
+        <a href="https://github.com/cmthoman-dev/cuff-code/blob/main/docs/PRIVACY.md">Privacy<span>What is stored, what leaves your devices</span></a>
+        <a href="https://github.com/cmthoman-dev/cuff-code/blob/main/docs/MODELS.md">Speech models<span>Sources and licences</span></a>
+      </div>
+    </div>
+  </section>
+</main>
+
+<footer>
+  <div class="wrap">
+    <div class="tag">Build conversationally, off the cuff, on the go.</div>
+    <p><b>Unofficial.</b> Cuff Code is not affiliated with or endorsed by Anthropic. "Claude" and "Claude Code" are Anthropic's trademarks,
+      used here only to say what it works with.</p>
+    <p>Apache License 2.0 · <a href="https://github.com/cmthoman-dev/cuff-code">Source</a> ·
+      <a href="https://github.com/cmthoman-dev/cuff-code/issues">Issues</a> ·
+      <a href="https://github.com/cmthoman-dev/cuff-code/releases">Releases</a></p>
+    <p>Demo music: "Loopster" by Kevin MacLeod (incompetech.com), licensed under Creative Commons: By Attribution 4.0.</p>
+  </div>
+</footer>
+
+<script>
+  // The hero watch steps through a few real screens of the app.
+  (function () {
+    var caps = ['Your projects and sessions', 'Read what Claude wrote', 'Dictate: your words as you speak', 'Claude needs your answer', 'What needs you comes first'];
+    var imgs = document.querySelectorAll('#face img'), dots = document.getElementById('dots'), cap = document.getElementById('cap');
+    var i = 0, timer;
+    function show(n) {
+      imgs[i].classList.remove('on'); dots.children[i].classList.remove('on');
+      i = n; imgs[i].classList.add('on'); dots.children[i].classList.add('on'); cap.textContent = caps[i];
+    }
+    imgs.forEach(function (_, n) {
+      var b = document.createElement('button');
+      b.setAttribute('aria-label', caps[n]);
+      if (!n) b.className = 'on';
+      b.onclick = function () { show(n); clearInterval(timer); };
+      dots.appendChild(b);
+    });
+    if (!window.matchMedia('(prefers-reduced-motion: reduce)').matches) timer = setInterval(function () { show((i + 1) % imgs.length); }, 3200);
+  })();
+</script>
+</body>
+</html>
