@@ -137,6 +137,7 @@ test('one port: TLS goes to the https server, plain http to the http server when
   });
   await new Promise((r) => server.listen(0, '127.0.0.1', r));
   const port = server.address().port;
+  const own = { ca: c.cert, checkServerIdentity: (h, x) => (tlsCert.pinOf(new crypto.X509Certificate(x.raw)) === c.pin ? undefined : new Error('not the pinned key')) };
   const get = (mod, extra = {}) => new Promise((resolve, reject) => {
     const req = mod.request({ host: '127.0.0.1', port, path: '/x', method: 'POST', headers: { Authorization: 'Bearer secret' }, agent: false, ...extra }, (res) => {
       let t = ''; res.on('data', (d) => { t += d; }); res.on('end', () => resolve({ status: res.statusCode, body: t }));
@@ -146,11 +147,11 @@ test('one port: TLS goes to the https server, plain http to the http server when
   });
   try {
     assert.deepStrictEqual(await get(http), { status: 200, body: '{"tls":false}' });
-    assert.deepStrictEqual(await get(https, { rejectUnauthorized: false }), { status: 200, body: '{"tls":true}' });
+    assert.deepStrictEqual(await get(https, own), { status: 200, body: '{"tls":true}' });
     allow = false;
     assert.deepStrictEqual(await get(http), { status: 426, body: 'no' });
     assert.strictEqual(refused.length, 1);
-    assert.deepStrictEqual(await get(https, { rejectUnauthorized: false }), { status: 200, body: '{"tls":true}' }, 'https is never refused');
+    assert.deepStrictEqual(await get(https, own), { status: 200, body: '{"tls":true}' }, 'https is never refused');
     assert.strictEqual(seen.length, 3, 'the refused request never reached the handler');
   } finally { server.close(); fs.rmSync(dir, { recursive: true, force: true }); }
 });
@@ -248,9 +249,8 @@ test('loopback: plain http and https both answer, with the same token check; the
 test('https: one connection carries many requests, and a new connection resumes the session', async () => {
   const b = await startBridge();
   try {
-    // Node's agent reuses no connection made with checkServerIdentity, so this one checks the pin on the
-    // connection itself, as the apps' trust manager does.
-    const agent = new https.Agent({ keepAlive: true, maxSockets: 1, rejectUnauthorized: false });
+    // The pin check goes on the agent, which then keeps the connection (given with each request, it does not).
+    const agent = new https.Agent({ keepAlive: true, maxSockets: 1, ...pinned(b) });
     const keep = () => new Promise((resolve, reject) => {
       const req = https.request({ host: '127.0.0.1', port: b.port, path: '/api/permissions', headers: authed, agent }, (res) => {
         const socket = res.socket;
