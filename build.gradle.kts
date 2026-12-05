@@ -18,6 +18,18 @@ subprojects {
     }
 }
 
+// One version for the whole product: the VERSION file at the root (also what the bridge, the plugin and
+// the release tag follow; scripts/check-version.js checks them). Both apps take versionName from it and
+// versionCode = major*10000 + minor*100 + patch, so it only ever goes up. A release build passes the tag's
+// version explicitly (-PappVersionName=2.1.0 -PappVersionCode=20100), and that wins; it has to be the same.
+val productVersion = file("VERSION").readText().trim()
+val versionParts = Regex("""(\d+)\.(\d+)\.(\d+)""").matchEntire(productVersion)?.destructured
+    ?: throw GradleException("VERSION holds \"$productVersion\": it must look like 2.1.0.")
+val (versionMajor, versionMinor, versionPatch) = versionParts.toList().map { it.toInt() }
+if (versionMinor > 99 || versionPatch > 99) throw GradleException("VERSION $productVersion is out of range: minor and patch are 0 to 99.")
+if (!project.hasProperty("appVersionName")) extra["appVersionName"] = productVersion
+if (!project.hasProperty("appVersionCode")) extra["appVersionCode"] = (versionMajor * 10000 + versionMinor * 100 + versionPatch).toString()
+
 plugins {
     id("com.android.application") version "9.5.3" apply false
     // The Kotlin compiler comes with AGP's built-in Kotlin (there is no kotlin.android plugin any
