@@ -9,6 +9,7 @@ phone and the speech servers: [ARCHITECTURE.md](ARCHITECTURE.md). Installing it:
 ## Contents
 
 - [Starting and stopping](#starting-and-stopping)
+- [Versions and updating](#versions-and-updating)
 - [Setup page](#setup-page)
 - [Settings](#settings)
 - [The Claude CLI's saved login](#the-claude-clis-saved-login)
@@ -31,6 +32,8 @@ phone and the speech servers: [ARCHITECTURE.md](ARCHITECTURE.md). Installing it:
 | Start in the background, if not running | `.\bridge\start.ps1` |
 | Stop | `.\bridge\start.ps1 -Stop` |
 | Restart (after `git pull`, or a settings change) | `.\bridge\start.ps1 -Restart` |
+| Update to the newest release, restarting the bridge ([below](#versions-and-updating)) | `node bridge\update.js` or `.\bridge\start.ps1 -Update` |
+| Back to the version before the last update | `node bridge\update.js --rollback` or `.\bridge\start.ps1 -Rollback` |
 | Restart Claude Code's background services and sessions too ([below](#restarting-the-background-sessions)) | `node bridge\restart-sessions.js` |
 | Run in the foreground, to watch its output | `node bridge\bridge.js` |
 | Check the installation (reads only; OK, WARN or FAIL per check; `--fast`, `--json`) | `node bridge\start.js --doctor` or `.\doctor.ps1` |
@@ -92,6 +95,79 @@ exits. A bridge started meanwhile follows those processes until they end. The wa
 as working, and they take messages again when they're done. A chat that was cut off anyway, by a
 reboot or a crash, no longer reads as working, and a message picks it up where it stopped. Stop on
 the watch clears one that still does.
+
+## Versions and updating
+
+Cuff Code has **one version**: the number in the `VERSION` file at the root of the repository. The
+watch app, the phone app, the bridge, the `cuff-code` plugin (`.claude-plugin/plugin.json`) and the
+release tag are all that number, and a release ships all of them together (the apps' `versionCode` is
+`major*10000 + minor*100 + patch`; [Releases](SETUP.md#releases-for-maintainers) says how a version is
+made). The bridge tells its own:
+
+- in its log's first line (`Cuff Code bridge 2.1.0 listening on ...`) and on the setup page's checklist;
+- as `version` in the answer of `GET /api/settings` (the token is needed, as for everything but
+  `/api/identity`), which the phone app reads when it pairs the watch. When the app's version is not the
+  bridge's, it says so in one line under the pairing result (nothing stops working: the two just work best
+  at the same version). A bridge older than 2.1.0 reports none, which reads as older too.
+
+**Updating from a release.** A release has a *bridge bundle* (`bridge-bundle-vX.Y.Z.tar.gz`: the bridge,
+the plugin and the installer scripts, without tests or apps). `update.js` installs it:
+
+```powershell
+node bridge\update.js                   # the newest published release (or: .\bridge\start.ps1 -Update)
+node bridge\update.js --check           # what is installed and what is newest; changes nothing
+node bridge\update.js --version 2.1.0   # one particular release, an older one too
+node bridge\update.js --rollback        # back to the version before the last update
+```
+
+(`node bridge/start.js --update` and `.\bridge\start.ps1 -Update` run the same; `-Rollback`, `-Check` and
+`-Version 2.1.0` are the PowerShell spellings of the options.) It asks GitHub for the release, downloads the
+bundle and `SHA256SUMS`, and checks the bundle's SHA-256 against it. Then it unpacks the bundle into a new folder,
+checks that the folder says it is the release's version, points `current` at it and restarts the bridge with
+`start.js --restart`. Nothing is changed before the checks pass, and a version already unpacked is not touched.
+The version before stays for `--rollback` (running it again goes forward again); older ones are deleted.
+Other options: `--no-restart` (switch, but restart the bridge yourself), `--force` (do it though that
+version is the current one), `--root DIR`.
+
+Where it keeps the versions (the *install folder*; the bridge's own folder `~/.cuffcode` with the token,
+settings and logs is never touched, and neither are your chats):
+
+```
+<install folder>/versions/2.1.0/    one release, unpacked: bridge/, hooks/, .claude-plugin/, VERSION, install.ps1 ...
+<install folder>/versions/2.0.2/    the one before, for --rollback
+<install folder>/current            a text file: "2.1.0"
+<install folder>/previous           a text file: "2.0.2"
+```
+
+The folder is `%LOCALAPPDATA%\cuff-code` on Windows and `$XDG_DATA_HOME/cuff-code` (default
+`~/.local/share/cuff-code`) elsewhere; `CUFF_INSTALL_DIR` or `--root` names another, and an `update.js`
+that runs from `<install folder>/versions/<v>/bridge` uses its own. The pointers are text files because a link
+needs rights on Windows that an ordinary account may not have. `start.js` and `start.ps1` read `current`:
+run from any copy that is not a git checkout (the bundle you unpacked, the plugin's copy), they start the
+release in use, and say so (`--here` / `-Here` starts the copy you ran instead). So the plugin's hook, a logon
+task and the setup page's Restart button all start the version you updated to.
+
+To start from a release instead of a clone: download `bridge-bundle-vX.Y.Z.tar.gz` and `SHA256SUMS` from the
+release, [check them](SETUP.md#verifying-a-download), unpack the bundle anywhere, and run `node bridge/update.js`
+from the unpacked folder (it installs the newest release into the install folder; the unpacked copy can then go).
+For a private repository set `GITHUB_TOKEN` (or `GH_TOKEN`) to a token that can read it.
+
+**A git checkout is developer mode.** It is updated with `git pull` and
+`node bridge/start.js --restart`; `update.js` run in one says so and does nothing (unless you name an install
+folder with `--root` or `CUFF_INSTALL_DIR`), and `start.js` in a checkout always runs itself. From a checkout
+you cannot `--rollback`; use `git`.
+
+What the check proves: the `SHA256SUMS` file comes from the same release, so a match shows the download
+arrived whole, not who built it. For that, verify the
+[build attestation](SETUP.md#verifying-a-download) of the bundle (`gh attestation verify`). The downloader
+accepts https only (plain http only for this computer's own address, which the tests use), sends the token only to
+GitHub's API and never along a redirect to another host, reads the bundle with its own small tar reader that
+refuses links, devices, absolute paths and `..`, and caps the sizes. `CUFF_UPDATE_API` (default
+`https://api.github.com/repos/cmthoman-dev/cuff-code`) points it at another release source; the tests use it.
+
+What an update does not do: it does not update the plugin Claude Code has installed (`claude plugin marketplace update cuff-code`
+then `claude plugin update cuff-code@cuff-code`: the plugin's version is the release's), the dictation or voice
+setup (run the installer again with `-Dictation` / `-Tts`), or the apps (install the release's APKs).
 
 ## Setup page
 
@@ -591,7 +667,7 @@ plugin's hook can tell the bridge from another program on the port before it sen
 | `POST /api/session/answer` | `{project, session, tool, answers}`: the answer to the question dialog a session waits on ([below](#answering-a-sessions-question-from-the-watch)). 409 when that question no longer waits or can only be answered at the computer; 400 when the answer does not fit it. |
 | `POST /api/relay/setup` | Asks a project's coordinator for a Watch relay thread ([SETUP.md](SETUP.md#5-optional-the-watch-relay-thread)). |
 | `GET`/`POST /api/workers` | A chat's own background worker limits, or (`null`) back to the defaults. |
-| `GET`/`POST /api/settings` | What the watch switches on the bridge: the Haiku relay fallback and the background worker limits (`settings.json`). |
+| `GET`/`POST /api/settings` | What the watch switches on the bridge: the Haiku relay fallback and the background worker limits (`settings.json`). The answer also has `version`, the bridge's version ([Versions and updating](#versions-and-updating)). |
 | `GET`/`POST /api/model` | A session's model and effort. |
 | `GET /api/usage` | Weekly usage (of the chat's account) and a chat's context use, for the rings; also `fiveHour` and `fable` (the Fable models' own weekly limit), each -1 where the plan has none (or where the bridge could only read the weekly figure from a model turn). They come from one request to the usage endpoint with the CLI's own login. |
 | `GET /api/archived`, `POST /api/archive` | The watch's archive list. |
