@@ -16,9 +16,9 @@
 //   --root DIR    the folder of versions (default below; CUFF_INSTALL_DIR does the same)
 //
 // What it does: asks GitHub for the release's bridge bundle (bridge-bundle-vX.Y.Z.tar.gz), its SHA256SUMS
-// and SHA256SUMS.sig. It checks the signature of SHA256SUMS against the public keys in release-key.pub of
-// the copy that is running (release-keys.js: Ed25519, signed by the release workflow), and refuses to go
-// on without a good one. Only then does it believe the bundle's hash in SHA256SUMS and check the bundle
+// and SHA256SUMS.sig. It checks the signatures of SHA256SUMS against the public keys in release-key.pub of
+// the copy that is running (release-keys.js: Ed25519 and, from Node 24.6.0, ML-DSA-65 too, made by the release
+// workflow), and refuses to go on without good ones. Only then does it believe the bundle's hash in SHA256SUMS and check the bundle
 // against it. Then it unpacks it into <root>/versions/X.Y.Z (a version already there is not touched),
 // checks it holds that version, points <root>/current at it and restarts the bridge with
 // start.js --restart. The version before stays for --rollback; older ones are deleted. The bridge's own
@@ -228,9 +228,10 @@ async function update(opts, ctx) {
     log('Downloading ' + assetName + '.');
     const [bytes, sumText, sig] = await Promise.all([fetchAsset(bundle), fetchAsset(sums), fetchAsset(sigAsset)]);
     // Before any hash in SHA256SUMS is believed: it must carry a signature of a key this copy trusts.
-    const signer = releaseKeys.verifySums(sumText, sig, trusted);
-    if (!signer) fail('SHA256SUMS.sig is not a good signature of SHA256SUMS by any key this copy trusts (' + trusted.map((k) => k.id).join(', ') + '): the release was not signed by the maintainer, or was changed. Nothing was installed.');
-    log('SHA256SUMS is signed by key ' + signer + '.');
+    const verdict = releaseKeys.verifyRelease(sumText, sig.toString('utf8'), trusted, { pq: ctx.pq });
+    if (!verdict.ok) fail(verdict.error + ' Nothing was installed.');
+    log('SHA256SUMS is signed by ' + verdict.signers.join(' and ') + '.');
+    for (const w of verdict.warnings) log('WARNING: ' + w);
     const want = sumFor(sumText.toString('utf8'), assetName);
     if (!want) fail('SHA256SUMS does not list ' + assetName + '.');
     const got = crypto.createHash('sha256').update(bytes).digest('hex');
@@ -293,7 +294,9 @@ function trustedKeys(env, api, bridgeDir) {
   try { return { file, keys: releaseKeys.readKeyFile(file) }; } catch (e) { return fail(e.message); }
 }
 
-async function main(argv, { env = process.env, log = (m) => console.log(m), bridgeDir = __dirname } = {}) {
+// `pq`: whether to check the post-quantum (ML-DSA) signature, which this Node can only do from 24.6.0; the
+// default asks the running Node, and the tests say false to stand in for an older one.
+async function main(argv, { env = process.env, log = (m) => console.log(m), bridgeDir = __dirname, pq = releaseKeys.mlDsaSupported() } = {}) {
   let release = () => {};
   try {
     const opts = parseArgs(argv);
@@ -308,7 +311,7 @@ async function main(argv, { env = process.env, log = (m) => console.log(m), brid
     const root = rootFor(opts, env, bridgeDir);
     const api = (env.CUFF_UPDATE_API || DEFAULT_API).replace(/\/+$/, '');
     const trust = trustedKeys(env, api, bridgeDir);
-    const ctx = { root, api, token: env.GITHUB_TOKEN || env.GH_TOKEN || '', log, env, keys: trust.keys, keyFile: trust.file };
+    const ctx = { root, api, token: env.GITHUB_TOKEN || env.GH_TOKEN || '', log, env, keys: trust.keys, keyFile: trust.file, pq };
     if (opts.rollback) { release = lock(root); return rollback(opts, ctx); }
     if (!opts.check) release = lock(root);
     return await update(opts, ctx);

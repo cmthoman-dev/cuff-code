@@ -16,6 +16,7 @@ const update = require('./update.js');
 const tar = require('./tar.js');
 const releases = require('./releases.js');
 const releaseKeys = require('./release-keys.js');
+const { PQ_PUBLIC_PEM } = require('./release-fixture.test.js');
 const { build } = require('../scripts/build-bridge-bundle.js');
 
 const freePort = () => new Promise((resolve) => { const s = net.createServer().listen(0, '127.0.0.1', () => { const p = s.address().port; s.close(() => resolve(p)); }); });
@@ -46,20 +47,26 @@ const bundleOf = (t, version) => build({ root: fakeSource(t, version) }).bytes;
 
 const sha = (buf) => crypto.createHash('sha256').update(buf).digest('hex');
 
-// Throwaway signing keys, made here: the maintainer's real key never comes near a test. KEY is the one the
-// "installed copy" trusts (written to a file that CUFF_RELEASE_KEY_FILE names, which only a loopback release
-// source may do); OTHER is a stranger's.
-const pair = () => {
-  const { publicKey, privateKey } = crypto.generateKeyPairSync('ed25519');
-  return { publicPem: publicKey.export({ type: 'spki', format: 'pem' }), privatePem: privateKey.export({ type: 'pkcs8', format: 'pem' }) };
+// Throwaway signing keys, made here: the maintainer's real keys never come near a test. KEY is what the
+// "installed copy" trusts: an Ed25519 key and an ML-DSA key (on a Node that has none, only a fixture public key:
+// the release is then signed with Ed25519 alone, which is what such a Node checks). The key file is named by
+// CUFF_RELEASE_KEY_FILE, which only a loopback release source may do. OTHER is a stranger's.
+const PQ = releaseKeys.mlDsaSupported();
+const gen = (alg) => {
+  const k = crypto.generateKeyPairSync(alg);
+  return { alg, pub: k.publicKey.export({ type: 'spki', format: 'pem' }), priv: k.privateKey.export({ type: 'pkcs8', format: 'pem' }), id: releaseKeys.fingerprint(k.publicKey) };
 };
-const KEY = pair();
-const OTHER = pair();
+const hybrid = () => ({ ed: gen('ed25519'), pq: PQ ? gen('ml-dsa-65') : { alg: 'ml-dsa-65', pub: PQ_PUBLIC_PEM, priv: null } });
+const KEY = hybrid();
+const OTHER = hybrid();
+const pubsOf = (...sets) => sets.map((s) => s.ed.pub + '\n' + s.pq.pub).join('\n');
 const keyDir = fs.mkdtempSync(path.join(os.tmpdir(), 'cuff-keys-'));
 process.on('exit', () => { try { fs.rmSync(keyDir, { recursive: true, force: true }); } catch {} });
 const KEY_FILE = path.join(keyDir, 'release-key.pub');
-fs.writeFileSync(KEY_FILE, '# throwaway test key\n' + KEY.publicPem);
-const sign = (data, who = KEY) => releaseKeys.signSums(Buffer.from(data), who.privatePem);
+fs.writeFileSync(KEY_FILE, '# throwaway test keys\n' + pubsOf(KEY));
+const linesOf = (data, ...parts) => releaseKeys.signLines(Buffer.from(data), parts.filter((x) => x.priv).map((x) => ({ alg: x.alg, id: x.id, key: crypto.createPrivateKey(x.priv) })));
+// SHA256SUMS.sig as the release workflow would make it: every private key we have (ML-DSA only where this Node has it).
+const sign = (data, who = KEY) => linesOf(data, who.ed, who.pq);
 
 // The API server. `rels`: { '2.1.0': { bundle, sums?, draft?, noBundle?, noSums?, noSig?, sig?, signedSums?, signWith? } }; `latest` is
 // what /releases/latest names. SHA256SUMS.sig is, unless said otherwise, KEY's signature of the SHA256SUMS served
@@ -110,11 +117,11 @@ async function releaseServer(t, rels, latest) {
 }
 
 // One run of the updater, in this process: its output lines, its exit code, and where things are.
-async function run(t, server, root, args = [], extraEnv = {}) {
+async function run(t, server, root, args = [], extraEnv = {}, mainOpts = {}) {
   const lines = [];
   const bridgeDir = path.join(tmp(t, 'cuff-copy-'), 'bridge'); // a copy that is no git checkout
   const env = { ...process.env, CUFF_INSTALL_DIR: root, CUFF_UPDATE_API: server.api, CUFF_RELEASE_KEY_FILE: KEY_FILE, GITHUB_TOKEN: '', GH_TOKEN: '', ...extraEnv };
-  const code = await update.main(['--no-restart', ...args], { env, log: (m) => lines.push(m), bridgeDir });
+  const code = await update.main(['--no-restart', ...args], { env, log: (m) => lines.push(m), bridgeDir, ...mainOpts });
   return { code, out: lines.join('\n') };
 }
 
@@ -239,11 +246,13 @@ test('a release without SHA256SUMS, without a bundle, without a signature, or wh
 
 // --- signatures ---
 
-test('a signed release says which key signed it', async (t) => {
+test('a signed release says which keys signed it', async (t) => {
   const root = tmp(t);
   const r = await run(t, await releaseServer(t, { '2.1.0': { bundle: bundleOf(t, '2.1.0') } }, '2.1.0'), root);
   assert.strictEqual(r.code, 0, r.out);
-  assert.match(r.out, /SHA256SUMS is signed by key [0-9a-f]{16}\./);
+  assert.match(r.out, /SHA256SUMS is signed by Ed25519 key [0-9a-f]{16}/);
+  if (PQ) assert.match(r.out, /and ML-DSA key [0-9a-f]{16}/);
+  assert.strictEqual(/WARNING/.test(r.out), !PQ, 'a warning exactly when this Node cannot check ML-DSA');
 });
 
 test('a SHA256SUMS changed after it was signed (a different bundle, with its own hash) is refused', async (t) => {
@@ -264,15 +273,61 @@ test('a SHA256SUMS changed after it was signed (a different bundle, with its own
   assert.match(r2.out, /not a good signature/);
 });
 
-test('a signature by a key this copy does not trust, garbage, or an empty one is refused', async (t) => {
+test('signatures by keys this copy does not know, garbage, an empty file or the old bare form are refused', async (t) => {
   for (const rel of [{ signWith: OTHER }, { sig: 'not base64 at all!\n' }, { sig: '' }, { sig: Buffer.alloc(64).toString('base64') + '\n' }]) {
     const root = tmp(t);
     const r = await run(t, await releaseServer(t, { '2.1.0': { bundle: bundleOf(t, '2.1.0'), ...rel } }, '2.1.0'), root);
     assert.strictEqual(r.code, 1, JSON.stringify(rel) + ' ' + r.out);
-    assert.match(r.out, /not a good signature/);
+    assert.match(r.out, /no good Ed25519 signature|not in the expected form/);
     assert.strictEqual(releases.readPointer(root, 'current'), '');
     assert.deepStrictEqual(releases.installedVersions(root), []);
   }
+});
+
+test('a bad Ed25519 signature is refused, whatever else is good', async (t) => {
+  const sums = (bundle) => sha(bundle) + '  bridge-bundle-v2.1.0.tar.gz\n';
+  const bundle = bundleOf(t, '2.1.0');
+  const good = sign(sums(bundle)).trim().split('\n');
+  const [alg, id, b64] = good.find((l) => l.startsWith('ed25519')).split(' ');
+  const flipped = Buffer.from(b64, 'base64'); flipped[3] ^= 1;
+  const sig = [alg + ' ' + id + ' ' + flipped.toString('base64'), ...good.filter((l) => !l.startsWith('ed25519'))].join('\n') + '\n';
+  const root = tmp(t);
+  const r = await run(t, await releaseServer(t, { '2.1.0': { bundle, sig } }, '2.1.0'), root);
+  assert.strictEqual(r.code, 1);
+  assert.match(r.out, /Ed25519 signature of key [0-9a-f]{16}[\s\S]*not a good signature/);
+  assert.deepStrictEqual(releases.installedVersions(root), []);
+});
+
+test('a bad ML-DSA signature is refused even with a good Ed25519 one; a missing one is refused', { skip: PQ ? false : 'this Node.js has no ML-DSA' }, async (t) => {
+  const bundle = bundleOf(t, '2.1.0');
+  const sums = sha(bundle) + '  bridge-bundle-v2.1.0.tar.gz\n';
+  const [alg, id, b64] = linesOf(sums, KEY.pq).trim().split(' ');
+  const flipped = Buffer.from(b64, 'base64'); flipped[10] ^= 1;
+  const spoiled = linesOf(sums, KEY.ed) + alg + ' ' + id + ' ' + flipped.toString('base64') + '\n';
+  let root = tmp(t);
+  let r = await run(t, await releaseServer(t, { '2.1.0': { bundle, sig: spoiled } }, '2.1.0'), root);
+  assert.strictEqual(r.code, 1);
+  assert.match(r.out, /ML-DSA signature of key [0-9a-f]{16}[\s\S]*not a good signature/);
+  assert.deepStrictEqual(releases.installedVersions(root), []);
+  root = tmp(t);
+  r = await run(t, await releaseServer(t, { '2.1.0': { bundle, sig: linesOf(sums, KEY.ed) } }, '2.1.0'), root);
+  assert.strictEqual(r.code, 1);
+  assert.match(r.out, /no ML-DSA signature/);
+  assert.deepStrictEqual(releases.installedVersions(root), []);
+});
+
+test('on a Node that cannot check ML-DSA, a release with a good Ed25519 signature installs, with a warning to upgrade', async (t) => {
+  const bundle = bundleOf(t, '2.1.0');
+  const sums = sha(bundle) + '  bridge-bundle-v2.1.0.tar.gz\n';
+  const root = tmp(t);
+  const server = await releaseServer(t, { '2.1.0': { bundle, sig: linesOf(sums, KEY.ed) } }, '2.1.0');
+  const r = await run(t, server, root, [], {}, { pq: false }); // pq: false stands in for a Node before 24.6.0
+  assert.strictEqual(r.code, 0, r.out);
+  assert.match(r.out, /WARNING: This Node\.js \([^)]+\) cannot check the post-quantum \(ML-DSA\) signature[\s\S]*24\.6\.0[\s\S]*Upgrade Node\.js/);
+  assert.strictEqual(releases.readPointer(root, 'current'), '2.1.0');
+  // The warning does not make a bad Ed25519 signature acceptable.
+  const bad = await run(t, await releaseServer(t, { '2.1.0': { bundle, sig: linesOf(sums, OTHER.ed) } }, '2.1.0'), tmp(t), [], {}, { pq: false });
+  assert.strictEqual(bad.code, 1);
 });
 
 test('a copy with the placeholder key file (no key) installs nothing, however good the release', async (t) => {
@@ -285,28 +340,30 @@ test('a copy with the placeholder key file (no key) installs nothing, however go
   assert.deepStrictEqual(releases.installedVersions(root), []);
 });
 
-test('with several trusted keys any one may have signed; the signature file may hold several signatures', async (t) => {
-  const both = path.join(keyDir, 'both.pub');
-  fs.writeFileSync(both, OTHER.publicPem + '\n# the old one\n' + KEY.publicPem);
+test('rotation: a release signed by the old and the new keys installs on a copy that knows either', async (t) => {
   const bundle = bundleOf(t, '2.1.0');
-  for (const rel of [{ signWith: OTHER }, { signWith: KEY }]) {
-    const r = await run(t, await releaseServer(t, { '2.1.0': { bundle, ...rel } }, '2.1.0'), tmp(t), [], { CUFF_RELEASE_KEY_FILE: both });
+  const sums = sha(bundle) + '  bridge-bundle-v2.1.0.tar.gz\n';
+  const onlyOld = path.join(keyDir, 'old.pub');
+  fs.writeFileSync(onlyOld, pubsOf(KEY));
+  const onlyNew = path.join(keyDir, 'new.pub');
+  fs.writeFileSync(onlyNew, pubsOf(OTHER));
+  const sig = sign(sums, KEY) + sign(sums, OTHER);
+  for (const file of [onlyOld, onlyNew]) {
+    const r = await run(t, await releaseServer(t, { '2.1.0': { bundle, sums, sig } }, '2.1.0'), tmp(t), [], { CUFF_RELEASE_KEY_FILE: file });
     assert.strictEqual(r.code, 0, r.out);
   }
-  // Two signatures, one of them a stranger's, the other by a trusted key.
-  const sums = sha(bundle) + '  bridge-bundle-v2.1.0.tar.gz\n';
-  const two = sign(sums, OTHER) + sign(sums, KEY);
-  const r = await run(t, await releaseServer(t, { '2.1.0': { bundle, sums, sig: two } }, '2.1.0'), tmp(t));
-  assert.strictEqual(r.code, 0, r.out);
+  // A later release signed with the new keys only: refused by a copy that knows only the old ones.
+  const later = await run(t, await releaseServer(t, { '2.1.0': { bundle, sums, sig: sign(sums, OTHER) } }, '2.1.0'), tmp(t), [], { CUFF_RELEASE_KEY_FILE: onlyOld });
+  assert.strictEqual(later.code, 1);
 });
 
 test('the key file named by CUFF_RELEASE_KEY_FILE counts only for a release source on this computer', () => {
   const dir = tmp({ after() {} }, 'cuff-bd-');
-  fs.writeFileSync(path.join(dir, 'release-key.pub'), KEY.publicPem);
+  fs.writeFileSync(path.join(dir, 'release-key.pub'), pubsOf(KEY));
   const env = { CUFF_RELEASE_KEY_FILE: path.join(keyDir, 'both.pub') };
   assert.strictEqual(update.trustedKeys(env, 'https://api.github.com/repos/o/r', dir).file, path.join(dir, 'release-key.pub'));
   assert.strictEqual(update.trustedKeys(env, 'http://127.0.0.1:9/repos/o/r', dir).file, env.CUFF_RELEASE_KEY_FILE);
-  assert.strictEqual(update.trustedKeys({}, 'https://api.github.com/repos/o/r', dir).keys.length, 1);
+  assert.strictEqual(update.trustedKeys({}, 'https://api.github.com/repos/o/r', dir).keys.length, 2);
   fs.rmSync(dir, { recursive: true, force: true });
 });
 
@@ -323,7 +380,7 @@ test('the bridge itself updates: bridge.js --update, --check-update and --rollba
   assert.match(check.out, /Installed: none[\s\S]*update is available: node bridge\/bridge\.js --update/);
   const up = await bridgeJs('--update', '--root', root, '--no-restart');
   assert.strictEqual(up.code, 0, up.out);
-  assert.match(up.out, /signed by key/);
+  assert.match(up.out, /signed by Ed25519 key/);
   assert.strictEqual(releases.readPointer(root, 'current'), '2.1.0');
   const back = await bridgeJs('--rollback', '--no-restart');
   assert.strictEqual(back.code, 1);

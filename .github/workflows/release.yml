@@ -3,9 +3,9 @@ name: Release
 #   git tag v1.2.0 && git push origin v1.2.0
 # It runs the tests, builds both apps signed with the release key, checks the signatures, and leaves a DRAFT
 # GitHub release with the two APKs, the bridge bundle (what `node bridge/update.js` installs), SHA256SUMS and the
-# licence lists, plus a build provenance attestation. SHA256SUMS is signed with the Ed25519 key in the
-# RELEASE_SIGNING_KEY secret (SHA256SUMS.sig): `node bridge/bridge.js --update` installs a release only when that
-# signature verifies against bridge/release-key.pub. One tag, one version for everything: the tag must equal the
+# licence lists, plus a build provenance attestation. SHA256SUMS is signed twice (Ed25519 and the post-quantum
+# ML-DSA-65) with the two private keys in the RELEASE_SIGNING_KEY secret (SHA256SUMS.sig): `node bridge/bridge.js
+# --update` installs a release only when those signatures verify against bridge/release-key.pub. One tag, one version for everything: the tag must equal the
 # VERSION file and the plugin's version (scripts/check-version.js). Nothing is published until you publish the draft
 # yourself.
 #
@@ -139,8 +139,9 @@ jobs:
         with:
           node-version: 26
 
-      # Stop here, loudly, before anything is built, if there is no signing key for SHA256SUMS, if
-      # bridge/release-key.pub is still the placeholder, or if the secret is not the private half of a key in it.
+      # Stop here, loudly, before anything is built, if there is no signing secret for SHA256SUMS, if it lacks
+      # either of the two keys (Ed25519, ML-DSA), if bridge/release-key.pub is still the placeholder, or if a key in
+      # the secret is not the private half of a key in that file.
       - name: Check the release signing key
         env:
           RELEASE_SIGNING_KEY: ${{ secrets.RELEASE_SIGNING_KEY }}
@@ -270,8 +271,9 @@ jobs:
           sha256sum --check SHA256SUMS
           ls -l
 
-      # The signature that `bridge.js --update` checks before it believes any hash in SHA256SUMS. It is verified
-      # against bridge/release-key.pub before it is written, so a release nobody could install cannot be made.
+      # The signatures that `bridge.js --update` checks before it believes any hash in SHA256SUMS (one per key). They
+      # are verified against bridge/release-key.pub, the way the updater will, before they are written, so a release
+      # nobody could install cannot be made. Needs Node.js 24.6.0 or later for ML-DSA: the job's Node is 26.
       - name: Sign SHA256SUMS
         env:
           RELEASE_SIGNING_KEY: ${{ secrets.RELEASE_SIGNING_KEY }}
