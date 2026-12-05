@@ -22,8 +22,10 @@ CI runs the same on every push and pull request.
 ## What a change needs
 
 - A behaviour change comes with a test that fails without it, and with the docs that describe it.
-- Changing a hook, or a script the plugin runs, means raising the version in
-  `.claude-plugin/plugin.json` so installed copies update (CI checks this on pull requests).
+- Changing a hook, or a script the plugin runs, needs no version bump of its own: the plugin is released
+  with the product (its marketplace follows the `release` branch, moved when a release is published), and
+  `VERSION` with `.claude-plugin/plugin.json` goes up once per release (CI checks the two agree; the Release
+  workflow checks the version is newer than the last release).
 - **No personal data** in code, tests, docs, pictures or commit messages: no names, email addresses,
   tokens, host names, IP addresses or paths with a user name. Tests and guide pictures use made-up chats.
 - The bridge has no dependencies, and that is on purpose. Speech runs on the CPU by default; do not make

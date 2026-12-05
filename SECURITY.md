@@ -31,6 +31,54 @@ Claude CLI's saved login for three read-only requests to Anthropic. See
 [docs/PRIVACY.md](docs/PRIVACY.md) and [docs/BRIDGE.md](docs/BRIDGE.md) for the threat model and what is
 kept where.
 
+## Release signing keys
+
+Each release's `SHA256SUMS` (the SHA-256 of every file of the release) is signed with two keys, an Ed25519 key and
+an ML-DSA-65 (post-quantum) key, in `SHA256SUMS.sig`. Their public halves are in
+[`bridge/release-key.pub`](bridge/release-key.pub); the fingerprint is the SHA-256 of the key's public SPKI (DER)
+form, and the id is its first 16 hex digits. The same table is in [README.md](README.md) and in every release's
+notes; check that they agree before you trust your first download.
+
+| Key | Id | SHA-256 fingerprint |
+| --- | --- | --- |
+| Ed25519 | not made yet | the maintainer adds it with the keys, before the first release |
+| ML-DSA-65 | not made yet | the maintainer adds it with the keys, before the first release |
+
+To check a download by hand, use `scripts/verify-release.js` (one file, no dependencies; fetch it at the release's
+commit and read it) with `--fingerprint` for both keys, or OpenSSL: the commands are in
+[docs/SETUP.md, "Verifying a download"](docs/SETUP.md#verifying-a-download) and in the release notes.
+
+## Updates: what the signatures protect, and what they do not
+
+`node bridge/bridge.js --update` installs a release only when `SHA256SUMS.sig` verifies against the keys in the
+`release-key.pub` of the copy that is already installed, and the bundle matches the signed `SHA256SUMS`. So:
+
+- **A changed download is refused**: a bundle, `SHA256SUMS` or signature altered on GitHub, by a mirror or on the way.
+- **A release by anyone but the holder of the private keys is refused**, even one published on the real repository by
+  someone who can push to it, because the keys live only in the `release` environment's secret, behind required review.
+- **Hybrid, where Node.js can check it.** The Ed25519 signature is always required. The ML-DSA signature is required too,
+  and checked, **only on Node.js 24.6.0 or later** (the first with ML-DSA in its crypto). On such a Node, an ML-DSA that
+  fails to start is a refusal, never a quiet fall back. On an older Node.js the post-quantum signature cannot be checked:
+  the update says so and accepts Ed25519 alone, unless that install has checked an ML-DSA signature before (it notes that
+  in `<install folder>/pq-verified`), in which case it refuses.
+
+What they do **not** protect against:
+
+- **Freshness and freeze attacks.** There is no signed, dated statement of which release is the newest. Someone who can
+  change what the GitHub API answers (or who controls the network path and could break TLS) could keep showing an older,
+  genuinely signed release as the newest, so an install stays on it; `--version` installs older signed releases on
+  purpose too. An update never goes to a version that was not signed, but it can be held back. A signed `latest.json`
+  with an expiry would close this; there is none yet.
+- **A takeover of the maintainer's GitHub account.** Whoever controls the account can change the workflow, the
+  environment's reviewers and its secrets, and so sign a release with the real keys, or commit new public keys that the
+  next release then carries. The signatures show that a release came from whoever holds the keys, not that they are
+  still the maintainer. Keys are rotated only in a release signed by the old keys, so a new key cannot be slipped into
+  an existing install without them; but a first download trusts whatever key file it came with, which is why the
+  fingerprints are published in three places above.
+- **The first download.** A copy trusts the `release-key.pub` it came with. Check that first copy by hand (above).
+- **What runs after it is installed.** The signature says who made a release, not that it is free of bugs. The build
+  attestation says which commit and workflow built the files (docs/SETUP.md).
+
 ## Supported versions
 
 Only the latest release.

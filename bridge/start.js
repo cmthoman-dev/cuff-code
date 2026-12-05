@@ -8,10 +8,14 @@
 //   node bridge/start.js --here     start this copy even from a git worktree (CUFF_HERE=1 does the same)
 //   node bridge/start.js --setup    open the setup page in your browser (the link holds a one-time key)
 //   node bridge/start.js --doctor   check this installation, one line per check (only reads; --fast, --json)
+//   node bridge/start.js --update   alias of: node bridge/bridge.js --update (also --check-update, --rollback; see update.js)
 //
 // Run from a linked git worktree (.claude/worktrees/<name>), it starts the bridge from the main
 // checkout instead: the speech servers' setup folders only exist there. --here starts the worktree's
 // own bridge, for testing a change to it.
+//
+// A copy that is not a git checkout (a release's bridge bundle, the plugin's copy) starts the release in
+// use instead when one was installed with update.js (see releases.js); --here starts this copy anyway.
 //
 // Settings come from ~/.cuffcode/config.json (see docs/BRIDGE.md). Output goes to
 // ~/.cuffcode/bridge.log and bridge.err.log (the access token is not written there).
@@ -23,6 +27,7 @@ const path = require('path');
 const { spawn } = require('child_process');
 const { resolveBridge } = require('./main-checkout');
 const { portOwners } = require('./port-owner');
+const { installedBridge } = require('./releases');
 
 const state = process.env.CUFF_STATE_DIR || path.join(os.homedir(), '.cuffcode');
 let config = {};
@@ -85,7 +90,13 @@ async function start() {
   const out = fs.openSync(log, 'w');
   const err = fs.openSync(path.join(state, 'bridge.err.log'), 'w');
   const here = process.argv.includes('--here') || /^(1|true|yes)$/i.test(process.env.CUFF_HERE || '');
-  const { bridge, main } = resolveBridge(__dirname, { here });
+  let { bridge, main } = resolveBridge(__dirname, { here });
+  // Not from a git checkout: the release that update.js made current, when there is one.
+  const installed = main ? null : installedBridge(__dirname, { here });
+  if (installed) {
+    bridge = installed.bridge;
+    console.log('Starting the installed release ' + installed.version + ' (' + installed.root + '). --here starts this copy instead.');
+  }
   if (main) console.log('Run from a git worktree: starting the bridge from the main checkout (' + main + ') so speech to text and text to speech work. --here starts this copy instead.');
   const child = spawn(node, [bridge], { cwd: state, detached: true, stdio: ['ignore', out, err], windowsHide: true });
   child.on('error', (e) => console.log('Could not start the bridge: ' + e.message));
@@ -112,6 +123,9 @@ function setup() {
   const args = process.argv.slice(2).filter((a) => a !== '--here');
   const arg = args[0] || '';
   if (arg === '--setup') { setup(); return; }
+  // The updater is the release's own: this copy's, which fetches the newest bundle and switches to it.
+  // (bridge.js --update does the same and is the main way in; this is an alias.)
+  if (arg === '--update' || arg === '--check-update' || arg === '--rollback') { process.exitCode = await require('./update.js').main(arg === '--rollback' ? args : arg === '--check-update' ? ['--check', ...args.slice(1)] : args.slice(1)); return; }
   // Only reads: Node and Claude versions, bind address, port and identity, firewall, permissions, models.
   if (arg === '--doctor') { process.exitCode = await require('./doctor.js').main(args.slice(1)); return; }
   if (arg === '--stop' || arg === '--restart') {

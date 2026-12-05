@@ -1,7 +1,7 @@
 name: Bridge
-# The bridge on the computer and the Claude Code plugin: the bridge's tests, and the plugin's version
-# check. Runs on a pull request and on main when they change. It uses no secrets and the token below
-# can only read the repository.
+# The bridge on the computer and the Claude Code plugin: the bridge's tests, the version check, and a dry run of
+# the Release workflow's bridge path with throwaway keys. Runs on a pull request and on main when they change.
+# It uses no secrets and the token below can only read the repository.
 on:
   push:
     branches: [main]
@@ -9,7 +9,13 @@ on:
       - 'bridge/**'
       - 'hooks/**'
       - '.claude-plugin/**'
+      - 'VERSION'
+      - 'README.md'
+      - 'SECURITY.md'
+      - 'scripts/*.js'
       - '.github/workflows/bridge.yml'
+      - '.github/workflows/release.yml'
+      - '.github/workflows/publish.yml'
   pull_request:
     paths: *paths
   workflow_dispatch:
@@ -34,29 +40,43 @@ jobs:
       - run: node --check bridge/tasks.js
       - run: node --check bridge/chat-lines.js
       - run: node --check bridge/recent.js
+      - run: node --check bridge/update.js
+      - run: node --check bridge/releases.js
+      - run: node --check bridge/version.js
+      - run: node --check bridge/tar.js
+      - run: node --check scripts/build-bridge-bundle.js
+      - run: node --check scripts/check-version.js
+      - run: node --check bridge/release-keys.js
+      - run: node --check scripts/make-release-key.js
+      - run: node --check scripts/sign-release.js
+      - run: node --check scripts/verify-release.js
+      - run: node --check scripts/release-notes.js
+      - run: node --check scripts/release-dry-run.js
+      # One version for the whole product: VERSION (which the apps and the bridge read) and the plugin's version are
+      # the same number. main bumps it once per release, not per pull request: the plugin's users get changes only
+      # when a release is published (the marketplace follows the release branch, publish.yml), and the Release
+      # workflow refuses a version that is not newer than the release before (check-version.js --previous).
+      - run: node scripts/check-version.js
       # Run from inside the folder: newer Node takes "bridge/" as a file to run, not a folder to search.
       - run: node --test
         working-directory: bridge
-  plugin-version:
-    # What the plugin runs on the computer is its hooks and the scripts they start. Installed copies
-    # update only when the version in .claude-plugin/plugin.json changes, so a pull request that
-    # changes any of them has to change that version too.
-    if: github.event_name == 'pull_request'
+  release-dry-run:
+    # The Release workflow's bridge path before a real tag: build the bundle (twice, the same bytes), make throwaway
+    # signing keys with make-release-key.js, sign SHA256SUMS with sign-release.js as the workflow does, verify it
+    # with verify-release.js and the updater's rules, check a spoiled one fails, and write the release notes. The
+    # keys exist only in this run's temporary folder. Node 26: ML-DSA needs 24.6.0 or later.
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          fetch-depth: 0
-      - env:
-          BASE: origin/${{ github.base_ref }}
-        run: |
-          changed=$(git diff --name-only "$BASE"...HEAD -- hooks bridge/start.js bridge/main-checkout.js bridge/workers.js bridge/tasks.js bridge/moves.js)
-          if [ -z "$changed" ]; then echo "The plugin's scripts are unchanged."; exit 0; fi
-          echo "The plugin runs these, and they changed:"; echo "$changed"
-          old=$(git show "$BASE:.claude-plugin/plugin.json" | grep -m1 '"version"')
-          new=$(grep -m1 '"version"' .claude-plugin/plugin.json)
-          if [ "$old" = "$new" ]; then
-            echo "::error file=.claude-plugin/plugin.json::Bump the version in .claude-plugin/plugin.json: installed copies of the plugin only update when it changes."
-            exit 1
-          fi
-          echo "The plugin version changed: $new"
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 26
+      - run: node scripts/release-dry-run.js --out dist
+      # The bundle as a person would unpack it, with the system's own tar.
+      - run: |
+          set -eu
+          version="$(tr -d '[:space:]' < VERSION)"
+          tar -tzf "dist/bridge-bundle-v$version.tar.gz" > /dev/null
+          [ "$(tar -xzOf "dist/bridge-bundle-v$version.tar.gz" "cuff-code-bridge-$version/VERSION" | tr -d '[:space:]')" = "$version" ]

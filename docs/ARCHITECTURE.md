@@ -133,7 +133,7 @@ watch with its requests. Pairing is just putting the two on the watch, and it ne
    from a browser the page was opened in with the key in `~/.cuffcode/setup-key`)
    makes a link, `cuffcode://pair?url=<address>&token=<token>`, and draws it as a QR code.
 2. The phone app scans the code (Google's code scanner), or takes the link pasted or opened. It
-   asks the bridge for `/api/settings` with the token, to say whether it can reach it, then sends
+   asks the bridge for `/api/settings` with the token, to say whether it can reach it and whether its `version` is the app's own (the whole product has one version: [BRIDGE.md](BRIDGE.md#versions-and-updating)), then sends
    `{url, token}` to the watch as a Wear OS request on `/cuff-code/pair`.
 3. The watch app's listener (`DoneListener`) checks the shape, saves both in its settings and
    answers `{"ok": true}`, which the phone shows as "Paired".
@@ -277,7 +277,7 @@ from, its licence, its restrictions and the credit lines its authors ask for are
 | **Whisper distil-small.en** ([faster-whisper](https://github.com/SYSTRAN/faster-whisper), CTranslate2) | Dictation: speech to words | NVIDIA graphics card (about 0.5 GB of its memory, ~0.15 s a pass); the CPU without one | Hugging Face, `Systran/faster-distil-whisper-small.en` | Hugging Face cache (`%USERPROFILE%\.cache\huggingface`), on first start |
 | **Silero VAD** | Dictation: finds where speech is | CPU | Bundled with faster-whisper | Nothing to download |
 | **punct_cap_seg_en** ([punctuators](https://github.com/1-800-BAD-CODE/punctuators), ONNX) | Dictation: punctuation and capitals for the live and final text | CPU, ~45 ms | Hugging Face, `1-800-BAD-CODE/punct_cap_seg_en` | Hugging Face cache, on first start |
-| **CAM++** (WeSpeaker, VoxCeleb, ONNX through [sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx)) | Voice match: a voiceprint of your voice, and a score for each half second | CPU, ~25 ms | sherpa-onnx's speaker-recognition release, ~29 MB | `bridge\stt\models\`, the first time voice match is used |
+| **CAM++** (WeSpeaker, VoxCeleb, ONNX through [sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx)) | Voice match: a voiceprint of your voice, and a score for each half second | CPU, ~25 ms | sherpa-onnx's speaker-recognition release, ~29 MB | `bridge\stt\models\` (a release install: `%LOCALAPPDATA%\cuff-code\stt\models\`), the first time voice match is used |
 | **Tontaube V1.1** ([Tontaube](https://github.com/craitech/tontaube)) | Reading replies aloud: the *Natural* model, every voice and speaking style | NVIDIA graphics card, about 6 GB free; or the CPU (*Natural (CPU)*, `LITE_DEVICE=cpu`, about real time) | Tontaube's release | Inside the `tontaube` WSL distro, on first start |
 | **Tontaube Flash** | Reading replies aloud: the *Flash* model, one voice; also stands in when the graphics card is busy | CPU | Tontaube's release | Inside the `tontaube` WSL distro |
 
