@@ -2236,7 +2236,7 @@ fun ChatScreen(api: Api, chat: Screen.Chat, go: (Screen) -> Unit) {
     // once while it is fetched again, in place of an empty screen.
     val kept = remember { chat.session?.let { api.cachedThread(chat.project, it, chat.agent) } }
     // Pictures that couldn't be had last time are asked for again, once, each time the chat opens.
-    remember { api.retryPictures() }
+    LaunchedEffect(Unit) { api.retryPictures() }
     var messages by remember { mutableStateOf(kept?.messages ?: emptyList()) }
     var loading by remember { mutableStateOf(chat.session != null && kept == null) }
     val owner = context as? LifecycleOwner
