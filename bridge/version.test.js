@@ -42,6 +42,26 @@ test('the release check fails for a tag that is not the version', () => {
   }
 });
 
+test('a release must be newer than the one before: the version bump is enforced when tagging, not per pull request', () => {
+  const check = path.join(ROOT, 'scripts', 'check-version.js');
+  const [major, minor, patch] = VERSION.split('.').map(Number);
+  const run = (prev) => execFileSync(process.execPath, [check, '--tag', 'v' + VERSION, '--previous', prev], { stdio: 'pipe', encoding: 'utf8' });
+  assert.match(run(major > 0 ? 'v' + (major - 1) + '.9.9' : 'v0.0.0'), /newer than/);
+  assert.match(run(''), /tag matches/, 'the first release has none before it');
+  for (const prev of ['v' + VERSION, 'v' + major + '.' + minor + '.' + (patch + 1), 'v' + (major + 1) + '.0.0', 'banana']) {
+    assert.throws(() => run(prev), /Command failed|status 1/, 'previous ' + prev);
+  }
+});
+
+test('the plugin follows releases: the marketplace takes it from the release branch, not from main', () => {
+  const market = JSON.parse(fs.readFileSync(path.join(ROOT, '.claude-plugin', 'marketplace.json'), 'utf8'));
+  const plugin = market.plugins.find((p) => p.name === 'cuff-code');
+  assert.deepStrictEqual(plugin.source, { source: 'github', repo: 'cmthoman-dev/cuff-code', ref: 'release' });
+  const publish = fs.readFileSync(path.join(ROOT, '.github', 'workflows', 'publish.yml'), 'utf8');
+  assert.match(publish, /types: \[published\]/);
+  assert.match(publish, /refs\/heads\/release/);
+});
+
 test('a bridge copy with no VERSION file is "unknown", and a git checkout is told by its .git', () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'cuff-ver-'));
   try {
@@ -86,6 +106,38 @@ test('a running bridge reports its version on /api/settings (with the token) and
   assert.strictEqual(ok.status, 200);
   const json = JSON.parse(ok.body);
   assert.strictEqual(json.version, VERSION);
+  assert.strictEqual(json.channel, 'git', 'this copy is a git checkout');
   assert.ok(json.workers, 'the settings are still there');
   assert.strictEqual((await get(false)).status, 401, 'the version is not given without the token');
+  // For the updater: which copy runs, noted in the state folder.
+  const running = JSON.parse(fs.readFileSync(path.join(root, 'state', 'running.json'), 'utf8'));
+  assert.strictEqual(running.pid, proc.pid);
+  assert.strictEqual(running.version, VERSION);
+  assert.strictEqual(fs.realpathSync(running.dir), fs.realpathSync(__dirname));
+});
+
+test('a copy from a release bundle (no .git) says channel "release"', async (t) => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'cuff-ver-rel-'));
+  const copy = path.join(root, 'cuff-code-bridge-' + VERSION);
+  fs.cpSync(path.join(__dirname), path.join(copy, 'bridge'), { recursive: true, filter: (src) => !/\.test\.js$|[\\/](\.venv|models|node_modules|__pycache__)$/.test(src) });
+  fs.copyFileSync(path.join(ROOT, 'VERSION'), path.join(copy, 'VERSION'));
+  const port = await freePort();
+  const own = Object.fromEntries(Object.entries(process.env).filter(([k]) => !/^CUFF_/.test(k)));
+  const proc = spawn(process.execPath, [path.join(copy, 'bridge', 'bridge.js')], {
+    stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true,
+    env: { ...own, CUFF_STATE_DIR: path.join(root, 'state'), CLAUDE_CONFIG_DIR: path.join(root, 'cfg'), CUFF_DESKTOP_DIR: path.join(root, 'desktop'), CUFF_HOST: '127.0.0.1', CUFF_PORT: String(port), CUFF_TOKEN: '1234567890123456', CUFF_TRAY: '0' },
+  });
+  let out = '';
+  t.after(async () => { proc.kill(); await new Promise((r) => proc.once('exit', r)); try { fs.rmSync(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }); } catch {} });
+  proc.stdout.on('data', (d) => { out += d; });
+  proc.stderr.on('data', (d) => { out += d; });
+  for (let i = 0; i < 150 && !out.includes('listening'); i++) await new Promise((r) => setTimeout(r, 100));
+  const body = await new Promise((resolve, reject) => {
+    http.get({ host: '127.0.0.1', port, path: '/api/settings', headers: { Authorization: 'Bearer 1234567890123456' } }, (res) => {
+      let b = '';
+      res.on('data', (d) => { b += d; });
+      res.on('end', () => resolve(b));
+    }).on('error', reject);
+  });
+  assert.strictEqual(JSON.parse(body).channel, 'release', out);
 });

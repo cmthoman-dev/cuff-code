@@ -5,10 +5,17 @@
 //   node scripts/check-version.js                 VERSION is x.y.z and .claude-plugin/plugin.json says the same
 //   node scripts/check-version.js --tag v2.1.0    ...and the release tag is that version (the Release workflow)
 //   node scripts/check-version.js --print         print the versionName and versionCode the apps get
+//   node scripts/check-version.js --tag v2.1.0 --previous v2.0.3
+//                                                 ...and the version is newer than the release before (the Release
+//                                                 workflow): this is where a release's version bump is enforced
 //
 // The apps read VERSION themselves (build.gradle.kts: versionName is VERSION, versionCode is
 // major*10000 + minor*100 + patch), and the bridge reads it at run time (bridge/version.js), so only the
 // plugin's own file and the tag can drift. Exit code 1 and a message when something does.
+//
+// On main, VERSION (and so the plugin's version) is bumped once per release, not per pull request: the plugin's
+// users get a change only when a release is published (the marketplace follows the `release` branch, which the
+// Publish workflow moves to the published tag), so a pull request that changes a hook needs no bump of its own.
 'use strict';
 const fs = require('fs');
 const path = require('path');
@@ -40,9 +47,20 @@ if (at !== -1) {
   if (m && tag !== 'v' + version) bad('The tag is "' + tag + '" but VERSION says ' + version + ' (the tag should be v' + version + '). Fix VERSION and .claude-plugin/plugin.json on main before tagging, or tag v' + version + '.');
 }
 
+const prevAt = args.indexOf('--previous');
+if (prevAt !== -1 && m) {
+  const prev = String(args[prevAt + 1] || '').replace(/^v/, '');
+  const p = /^(\d+)\.(\d+)\.(\d+)$/.exec(prev);
+  if (prev && !p) bad('--previous "' + prev + '" is not a version.');
+  else if (p) {
+    const newer = [1, 2, 3].map((i) => Number(m[i]) - Number(p[i])).find((d) => d !== 0);
+    if (!(newer > 0)) bad('VERSION ' + version + ' is not newer than the release before, v' + prev + '. Bump VERSION and .claude-plugin/plugin.json on main (installed apps and plugins only update to a higher version), then tag that.');
+  }
+}
+
 if (problems.length) {
   for (const p of problems) console.error('::error::' + p);
   process.exit(1);
 }
 if (args.includes('--print')) console.log('versionName=' + version + '\nversionCode=' + code);
-else console.log('Version ' + version + ' (versionCode ' + code + '): VERSION and the plugin agree' + (at !== -1 ? ', and the tag matches.' : '.'));
+else console.log('Version ' + version + ' (versionCode ' + code + '): VERSION and the plugin agree' + (at !== -1 ? ', and the tag matches' : '') + (prevAt !== -1 && args[prevAt + 1] ? ', newer than ' + args[prevAt + 1] + '.' : '.'));

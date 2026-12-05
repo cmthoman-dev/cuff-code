@@ -11,14 +11,22 @@ set up: [README.md](README.md), [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md),
 - `bridge/`: the bridge on the computer (Node.js, no dependencies). `bridge.js` is the server,
   `start.js` / `start.ps1` start, stop and restart it, `stt/` and `tts/` are the speech servers.
 - `hooks/` and `.claude-plugin/`: the `cuff-code` Claude Code plugin (permission prompts,
-  questions and session start). Changing a hook, or a script a hook runs (`bridge/start.js`,
-  `main-checkout.js`, `releases.js`, `version.js`, `workers.js`, `tasks.js`, `moves.js`), means bumping the version in
-  `.claude-plugin/plugin.json` so installed copies update; a pull request's CI fails without it.
-- `VERSION`: the one version of the whole product (apps, bridge, plugin, release tag). Bump it and the
-  plugin's version together; `node scripts/check-version.js` checks they agree. A release is a tag
-  `vX.Y.Z` equal to it ([Releases](docs/SETUP.md#releases-for-maintainers)); `node bridge/bridge.js --update` installs a release after checking the hybrid (Ed25519 + ML-DSA-65)
-  signatures of its SHA256SUMS against `bridge/release-key.pub` (made once with `scripts/make-release-key.js`; the private
-  keys are only the `RELEASE_SIGNING_KEY` secret, never a file).
+  questions and session start). The plugin ships with the product: its marketplace takes it from the
+  `release` branch, which `.github/workflows/publish.yml` moves to a release's tag when the release is
+  published, so installed copies get a hook change (or a change to a script a hook runs: `bridge/start.js`,
+  `main-checkout.js`, `releases.js`, `version.js`, `workers.js`, `tasks.js`, `moves.js`) with the next
+  release, not on merge. A pull request that changes one needs **no** version bump of its own.
+- `VERSION`: the one version of the whole product (apps, bridge, plugin, release tag), equal to the
+  `"version"` in `.claude-plugin/plugin.json` (`node scripts/check-version.js` checks that on every pull
+  request). Bump both together once per release, in the pull request that prepares it; the Release workflow
+  refuses a tag that is not newer than the release before. A release is a tag `vX.Y.Z` equal to it
+  ([Releases](docs/SETUP.md#releases-for-maintainers)); `node bridge/bridge.js --update` installs a release after
+  checking the hybrid (Ed25519 + ML-DSA-65) signatures of its SHA256SUMS against `bridge/release-key.pub` (made once
+  with `scripts/make-release-key.js`, fingerprints published in README.md and SECURITY.md; the private keys are only
+  the `RELEASE_SIGNING_KEY` secret, never a file).
+- A release install lives in `%LOCALAPPDATA%\cuff-code` (`versions/X.Y.Z`, `current`, launchers, and `stt/` with
+  the dictation setup, which every version shares: never put it inside a version folder). A git checkout is
+  the developer setup; `bridge.js --update --switch-to-releases` moves one over.
 - `docs/`: user and maintainer documentation. `docs/guide/` holds the guide's pictures, drawn by tests.
 - `install.ps1`, `uninstall.ps1`, `doctor.ps1`, `scripts/`: Windows installer and checks.
 

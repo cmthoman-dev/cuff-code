@@ -66,8 +66,11 @@ jobs:
           git merge-base --is-ancestor "$SHA" origin/main || fail "The commit tagged $TAG is not on main. Release from main."
           name="$((10#$major)).$((10#$minor)).$((10#$patch))"
           # One version for the whole product: the tag, the VERSION file (the apps and the bridge read it) and the
-          # plugin's version are the same number. If they are not, fix them on main and tag again.
-          node scripts/check-version.js --tag "$TAG"
+          # plugin's version are the same number. If they are not, fix them on main and tag again. And it is newer than
+          # the release before: main bumps the version once per release, and this is where that bump is enforced
+          # (installed apps and plugins update only to a higher version).
+          previous="$(git tag -l 'v*' --sort=-v:refname | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | grep -vx "$TAG" | head -n 1 || true)"
+          node scripts/check-version.js --tag "$TAG" --previous "$previous"
           echo "name=$name" >> "$GITHUB_OUTPUT"
           echo "code=$code" >> "$GITHUB_OUTPUT"
           echo "Releasing $TAG: versionName $name, versionCode $code"
@@ -105,6 +108,9 @@ jobs:
       - run: node --check bridge/release-keys.js
       - run: node --check scripts/make-release-key.js
       - run: node --check scripts/sign-release.js
+      - run: node --check scripts/verify-release.js
+      - run: node --check scripts/release-notes.js
+      - run: node --check scripts/release-dry-run.js
       # Run from inside the folder: newer Node takes "bridge/" as a file to run, not a folder to search.
       - run: node --test
         working-directory: bridge
@@ -297,6 +303,9 @@ jobs:
             echo "::error::A release for $TAG already exists. Delete it (and its draft) first if you mean to build it again."
             exit 1
           fi
-          gh release create "$TAG" --draft --verify-tag --title "$TAG" --generate-notes dist/*.apk dist/*.tar.gz dist/SHA256SUMS dist/SHA256SUMS.sig dist/licences-*.txt
-          echo "Draft release $TAG created. Read it, then publish it on GitHub." >> "$GITHUB_STEP_SUMMARY"
+          # The notes start with the signing keys' ids and fingerprints and how to check the files by hand (with
+          # verify-release.js fetched at this commit, or openssl); GitHub's list of changes follows.
+          node scripts/release-notes.js --tag "$TAG" --commit "$GITHUB_SHA" > "$RUNNER_TEMP/notes.md"
+          gh release create "$TAG" --draft --verify-tag --title "$TAG" --notes-file "$RUNNER_TEMP/notes.md" --generate-notes dist/*.apk dist/*.tar.gz dist/SHA256SUMS dist/SHA256SUMS.sig dist/licences-*.txt
+          echo "Draft release $TAG created. Read it, then publish it on GitHub: publishing moves the release branch, which the plugin follows (publish.yml)." >> "$GITHUB_STEP_SUMMARY"
           if [ "$PRIVATE_REPO" = "true" ]; then echo "No build attestation: GitHub keeps them only for public repositories." >> "$GITHUB_STEP_SUMMARY"; fi
