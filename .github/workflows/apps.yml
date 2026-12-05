@@ -1,0 +1,41 @@
+name: Apps
+# The watch and phone apps: a release build of both and their unit and screen tests. Runs on a pull
+# request and on main when the apps or their build change. It uses no secrets and the token below can
+# only read the repository, so a pull request's code cannot publish or change anything.
+on:
+  push:
+    branches: [main]
+    paths: &paths
+      - 'app/**'
+      - 'mobile/**'
+      - 'gradle/**'
+      - '*.gradle.kts'
+      - 'gradle.properties'
+      - 'gradlew'
+      - 'gradlew.bat'
+      - '.github/workflows/apps.yml'
+  pull_request:
+    paths: *paths
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      # Actions are pinned to a full commit SHA (the tag is in the comment); update both together.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: 25
+      - uses: gradle/actions/setup-gradle@8da46b539cd8fe6ab27ca75128919a18d757604c # v6.4.1
+      # Lint's errors fail the build (its warnings don't): one found a theme the phone app used that
+      # Android 8 and 9 don't have.
+      - run: ./gradlew --no-daemon --console=plain assembleRelease :app:testDebugUnitTest :mobile:testDebugUnitTest lint
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: cuff-code-apks
+          path: |
+            app/build/outputs/apk/release/app-release.apk
+            mobile/build/outputs/apk/release/mobile-release.apk

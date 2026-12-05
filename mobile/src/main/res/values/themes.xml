@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Android 8 and 9 have no system dark mode and no DayNight theme: the light one. From Android 10
+         on, values-v29 follows the system's light or dark setting. -->
+    <style name="Theme.CuffCode.Phone" parent="@android:style/Theme.DeviceDefault.Light" />
+</resources>

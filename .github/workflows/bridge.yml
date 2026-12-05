@@ -1,32 +1,22 @@
-name: Build watch APK
-# Runs on every push and on every pull request, including ones from forks. It uses no secrets and the
-# token below can only read the repository, so a pull request's code cannot publish or change anything.
+name: Bridge
+# The bridge on the computer and the Claude Code plugin: the bridge's tests, and the plugin's version
+# check. Runs on a pull request and on main when they change. It uses no secrets and the token below
+# can only read the repository.
 on:
   push:
+    branches: [main]
+    paths: &paths
+      - 'bridge/**'
+      - 'hooks/**'
+      - '.claude-plugin/**'
+      - '.github/workflows/bridge.yml'
   pull_request:
+    paths: *paths
   workflow_dispatch:
-# The build only reads the repository; it never pushes or writes to it.
 permissions:
   contents: read
 jobs:
-  build:
-    runs-on: ubuntu-latest
-    steps:
-      # Actions are pinned to a full commit SHA (the tag is in the comment); update both together.
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
-        with:
-          distribution: temurin
-          java-version: 25
-      - uses: gradle/actions/setup-gradle@8da46b539cd8fe6ab27ca75128919a18d757604c # v6.4.1
-      - run: ./gradlew --no-daemon assembleRelease
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: cuff-code-apks
-          path: |
-            app/build/outputs/apk/release/app-release.apk
-            mobile/build/outputs/apk/release/mobile-release.apk
-  bridge:
+  test:
     # 18 is the oldest Node.js the docs, the installer and the doctor accept (docs/SETUP.md); 26 is what the
     # project is developed on. The runner's own Node changes with its image, so both are pinned here.
     runs-on: ubuntu-latest
@@ -35,6 +25,7 @@ jobs:
       matrix:
         node: [18, 26]
     steps:
+      # Actions are pinned to a full commit SHA (the tag is in the comment); update both together.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
