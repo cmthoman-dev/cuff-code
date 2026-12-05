@@ -1,12 +1,18 @@
 name: Publish the website
-# Runs on this branch only (gh-pages): a push here publishes https://cmthoman-dev.github.io/cuff-code/.
-# The site is main's docs/ (the guide's pictures, the docs) with this branch's site/ laid over it (the
-# landing page, the demo). So the docs on the site are always main's as they are at publishing time,
-# and nothing on main has to change, or build, to publish.
+# Publishes https://cmthoman-dev.github.io/cuff-code/ with the newest docs there are.
+#
+# The docs come from two places: main's docs/ (where they are kept with the code) and this branch's docs/
+# (where a doc can be fixed without going near main). For each file the newer of the two is taken (the
+# one whose last commit is later), so whichever was updated last is what the site shows. This branch's
+# site/ (the landing page, the demo) is laid over the result.
+#
+# It runs on a push to this branch, and when main's docs change: main's pages.yml calls this workflow
+# (workflow_call) on a push to main that touches docs/, so nobody has to push anything to publish them.
 on:
   push:
     branches: [gh-pages]
-# One publish at a time; a newer push replaces one still waiting.
+  workflow_call:
+# One publish at a time; a newer one waits for the one running.
 concurrency:
   group: pages
   cancel-in-progress: false
@@ -22,26 +28,39 @@ jobs:
       url: ${{ steps.deploy.outputs.page_url }}
     steps:
       # Actions are pinned to a full commit SHA (the tag is in the comment); update both together.
-      - name: This branch (the site)
+      - name: The website branch
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          repository: cmthoman-dev/cuff-code
+          ref: gh-pages
           path: pages
+          fetch-depth: 0 # each file's last commit date
           persist-credentials: false
       - name: main's docs
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          repository: cmthoman-dev/cuff-code
           ref: main
           path: main
+          fetch-depth: 0
           sparse-checkout: docs
           persist-credentials: false
       - name: Put the site together
         run: |
+          set -euo pipefail
           mkdir _site
-          cp -R main/docs/. _site/
+          # The newest copy of every doc: main's, or this branch's when it was committed later.
+          ( cd main && git ls-files docs; cd ../pages && git ls-files docs ) | sort -u | while IFS= read -r f; do
+            m=$( [ -f "main/$f" ] && git -C main log -1 --format=%ct -- "$f" || echo 0 )
+            p=$( [ -f "pages/$f" ] && git -C pages log -1 --format=%ct -- "$f" || echo 0 )
+            if [ "$p" -gt "$m" ]; then from=pages; else from=main; fi
+            [ "$from" = pages ] && echo "newer here than on main: $f"
+            mkdir -p "_site/$(dirname "${f#docs/}")"
+            cp "$from/$f" "_site/${f#docs/}"
+          done
           cp -R pages/site/. _site/
           touch _site/.nojekyll
-          echo "main at $(git -C main rev-parse --short HEAD), site at $(git -C pages rev-parse --short HEAD)"
-          find _site -maxdepth 2 | sort | head -50
+          echo "main at $(git -C main rev-parse --short HEAD), gh-pages at $(git -C pages rev-parse --short HEAD); $(find _site -type f | wc -l) files"
       - uses: actions/configure-pages@45bfe0192ca1faeb007ade9deae92b16b8254a0d # v6.0.0
       - uses: actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9 # v5.0.0
         with:
