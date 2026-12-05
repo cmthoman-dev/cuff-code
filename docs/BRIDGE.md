@@ -134,17 +134,31 @@ the release's version; points `current` at it; and restarts the bridge with `sta
 changed before the checks pass, and a version already unpacked is not touched. The version before stays for
 `--rollback` (running it again goes forward again); older ones are deleted.
 
-**Signature.** The release workflow signs `SHA256SUMS` with an Ed25519 key that only the repository's secret store holds
-(`RELEASE_SIGNING_KEY`). The public key is in [`bridge/release-key.pub`](../bridge/release-key.pub), committed in the
-repository and shipped inside every bundle. The updater verifies `SHA256SUMS.sig` with Node's own `crypto` against the
-keys in the `release-key.pub` **of the copy that is running** (never one from the download), before it believes any
-hash in `SHA256SUMS`. A release that is unsigned, signed by another key, or changed after signing is refused, and
-there is no switch to skip the check. The file may list several keys, and a signature file several signatures, so
-a key can be replaced: sign one release with the old key whose bundle lists both keys, then sign the later ones with the new
-one ([the maintainer's steps](SETUP.md#the-signing-key-once)). A copy whose `release-key.pub` is still the placeholder
-(a clone from before the first key was made) cannot verify anything and says so: update it with `git pull`, or unpack a
-bundle you have [checked by hand](SETUP.md#verifying-a-download). The build attestation is a further check by hand: it
-shows which commit and workflow built the files.
+**Signatures.** The release workflow signs `SHA256SUMS` twice, with two different kinds of key, and the updater wants
+both: an **Ed25519** key (the established standard) and an **ML-DSA-65** key (NIST's *post-quantum* signature, FIPS 204,
+which a future quantum computer is not expected to break; Ed25519 is what such a computer would break). Signing with both
+is called hybrid: a forger would have to break both. The private halves are held only by the repository's secret store
+(`RELEASE_SIGNING_KEY`, one secret with both). The public halves are in [`bridge/release-key.pub`](../bridge/release-key.pub),
+committed in the repository and shipped inside every bundle; `SHA256SUMS.sig` has one line per signature
+(`<algorithm> <key id> <signature>`). The updater checks them with Node's own `crypto` against the keys in the
+`release-key.pub` **of the copy that is running** (never one from the download), before it believes any hash in
+`SHA256SUMS`:
+
+- the Ed25519 signature must always verify;
+- the ML-DSA signature must verify too, when the running Node.js can check it. That needs **Node.js 24.6.0 or later**
+  (the first release with ML-DSA in `crypto`; Node 18 to 22 do not have it). A release with no ML-DSA signature is refused
+  then;
+- on an older Node.js the ML-DSA signature cannot be checked, so the Ed25519 signature alone is accepted, and the updater
+  prints a warning that says to upgrade Node.js for the post-quantum check;
+- a signature that is present for a key this copy trusts and does not verify is always a refusal, of either kind;
+- there is no switch to skip any of it. An unsigned release, one signed by other keys, or one changed after signing is refused.
+
+`release-key.pub` may list several keys and the `.sig` several lines, so keys can be replaced without stranding anyone:
+signatures by keys this copy does not know yet are ignored, and a release signed by both the old and the new keys is
+accepted by a copy that knows either ([the maintainer's steps](SETUP.md#the-signing-key-once)). A copy whose
+`release-key.pub` is still the placeholder (a clone from before the first keys were made) cannot verify anything and says
+so: update it with `git pull`, or unpack a bundle you have [checked by hand](SETUP.md#verifying-a-download). The build
+attestation is a further check by hand: it shows which commit and workflow built the files.
 
 Where it keeps the versions (the *install folder*; the bridge's own folder `~/.cuffcode` with the token,
 settings and logs is never touched, and neither are your chats):
@@ -179,6 +193,7 @@ bundle with its own small tar reader that refuses links, devices, absolute paths
 `GITHUB_TOKEN` (or `GH_TOKEN`), if set, is sent to GitHub's API only, and only to raise its rate limit; nothing needs it.
 `CUFF_UPDATE_API` (default `https://api.github.com/repos/cmthoman-dev/cuff-code`) points it at another release source,
 and `CUFF_RELEASE_KEY_FILE` at another key file, but only for a source on this computer's own address (the tests use both).
+Dictation, the computer voice and the rest of the bridge still run on Node.js 18 or later; only the post-quantum check of an update needs 24.6.0.
 
 What an update does not do: it does not update the plugin Claude Code has installed (`claude plugin marketplace update cuff-code`
 then `claude plugin update cuff-code@cuff-code`: the plugin's version is the release's), the dictation or voice

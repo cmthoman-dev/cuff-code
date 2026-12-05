@@ -16,9 +16,9 @@ set up: [README.md](README.md), [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md),
   `.claude-plugin/plugin.json` so installed copies update; a pull request's CI fails without it.
 - `VERSION`: the one version of the whole product (apps, bridge, plugin, release tag). Bump it and the
   plugin's version together; `node scripts/check-version.js` checks they agree. A release is a tag
-  `vX.Y.Z` equal to it ([Releases](docs/SETUP.md#releases-for-maintainers)); `node bridge/bridge.js --update` installs a release after checking the Ed25519 signature of its SHA256SUMS
-  against `bridge/release-key.pub` (made once with `scripts/make-release-key.js`; the private key is only the
-  `RELEASE_SIGNING_KEY` secret, never a file).
+  `vX.Y.Z` equal to it ([Releases](docs/SETUP.md#releases-for-maintainers)); `node bridge/bridge.js --update` installs a release after checking the hybrid (Ed25519 + ML-DSA-65)
+  signatures of its SHA256SUMS against `bridge/release-key.pub` (made once with `scripts/make-release-key.js`; the private
+  keys are only the `RELEASE_SIGNING_KEY` secret, never a file).
 - `docs/`: user and maintainer documentation. `docs/guide/` holds the guide's pictures, drawn by tests.
 - `install.ps1`, `uninstall.ps1`, `doctor.ps1`, `scripts/`: Windows installer and checks.
 
