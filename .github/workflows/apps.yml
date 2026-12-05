@@ -11,6 +11,7 @@ on:
       - 'gradle/**'
       - '*.gradle.kts'
       - 'gradle.properties'
+      - 'VERSION'
       - 'gradlew'
       - 'gradlew.bat'
       - '.github/workflows/apps.yml'

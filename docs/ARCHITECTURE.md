@@ -133,7 +133,7 @@ watch with its requests. Pairing is just putting the two on the watch, and it ne
    from a browser the page was opened in with the key in `~/.cuffcode/setup-key`)
    makes a link, `cuffcode://pair?url=<address>&token=<token>`, and draws it as a QR code.
 2. The phone app scans the code (Google's code scanner), or takes the link pasted or opened. It
-   asks the bridge for `/api/settings` with the token, to say whether it can reach it, then sends
+   asks the bridge for `/api/settings` with the token, to say whether it can reach it and whether its `version` is the app's own (the whole product has one version: [BRIDGE.md](BRIDGE.md#versions-and-updating)), then sends
    `{url, token}` to the watch as a Wear OS request on `/cuff-code/pair`.
 3. The watch app's listener (`DoneListener`) checks the shape, saves both in its settings and
    answers `{"ok": true}`, which the phone shows as "Paired".

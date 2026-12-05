@@ -9,6 +9,8 @@ on:
       - 'bridge/**'
       - 'hooks/**'
       - '.claude-plugin/**'
+      - 'VERSION'
+      - 'scripts/*.js'
       - '.github/workflows/bridge.yml'
   pull_request:
     paths: *paths
@@ -34,6 +36,18 @@ jobs:
       - run: node --check bridge/tasks.js
       - run: node --check bridge/chat-lines.js
       - run: node --check bridge/recent.js
+      - run: node --check bridge/update.js
+      - run: node --check bridge/releases.js
+      - run: node --check bridge/version.js
+      - run: node --check bridge/tar.js
+      - run: node --check scripts/build-bridge-bundle.js
+      - run: node --check scripts/check-version.js
+      - run: node --check bridge/release-keys.js
+      - run: node --check scripts/make-release-key.js
+      - run: node --check scripts/sign-release.js
+      # One version for the whole product: VERSION (which the apps and the bridge read) and the plugin's
+      # version are the same number, so a change to one is a change to both.
+      - run: node scripts/check-version.js
       # Run from inside the folder: newer Node takes "bridge/" as a file to run, not a folder to search.
       - run: node --test
         working-directory: bridge
@@ -50,7 +64,7 @@ jobs:
       - env:
           BASE: origin/${{ github.base_ref }}
         run: |
-          changed=$(git diff --name-only "$BASE"...HEAD -- hooks bridge/start.js bridge/main-checkout.js bridge/workers.js bridge/tasks.js bridge/moves.js)
+          changed=$(git diff --name-only "$BASE"...HEAD -- hooks bridge/start.js bridge/main-checkout.js bridge/releases.js bridge/version.js bridge/workers.js bridge/tasks.js bridge/moves.js)
           if [ -z "$changed" ]; then echo "The plugin's scripts are unchanged."; exit 0; fi
           echo "The plugin runs these, and they changed:"; echo "$changed"
           old=$(git show "$BASE:.claude-plugin/plugin.json" | grep -m1 '"version"')

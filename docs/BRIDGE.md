@@ -9,6 +9,7 @@ phone and the speech servers: [ARCHITECTURE.md](ARCHITECTURE.md). Installing it:
 ## Contents
 
 - [Starting and stopping](#starting-and-stopping)
+- [Versions and updating](#versions-and-updating)
 - [Setup page](#setup-page)
 - [Settings](#settings)
 - [The Claude CLI's saved login](#the-claude-clis-saved-login)
@@ -31,6 +32,8 @@ phone and the speech servers: [ARCHITECTURE.md](ARCHITECTURE.md). Installing it:
 | Start in the background, if not running | `.\bridge\start.ps1` |
 | Stop | `.\bridge\start.ps1 -Stop` |
 | Restart (after `git pull`, or a settings change) | `.\bridge\start.ps1 -Restart` |
+| Update to the newest release (signature checked), restarting the bridge ([below](#versions-and-updating)) | `node bridge\bridge.js --update` (check first: `--check-update`) or `.\bridge\start.ps1 -Update` |
+| Back to the version before the last update | `node bridge\bridge.js --rollback` or `.\bridge\start.ps1 -Rollback` |
 | Restart Claude Code's background services and sessions too ([below](#restarting-the-background-sessions)) | `node bridge\restart-sessions.js` |
 | Run in the foreground, to watch its output | `node bridge\bridge.js` |
 | Check the installation (reads only; OK, WARN or FAIL per check; `--fast`, `--json`) | `node bridge\start.js --doctor` or `.\doctor.ps1` |
@@ -92,6 +95,109 @@ exits. A bridge started meanwhile follows those processes until they end. The wa
 as working, and they take messages again when they're done. A chat that was cut off anyway, by a
 reboot or a crash, no longer reads as working, and a message picks it up where it stopped. Stop on
 the watch clears one that still does.
+
+## Versions and updating
+
+Cuff Code has **one version**: the number in the `VERSION` file at the root of the repository. The
+watch app, the phone app, the bridge, the `cuff-code` plugin (`.claude-plugin/plugin.json`) and the
+release tag are all that number, and a release ships all of them together (the apps' `versionCode` is
+`major*10000 + minor*100 + patch`; [Releases](SETUP.md#releases-for-maintainers) says how a version is
+made). The bridge tells its own:
+
+- in its log's first line (`Cuff Code bridge 2.1.0 listening on ...`) and on the setup page's checklist;
+- as `version` in the answer of `GET /api/settings` (the token is needed, as for everything but
+  `/api/identity`), which the phone app reads when it pairs the watch. When the app's version is not the
+  bridge's, it says so in one line under the pairing result (nothing stops working: the two just work best
+  at the same version). A bridge older than 2.1.0 reports none, which reads as older too.
+
+**Updating from a release.** A release has a *bridge bundle* (`bridge-bundle-vX.Y.Z.tar.gz`: the bridge,
+the plugin and the installer scripts, without tests or apps), a `SHA256SUMS` file and its signature,
+`SHA256SUMS.sig`. The bridge installs it itself:
+
+```powershell
+node bridge\bridge.js --update                 # the newest published release
+node bridge\bridge.js --check-update          # what is installed and what is newest; changes nothing
+node bridge\bridge.js --update --version 2.1.0   # one particular release, an older one too
+node bridge\bridge.js --rollback              # back to the version before the last update
+```
+
+These options make `bridge.js` run the updater (`update.js`) and exit: no server is started, no token made, nothing
+in `~/.cuffcode` touched, so it never clashes with the bridge that is running, which it restarts at the end. (`node bridge/start.js --update`
+and `.\bridge\start.ps1 -Update` are aliases; `-Rollback`, `-Check` and `-Version 2.1.0` are the PowerShell
+spellings of the options; `node bridge/update.js` is the same thing run directly.) Other options: `--no-restart`
+(switch, but restart the bridge yourself), `--force` (do it though that version is the current one), `--root DIR`.
+
+In order, it: asks GitHub for the release (no token or account is needed: the repository is public); downloads the bundle,
+`SHA256SUMS` and `SHA256SUMS.sig`; **checks the signature** (below), and stops there if it is missing or bad; checks the
+bundle's SHA-256 against the now-trusted `SHA256SUMS`; unpacks the bundle into a new folder; checks that the folder says it is
+the release's version; points `current` at it; and restarts the bridge with `start.js --restart`. Nothing is
+changed before the checks pass, and a version already unpacked is not touched. The version before stays for
+`--rollback` (running it again goes forward again); older ones are deleted.
+
+**Signatures.** The release workflow signs `SHA256SUMS` twice, with two different kinds of key, and the updater wants
+both: an **Ed25519** key (the established standard) and an **ML-DSA-65** key (NIST's *post-quantum* signature, FIPS 204,
+which a future quantum computer is not expected to break; Ed25519 is what such a computer would break). Signing with both
+is called hybrid: a forger would have to break both. The private halves are held only by the repository's secret store
+(`RELEASE_SIGNING_KEY`, one secret with both). The public halves are in [`bridge/release-key.pub`](../bridge/release-key.pub),
+committed in the repository and shipped inside every bundle; `SHA256SUMS.sig` has one line per signature
+(`<algorithm> <key id> <signature>`). The updater checks them with Node's own `crypto` against the keys in the
+`release-key.pub` **of the copy that is running** (never one from the download), before it believes any hash in
+`SHA256SUMS`:
+
+- the Ed25519 signature must always verify;
+- the ML-DSA signature must verify too, when the running Node.js can check it. That needs **Node.js 24.6.0 or later**
+  (the first release with ML-DSA in `crypto`; Node 18 to 22 do not have it). A release with no ML-DSA signature is refused
+  then;
+- on an older Node.js the ML-DSA signature cannot be checked, so the Ed25519 signature alone is accepted, and the updater
+  prints a warning that says to upgrade Node.js for the post-quantum check;
+- a signature that is present for a key this copy trusts and does not verify is always a refusal, of either kind;
+- there is no switch to skip any of it. An unsigned release, one signed by other keys, or one changed after signing is refused.
+
+`release-key.pub` may list several keys and the `.sig` several lines, so keys can be replaced without stranding anyone:
+signatures by keys this copy does not know yet are ignored, and a release signed by both the old and the new keys is
+accepted by a copy that knows either ([the maintainer's steps](SETUP.md#the-signing-key-once)). A copy whose
+`release-key.pub` is still the placeholder (a clone from before the first keys were made) cannot verify anything and says
+so: update it with `git pull`, or unpack a bundle you have [checked by hand](SETUP.md#verifying-a-download). The build
+attestation is a further check by hand: it shows which commit and workflow built the files.
+
+Where it keeps the versions (the *install folder*; the bridge's own folder `~/.cuffcode` with the token,
+settings and logs is never touched, and neither are your chats):
+
+```
+<install folder>/versions/2.1.0/    one release, unpacked: bridge/, hooks/, .claude-plugin/, VERSION, install.ps1 ...
+<install folder>/versions/2.0.2/    the one before, for --rollback
+<install folder>/current            a text file: "2.1.0"
+<install folder>/previous           a text file: "2.0.2"
+```
+
+The folder is `%LOCALAPPDATA%\cuff-code` on Windows and `$XDG_DATA_HOME/cuff-code` (default
+`~/.local/share/cuff-code`) elsewhere; `CUFF_INSTALL_DIR` or `--root` names another, and an `update.js`
+that runs from `<install folder>/versions/<v>/bridge` uses its own. The pointers are text files because a link
+needs rights on Windows that an ordinary account may not have. `start.js` and `start.ps1` read `current`:
+run from any copy that is not a git checkout (the bundle you unpacked, the plugin's copy), they start the
+release in use, and say so (`--here` / `-Here` starts the copy you ran instead). So the plugin's hook, a logon
+task and the setup page's Restart button all start the version you updated to.
+
+To start from a release instead of a clone: download `bridge-bundle-vX.Y.Z.tar.gz`, `SHA256SUMS` and
+`SHA256SUMS.sig` from the release, [check them](SETUP.md#verifying-a-download), unpack the bundle anywhere, and run
+`node bridge/bridge.js --update` from the unpacked folder (it installs the newest release into the install folder; the
+unpacked copy can then go).
+
+**A git checkout is developer mode.** It is updated with `git pull` and
+`node bridge/start.js --restart`; `--update` run in one says so and does nothing (unless you name an install
+folder with `--root` or `CUFF_INSTALL_DIR`), and `start.js` in a checkout always runs itself. From a checkout
+you cannot `--rollback`; use `git`.
+
+The downloader accepts https only (plain http only for this computer's own address, which the tests use), reads the
+bundle with its own small tar reader that refuses links, devices, absolute paths and `..`, and caps the sizes.
+`GITHUB_TOKEN` (or `GH_TOKEN`), if set, is sent to GitHub's API only, and only to raise its rate limit; nothing needs it.
+`CUFF_UPDATE_API` (default `https://api.github.com/repos/cmthoman-dev/cuff-code`) points it at another release source,
+and `CUFF_RELEASE_KEY_FILE` at another key file, but only for a source on this computer's own address (the tests use both).
+Dictation, the computer voice and the rest of the bridge still run on Node.js 18 or later; only the post-quantum check of an update needs 24.6.0.
+
+What an update does not do: it does not update the plugin Claude Code has installed (`claude plugin marketplace update cuff-code`
+then `claude plugin update cuff-code@cuff-code`: the plugin's version is the release's), the dictation or voice
+setup (run the installer again with `-Dictation` / `-Tts`), or the apps (install the release's APKs).
 
 ## Setup page
 
@@ -591,7 +697,7 @@ plugin's hook can tell the bridge from another program on the port before it sen
 | `POST /api/session/answer` | `{project, session, tool, answers}`: the answer to the question dialog a session waits on ([below](#answering-a-sessions-question-from-the-watch)). 409 when that question no longer waits or can only be answered at the computer; 400 when the answer does not fit it. |
 | `POST /api/relay/setup` | Asks a project's coordinator for a Watch relay thread ([SETUP.md](SETUP.md#5-optional-the-watch-relay-thread)). |
 | `GET`/`POST /api/workers` | A chat's own background worker limits, or (`null`) back to the defaults. |
-| `GET`/`POST /api/settings` | What the watch switches on the bridge: the Haiku relay fallback and the background worker limits (`settings.json`). |
+| `GET`/`POST /api/settings` | What the watch switches on the bridge: the Haiku relay fallback and the background worker limits (`settings.json`). The answer also has `version`, the bridge's version ([Versions and updating](#versions-and-updating)). |
 | `GET`/`POST /api/model` | A session's model and effort. |
 | `GET /api/usage` | Weekly usage (of the chat's account) and a chat's context use, for the rings; also `fiveHour` and `fable` (the Fable models' own weekly limit), each -1 where the plan has none (or where the bridge could only read the weekly figure from a model turn). They come from one request to the usage endpoint with the CLI's own login. |
 | `GET /api/archived`, `POST /api/archive` | The watch's archive list. |

@@ -74,6 +74,13 @@ them. Every screen is covered in the [user guide](docs/GUIDE.md).
    cannot open an APK ([steps](docs/SETUP.md#4-install-and-pair)).
 4. Run `node bridge/start.js --setup`, press Show pairing code, and scan the code with the phone app.
 
+Updating: `node bridge/bridge.js --update` downloads the newest release's bridge, checks its signatures
+(Ed25519 and the post-quantum ML-DSA-65, both over the release's checksums, made by the release workflow; the second
+needs Node.js 24.6.0 or later, and an older Node.js gets a warning) and the checksum, installs it and
+restarts the bridge; `--check-update` only looks and `--rollback` goes back. In a clone it is `git pull` and
+`node bridge/start.js --restart` instead. You install the release's new APKs. The apps, the bridge and the plugin share
+one version ([how](docs/BRIDGE.md#versions-and-updating)).
+
 The installer starts the bridge once. It does not start again after a reboot unless you install the
 `cuff-code` plugin, which starts it with each Claude Code session, or add a logon task
 ([how](docs/SETUP.md#2-start-the-bridge-with-claude)). The plugin also sends permission prompts to

@@ -3,6 +3,15 @@
 // Claude Code projects and sessions to the Wear OS app, and runs prompts
 // through the local `claude` CLI. Run it on the machine where Claude Code lives.
 'use strict';
+// `node bridge/bridge.js --update | --check-update | --rollback` (with --version X.Y.Z, --no-restart,
+// --force, --root DIR) updates the bridge from a release (update.js) and exits. It starts no server, makes
+// no token and touches no state: it never meets the bridge that is running, which update.js restarts through
+// start.js --restart when it has switched versions.
+if (require.main === module && ['--update', '--check-update', '--rollback'].some((a) => process.argv.includes(a))) {
+  const rest = process.argv.slice(2).map((a) => (a === '--update' ? null : a === '--check-update' ? '--check' : a)).filter((a) => a !== null);
+  require('./update.js').main(rest).then((code) => process.exit(code));
+  return;
+}
 const http = require('http');
 const fs = require('fs');
 const path = require('path');
@@ -28,6 +37,10 @@ const listen = require('./listen.js');
 const pictureRules = require('./pictures.js');
 const { validEmail, noteText, noteId, cutSummary, installCrashGuard, inside } = require('./safe.js');
 const answerTools = require('./answers.js');
+const { bridgeVersion } = require('./version.js');
+
+// The version of Cuff Code this bridge belongs to (the VERSION file; the apps' and the plugin's are the same number).
+const BRIDGE_VERSION = bridgeVersion(__dirname);
 
 // A stray error in one request or background job is logged and the bridge keeps serving (the watch
 // would lose it until a restart otherwise); see installCrashGuard for when it still ends.
@@ -4226,6 +4239,12 @@ function checkIds(project, session) {
   if (session && !UUID_RE.test(session)) throw httpError(400, 'Bad session');
 }
 
+// The bridge's settings and the version it runs. The apps compare that version with their own and say so
+// when they differ. A constant, so it adds nothing to the time of a request.
+function settingsReply() {
+  return { ...bridgeSettings, version: BRIDGE_VERSION };
+}
+
 async function route(req) {
   const url = new URL(req.url, 'http://x');
   const q = url.searchParams;
@@ -4360,7 +4379,7 @@ async function route(req) {
   if (key === 'POST /api/permission/answer') return permissionAnswer(await readBody(req));
   if (key === 'POST /api/session/answer') return answerQuestion(await readBody(req));
   if (key === 'GET /api/push') return pushWait(req, q.get('boot') || '', Number(q.get('after')) || 0, Number(q.get('hold')) || 0);
-  if (key === 'GET /api/settings') return bridgeSettings;
+  if (key === 'GET /api/settings') return settingsReply();
   if (key === 'POST /api/settings') {
     const body = await readBody(req);
     if (typeof body.relayFallback === 'boolean') bridgeSettings.relayFallback = body.relayFallback;
@@ -4374,7 +4393,7 @@ async function route(req) {
     }
     try { fs.writeFileSync(SETTINGS_FILE, JSON.stringify(bridgeSettings)); } catch {}
     console.log(`[${new Date().toISOString()}] Haiku relay fallback ${bridgeSettings.relayFallback ? 'on' : 'off'}`);
-    return bridgeSettings;
+    return settingsReply();
   }
   if (key === 'GET /api/wait') {
     // Held until the turn that began after [since] (this clock) has ended, or has stopped to ask you
@@ -4679,7 +4698,7 @@ async function setupState() {
   const ips = [];
   for (const list of Object.values(os.networkInterfaces())) for (const n of list || []) if (n.family === 'IPv4' && !n.internal) ips.push(n.address);
   return {
-    host: HOST, port: PORT, ips, platform: process.platform, node: process.version,
+    version: BRIDGE_VERSION, host: HOST, port: PORT, ips, platform: process.platform, node: process.version,
     cpus: { host: cpuInfo('host'), wsl: cpuInfo('wsl') },
     settings: SETUP_KEYS.map(([key, def, help, extra]) => ({ key, def, help, label: (extra || {}).label || '', cpus: (extra || {}).cpus || '', value: cfg[key] === undefined ? '' : String(cfg[key]), env: key !== 'node' && process.env[key] !== undefined && cfg[key] === undefined })),
     accounts: rows,
@@ -5241,7 +5260,7 @@ if (listen.needsLoopbackListener(HOST)) {
 }
 
 server.listen(PORT, HOST, () => {
-  console.log(`Cuff Code bridge listening on http://${HOST}:${PORT}`);
+  console.log(`Cuff Code bridge ${BRIDGE_VERSION} listening on http://${HOST}:${PORT}`);
   console.log(`Setup page (on this computer): double-click the tray icon, or run: node bridge/start.js --setup`);
   // For the plugin's hooks (hooks/run-node.sh): the Node to run them with when a session's PATH has none.
   try { fs.writeFileSync(path.join(STATE_DIR, 'node-path'), process.execPath.replace(/\\/g, '/') + '\n'); } catch {}

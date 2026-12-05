@@ -1,0 +1,10 @@
+# PLACEHOLDER: no release signing keys have been made yet.
+#
+# This file lists the public keys that may sign a release: an Ed25519 key and an ML-DSA-65 (post-quantum) key,
+# one "-----BEGIN PUBLIC KEY-----" block each. `node bridge/bridge.js --update` installs a release only when its
+# SHA256SUMS.sig verifies against them, and the Release workflow refuses to run while this file has none.
+#
+# The maintainer makes the keys once, on their own computer (Node.js 24.6.0 or later), and commits the result of:
+#     node scripts/make-release-key.js
+# (docs/SETUP.md, "The signing key (once)"). It prints the two private keys once, for the repository's
+# RELEASE_SIGNING_KEY secret, and never writes them to a file.

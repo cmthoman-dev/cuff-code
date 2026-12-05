@@ -124,7 +124,7 @@ function render() {
     [s.desktop, s.desktop ? 'Claude desktop app found' : 'Claude desktop app data not found (projects and its sessions won\'t show)'],
     [lan, lan ? 'Reachable on your network (' + (s.host || '0.0.0.0') + ')' + (everywhere ? '' : ' and, for this page, the permission hook and the tray icon, on this computer (127.0.0.1)') :'Only reachable from this computer: set CUFF_HOST to this computer\'s address on your network (or 0.0.0.0) for the phone and watch'],
     ...(everywhere ? [[false, 'The bridge listens on every network interface over plain HTTP, so the token is readable by anyone on those networks. Set CUFF_HOST to this computer\'s one home-network address (the bridge then also listens on 127.0.0.1, so this page keeps working), allow only the phone through the firewall, or reach the bridge through a TLS tunnel.']] : []),
-    [true, 'Node.js ' + s.node],
+    [true, 'Cuff Code ' + s.version + ' (the apps should be the same version) · Node.js ' + s.node],
   ].map(([ok, t]) => '<div class="' + (ok ? 'ok' : 'warn') + '">' + (ok ? '✓ ' : '! ') + esc(t) + '</div>').join('');
 
   $('accounts').innerHTML = s.accounts.map((a) =>
