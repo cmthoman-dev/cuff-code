@@ -343,7 +343,7 @@ class DemoFrames {
 
         @BeforeClass @JvmStatic fun start() {
             GuideScreens.start()
-            standIn = java.net.ServerSocket(0)
+            standIn = java.net.ServerSocket(0, 50, java.net.InetAddress.getLoopbackAddress()) // this computer only
             Thread { while (!standIn.isClosed) { val c = try { standIn.accept() } catch (e: Exception) { break }; Thread { c.use { relay(it) } }.start() } }.apply { isDaemon = true }.start()
         }
 
