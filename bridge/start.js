@@ -8,7 +8,7 @@
 //   node bridge/start.js --here     start this copy even from a git worktree (CUFF_HERE=1 does the same)
 //   node bridge/start.js --setup    open the setup page in your browser (the link holds a one-time key)
 //   node bridge/start.js --doctor   check this installation, one line per check (only reads; --fast, --json)
-//   node bridge/start.js --update   update to the newest release (--version X.Y.Z, --check; --rollback goes back; see update.js)
+//   node bridge/start.js --update   alias of: node bridge/bridge.js --update (also --check-update, --rollback; see update.js)
 //
 // Run from a linked git worktree (.claude/worktrees/<name>), it starts the bridge from the main
 // checkout instead: the speech servers' setup folders only exist there. --here starts the worktree's
@@ -124,7 +124,8 @@ function setup() {
   const arg = args[0] || '';
   if (arg === '--setup') { setup(); return; }
   // The updater is the release's own: this copy's, which fetches the newest bundle and switches to it.
-  if (arg === '--update' || arg === '--rollback') { process.exitCode = await require('./update.js').main(arg === '--rollback' ? args : args.slice(1)); return; }
+  // (bridge.js --update does the same and is the main way in; this is an alias.)
+  if (arg === '--update' || arg === '--check-update' || arg === '--rollback') { process.exitCode = await require('./update.js').main(arg === '--rollback' ? args : arg === '--check-update' ? ['--check', ...args.slice(1)] : args.slice(1)); return; }
   // Only reads: Node and Claude versions, bind address, port and identity, firewall, permissions, models.
   if (arg === '--doctor') { process.exitCode = await require('./doctor.js').main(args.slice(1)); return; }
   if (arg === '--stop' || arg === '--restart') {

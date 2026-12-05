@@ -32,8 +32,8 @@ phone and the speech servers: [ARCHITECTURE.md](ARCHITECTURE.md). Installing it:
 | Start in the background, if not running | `.\bridge\start.ps1` |
 | Stop | `.\bridge\start.ps1 -Stop` |
 | Restart (after `git pull`, or a settings change) | `.\bridge\start.ps1 -Restart` |
-| Update to the newest release, restarting the bridge ([below](#versions-and-updating)) | `node bridge\update.js` or `.\bridge\start.ps1 -Update` |
-| Back to the version before the last update | `node bridge\update.js --rollback` or `.\bridge\start.ps1 -Rollback` |
+| Update to the newest release (signature checked), restarting the bridge ([below](#versions-and-updating)) | `node bridge\bridge.js --update` (check first: `--check-update`) or `.\bridge\start.ps1 -Update` |
+| Back to the version before the last update | `node bridge\bridge.js --rollback` or `.\bridge\start.ps1 -Rollback` |
 | Restart Claude Code's background services and sessions too ([below](#restarting-the-background-sessions)) | `node bridge\restart-sessions.js` |
 | Run in the foreground, to watch its output | `node bridge\bridge.js` |
 | Check the installation (reads only; OK, WARN or FAIL per check; `--fast`, `--json`) | `node bridge\start.js --doctor` or `.\doctor.ps1` |
@@ -111,23 +111,40 @@ made). The bridge tells its own:
   at the same version). A bridge older than 2.1.0 reports none, which reads as older too.
 
 **Updating from a release.** A release has a *bridge bundle* (`bridge-bundle-vX.Y.Z.tar.gz`: the bridge,
-the plugin and the installer scripts, without tests or apps). `update.js` installs it:
+the plugin and the installer scripts, without tests or apps), a `SHA256SUMS` file and its signature,
+`SHA256SUMS.sig`. The bridge installs it itself:
 
 ```powershell
-node bridge\update.js                   # the newest published release (or: .\bridge\start.ps1 -Update)
-node bridge\update.js --check           # what is installed and what is newest; changes nothing
-node bridge\update.js --version 2.1.0   # one particular release, an older one too
-node bridge\update.js --rollback        # back to the version before the last update
+node bridge\bridge.js --update                 # the newest published release
+node bridge\bridge.js --check-update          # what is installed and what is newest; changes nothing
+node bridge\bridge.js --update --version 2.1.0   # one particular release, an older one too
+node bridge\bridge.js --rollback              # back to the version before the last update
 ```
 
-(`node bridge/start.js --update` and `.\bridge\start.ps1 -Update` run the same; `-Rollback`, `-Check` and
-`-Version 2.1.0` are the PowerShell spellings of the options.) It asks GitHub for the release, downloads the
-bundle and `SHA256SUMS`, and checks the bundle's SHA-256 against it. Then it unpacks the bundle into a new folder,
-checks that the folder says it is the release's version, points `current` at it and restarts the bridge with
-`start.js --restart`. Nothing is changed before the checks pass, and a version already unpacked is not touched.
-The version before stays for `--rollback` (running it again goes forward again); older ones are deleted.
-Other options: `--no-restart` (switch, but restart the bridge yourself), `--force` (do it though that
-version is the current one), `--root DIR`.
+These options make `bridge.js` run the updater (`update.js`) and exit: no server is started, no token made, nothing
+in `~/.cuffcode` touched, so it never clashes with the bridge that is running, which it restarts at the end. (`node bridge/start.js --update`
+and `.\bridge\start.ps1 -Update` are aliases; `-Rollback`, `-Check` and `-Version 2.1.0` are the PowerShell
+spellings of the options; `node bridge/update.js` is the same thing run directly.) Other options: `--no-restart`
+(switch, but restart the bridge yourself), `--force` (do it though that version is the current one), `--root DIR`.
+
+In order, it: asks GitHub for the release (no token or account is needed: the repository is public); downloads the bundle,
+`SHA256SUMS` and `SHA256SUMS.sig`; **checks the signature** (below), and stops there if it is missing or bad; checks the
+bundle's SHA-256 against the now-trusted `SHA256SUMS`; unpacks the bundle into a new folder; checks that the folder says it is
+the release's version; points `current` at it; and restarts the bridge with `start.js --restart`. Nothing is
+changed before the checks pass, and a version already unpacked is not touched. The version before stays for
+`--rollback` (running it again goes forward again); older ones are deleted.
+
+**Signature.** The release workflow signs `SHA256SUMS` with an Ed25519 key that only the repository's secret store holds
+(`RELEASE_SIGNING_KEY`). The public key is in [`bridge/release-key.pub`](../bridge/release-key.pub), committed in the
+repository and shipped inside every bundle. The updater verifies `SHA256SUMS.sig` with Node's own `crypto` against the
+keys in the `release-key.pub` **of the copy that is running** (never one from the download), before it believes any
+hash in `SHA256SUMS`. A release that is unsigned, signed by another key, or changed after signing is refused, and
+there is no switch to skip the check. The file may list several keys, and a signature file several signatures, so
+a key can be replaced: sign one release with the old key whose bundle lists both keys, then sign the later ones with the new
+one ([the maintainer's steps](SETUP.md#the-signing-key-once)). A copy whose `release-key.pub` is still the placeholder
+(a clone from before the first key was made) cannot verify anything and says so: update it with `git pull`, or unpack a
+bundle you have [checked by hand](SETUP.md#verifying-a-download). The build attestation is a further check by hand: it
+shows which commit and workflow built the files.
 
 Where it keeps the versions (the *install folder*; the bridge's own folder `~/.cuffcode` with the token,
 settings and logs is never touched, and neither are your chats):
@@ -147,23 +164,21 @@ run from any copy that is not a git checkout (the bundle you unpacked, the plugi
 release in use, and say so (`--here` / `-Here` starts the copy you ran instead). So the plugin's hook, a logon
 task and the setup page's Restart button all start the version you updated to.
 
-To start from a release instead of a clone: download `bridge-bundle-vX.Y.Z.tar.gz` and `SHA256SUMS` from the
-release, [check them](SETUP.md#verifying-a-download), unpack the bundle anywhere, and run `node bridge/update.js`
-from the unpacked folder (it installs the newest release into the install folder; the unpacked copy can then go).
-For a private repository set `GITHUB_TOKEN` (or `GH_TOKEN`) to a token that can read it.
+To start from a release instead of a clone: download `bridge-bundle-vX.Y.Z.tar.gz`, `SHA256SUMS` and
+`SHA256SUMS.sig` from the release, [check them](SETUP.md#verifying-a-download), unpack the bundle anywhere, and run
+`node bridge/bridge.js --update` from the unpacked folder (it installs the newest release into the install folder; the
+unpacked copy can then go).
 
 **A git checkout is developer mode.** It is updated with `git pull` and
-`node bridge/start.js --restart`; `update.js` run in one says so and does nothing (unless you name an install
+`node bridge/start.js --restart`; `--update` run in one says so and does nothing (unless you name an install
 folder with `--root` or `CUFF_INSTALL_DIR`), and `start.js` in a checkout always runs itself. From a checkout
 you cannot `--rollback`; use `git`.
 
-What the check proves: the `SHA256SUMS` file comes from the same release, so a match shows the download
-arrived whole, not who built it. For that, verify the
-[build attestation](SETUP.md#verifying-a-download) of the bundle (`gh attestation verify`). The downloader
-accepts https only (plain http only for this computer's own address, which the tests use), sends the token only to
-GitHub's API and never along a redirect to another host, reads the bundle with its own small tar reader that
-refuses links, devices, absolute paths and `..`, and caps the sizes. `CUFF_UPDATE_API` (default
-`https://api.github.com/repos/cmthoman-dev/cuff-code`) points it at another release source; the tests use it.
+The downloader accepts https only (plain http only for this computer's own address, which the tests use), reads the
+bundle with its own small tar reader that refuses links, devices, absolute paths and `..`, and caps the sizes.
+`GITHUB_TOKEN` (or `GH_TOKEN`), if set, is sent to GitHub's API only, and only to raise its rate limit; nothing needs it.
+`CUFF_UPDATE_API` (default `https://api.github.com/repos/cmthoman-dev/cuff-code`) points it at another release source,
+and `CUFF_RELEASE_KEY_FILE` at another key file, but only for a source on this computer's own address (the tests use both).
 
 What an update does not do: it does not update the plugin Claude Code has installed (`claude plugin marketplace update cuff-code`
 then `claude plugin update cuff-code@cuff-code`: the plugin's version is the release's), the dictation or voice

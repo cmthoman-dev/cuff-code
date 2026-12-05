@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // Builds the release's bridge bundle: everything that runs on the computer, as one .tar.gz, for
-// `node bridge/update.js` (and for people who would rather unpack than clone).
+// `node bridge/bridge.js --update` (and for people who would rather unpack than clone).
 //
 //   node scripts/build-bridge-bundle.js [--out dist] [--tag v2.1.0]
 //

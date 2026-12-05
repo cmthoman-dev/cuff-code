@@ -3,7 +3,9 @@ name: Release
 #   git tag v1.2.0 && git push origin v1.2.0
 # It runs the tests, builds both apps signed with the release key, checks the signatures, and leaves a DRAFT
 # GitHub release with the two APKs, the bridge bundle (what `node bridge/update.js` installs), SHA256SUMS and the
-# licence lists, plus a build provenance attestation. One tag, one version for everything: the tag must equal the
+# licence lists, plus a build provenance attestation. SHA256SUMS is signed with the Ed25519 key in the
+# RELEASE_SIGNING_KEY secret (SHA256SUMS.sig): `node bridge/bridge.js --update` installs a release only when that
+# signature verifies against bridge/release-key.pub. One tag, one version for everything: the tag must equal the
 # VERSION file and the plugin's version (scripts/check-version.js). Nothing is published until you publish the draft
 # yourself.
 #
@@ -100,6 +102,9 @@ jobs:
       - run: node --check bridge/tar.js
       - run: node --check scripts/build-bridge-bundle.js
       - run: node --check scripts/check-version.js
+      - run: node --check bridge/release-keys.js
+      - run: node --check scripts/make-release-key.js
+      - run: node --check scripts/sign-release.js
       # Run from inside the folder: newer Node takes "bridge/" as a file to run, not a folder to search.
       - run: node --test
         working-directory: bridge
@@ -133,6 +138,13 @@ jobs:
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 26
+
+      # Stop here, loudly, before anything is built, if there is no signing key for SHA256SUMS, if
+      # bridge/release-key.pub is still the placeholder, or if the secret is not the private half of a key in it.
+      - name: Check the release signing key
+        env:
+          RELEASE_SIGNING_KEY: ${{ secrets.RELEASE_SIGNING_KEY }}
+        run: node scripts/sign-release.js --check
 
       # Stop here, loudly, if the key is not there: never fall back to the debug key for a release.
       - name: Check the release secrets and unpack the key
@@ -258,6 +270,13 @@ jobs:
           sha256sum --check SHA256SUMS
           ls -l
 
+      # The signature that `bridge.js --update` checks before it believes any hash in SHA256SUMS. It is verified
+      # against bridge/release-key.pub before it is written, so a release nobody could install cannot be made.
+      - name: Sign SHA256SUMS
+        env:
+          RELEASE_SIGNING_KEY: ${{ secrets.RELEASE_SIGNING_KEY }}
+        run: node scripts/sign-release.js dist/SHA256SUMS
+
       # A signed statement, made by this workflow run, of which commit and workflow built these exact files.
       # GitHub stores attestations only for public repositories (and paid plans): a private repository
       # skips it, and the release says so. It starts by itself once the repository is public.
@@ -276,6 +295,6 @@ jobs:
             echo "::error::A release for $TAG already exists. Delete it (and its draft) first if you mean to build it again."
             exit 1
           fi
-          gh release create "$TAG" --draft --verify-tag --title "$TAG" --generate-notes dist/*.apk dist/*.tar.gz dist/SHA256SUMS dist/licences-*.txt
+          gh release create "$TAG" --draft --verify-tag --title "$TAG" --generate-notes dist/*.apk dist/*.tar.gz dist/SHA256SUMS dist/SHA256SUMS.sig dist/licences-*.txt
           echo "Draft release $TAG created. Read it, then publish it on GitHub." >> "$GITHUB_STEP_SUMMARY"
           if [ "$PRIVATE_REPO" = "true" ]; then echo "No build attestation: GitHub keeps them only for public repositories." >> "$GITHUB_STEP_SUMMARY"; fi

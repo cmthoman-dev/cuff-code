@@ -30,7 +30,7 @@ class VersionNoticeTest {
         val text = VersionNotice.mismatch("2.1.0", "2.0.2")
         assertNotNull(text)
         assertTrue(text!!.contains("2.1.0") && text.contains("2.0.2"))
-        assertTrue(text.contains("node bridge/update.js"))
+        assertTrue(text.contains("node bridge/bridge.js --update"))
     }
 
     @Test fun aNewerBridgeIsToldToUpdateTheApps() {
@@ -47,7 +47,7 @@ class VersionNoticeTest {
 
     @Test fun patchNumbersCountAsTenNotAsText() {
         // 2.1.10 is newer than 2.1.9 (a text comparison would say the opposite).
-        assertTrue(VersionNotice.mismatch("2.1.10", "2.1.9")!!.contains("node bridge/update.js"))
+        assertTrue(VersionNotice.mismatch("2.1.10", "2.1.9")!!.contains("bridge.js --update"))
         assertTrue(VersionNotice.mismatch("2.1.9", "2.1.10")!!.contains("Update the apps"))
     }
 }

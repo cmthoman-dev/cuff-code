@@ -172,7 +172,8 @@ something ([What each system needs](#what-each-system-needs)).
 Each [release](https://github.com/cmthoman-dev/cuff-code/releases) has the two APKs
 (`watch-app-v1.2.0.apk`, `phone-app-v1.2.0.apk`; the number is the version), the bridge bundle
 (`bridge-bundle-v1.2.0.tar.gz`: the bridge, plugin and installer scripts that
-[`node bridge/update.js`](BRIDGE.md#versions-and-updating) installs), a `SHA256SUMS` file that lists all three, and
+[`node bridge/bridge.js --update`](BRIDGE.md#versions-and-updating) installs), a `SHA256SUMS` file that lists all three,
+its signature `SHA256SUMS.sig` (Ed25519, made by the release workflow), and
 the licence lists of the two apps. The whole product has one version, and a release ships all of it. If you got the project with `git clone` instead, check the commit
 you got with `git log -1`, and build the apps yourself.
 
@@ -193,8 +194,11 @@ gh attestation verify .\watch-app-v1.2.0.apk --repo cmthoman-dev/cuff-code --sig
 
 It prints the commit and workflow run that built the file, or fails; do the same for
 `bridge-bundle-v1.2.0.tar.gz`. Both APKs of a release are signed with the same key; Android refuses an update signed
-with another key. `node bridge/update.js` checks the bundle against `SHA256SUMS` by itself, which shows the download arrived
-whole; the attestation is what shows who built it.
+with another key. `node bridge/bridge.js --update` checks by itself, before it installs anything, that
+`SHA256SUMS.sig` is a good signature of `SHA256SUMS` by a key in `bridge/release-key.pub`, and then the bundle's
+SHA-256 against `SHA256SUMS`; that is what shows the release is the maintainer's. The attestation above is an extra
+check by hand, of which commit and workflow built the files.
+
 
 ### What the quick start leaves out
 
@@ -936,8 +940,8 @@ A release is a draft GitHub release made by the **Release** workflow (`.github/w
 when you push a version tag. It runs the tests, builds both apps signed with your release key, checks
 the signatures, and attaches `watch-app-vX.Y.Z.apk`, `phone-app-vX.Y.Z.apk`, the bridge bundle
 `bridge-bundle-vX.Y.Z.tar.gz` (the bridge without its tests, the plugin and the installer scripts, with a `VERSION`
-file in it; `node bridge/update.js` installs it), `SHA256SUMS` (of those three) and the
-two licence lists, with a signed [build attestation](#verifying-a-download) for the APKs and the bundle (only once the
+file in it; `node bridge/bridge.js --update` installs it), `SHA256SUMS` (of those three), its signature
+`SHA256SUMS.sig` and the two licence lists, with a signed [build attestation](#verifying-a-download) for the APKs and the bundle (only once the
 repository is public: GitHub keeps attestations only for public repositories). It leaves the
 release as a **draft**: nothing reaches users until you read it and publish it. It never runs for a
 pull request.
@@ -963,6 +967,39 @@ pull request.
    unless the APKs carry exactly that certificate.
 6. Optional: a tag ruleset (Settings → Rules) so that only you can create `v*` tags. The workflow also
    refuses a tag whose commit is not on `main`.
+7. Make the **update signing key** (next section) before the first release: the run fails without it.
+
+### The signing key (once)
+
+`SHA256SUMS` is signed so that `bridge.js --update` installs a release only if you made it. This is a different key from the
+APK keystore: an Ed25519 key pair, whose private half only GitHub's secret store holds. You do this once, on your own
+computer, and nothing is ever generated or stored for you:
+
+1. In a checkout of this repository on `main`, in a new branch, run `node scripts/make-release-key.js`.
+   It writes the **public** key into `bridge/release-key.pub` (replacing the placeholder), and prints the **private**
+   key once, on the screen only: it is not saved anywhere. (It refuses to run over an existing key unless you add
+   `--add` or `--replace`.)
+2. Copy the private key, the lines from `-----BEGIN PRIVATE KEY-----` to `-----END PRIVATE KEY-----` included. On GitHub,
+   in **Settings → Environments → release → Environment secrets**, add the secret `RELEASE_SIGNING_KEY` with that text
+   as its value (the same environment as the four keystore secrets, so it too waits for your approval). Then clear the
+   screen and the clipboard. Keep a copy in your password manager if you want one; if the key is lost, make another
+   with `--add` and sign the next release as in the rotation notes below.
+3. Commit `bridge/release-key.pub`, open a pull request and merge it **before** you tag a release. (A release is
+   built from the tagged commit, and the bundle carries that file.)
+4. That is all. The Release workflow now stops at once, before building anything, with a message that names the cause, if the secret
+   is missing, if `bridge/release-key.pub` is still the placeholder, or if the secret is not the private half of a
+   key in that file. After building it signs `SHA256SUMS` (`scripts/sign-release.js`), checks the signature against the file,
+   and attaches `SHA256SUMS.sig` to the draft release.
+
+Installed copies trust the keys in the `release-key.pub` they already have: the first time, the one in your clone or in the
+bundle you [checked by hand](#verifying-a-download). A clone from before this step (the placeholder) cannot verify an
+update: it needs `git pull` once, then `node bridge/bridge.js --update` works.
+
+**Replacing the key (rotation).** Run `node scripts/make-release-key.js --add`: the file then lists both keys. Merge it
+and make one release **still signed with the old key** (leave `RELEASE_SIGNING_KEY` as it is for that release): its bundle
+carries both keys, so everyone who updates to it trusts both. Then change `RELEASE_SIGNING_KEY` to the new private key, and
+sign every later release with it (the workflow checks the secret matches a key in the file). When no installed copy
+is older than that first release, you may `--replace` the list with the new key alone.
 
 **Each release.**
 
@@ -982,10 +1019,11 @@ pull request.
    ```
 
 3. Open the run under **Actions → Release** and approve the `release` environment when it asks.
-   When it ends, the release is waiting under **Releases** as a draft, with the generated release notes. Read it,
-   download one APK and [verify it](#verifying-a-download) if you like, then publish.
+   When it ends, the release is waiting under **Releases** as a draft, with the generated release notes and
+   `SHA256SUMS.sig`. Read it, download one APK and [verify it](#verifying-a-download) if you like, then publish
+   (`bridge.js --update` sees only published releases).
 4. If a run fails, the message names the reason (missing secret, wrong password, tag not on `main`,
-   two different certificates, a debug certificate). Fix it and run the workflow again on the same tag:
+   two different certificates, a debug certificate, no update signing key or a placeholder public key). Fix it and run the workflow again on the same tag:
    **Actions → Release → Run workflow**, choosing the tag (not a branch) under "Use workflow from". Delete
    a draft you do not want first; a second run for a tag that already has a release stops.
 
@@ -1003,13 +1041,15 @@ them. The phone app tells you, when it pairs the watch, if the bridge is not its
 **The bridge, from a release** (what to use unless you develop it):
 
 ```powershell
-node bridge\update.js
+node bridge\bridge.js --update
 ```
 
-(`.\bridge\start.ps1 -Update`, or `node bridge/start.js --update` on macOS or Linux.) It downloads the newest release's
-bridge bundle, checks it against `SHA256SUMS`, unpacks it next to the older versions, switches to it and restarts the
-bridge. `--check` only says what is newer, `--version 1.2.0` picks a release, and
-`node bridge\update.js --rollback` goes back to the version before. How it works, where it keeps the
+(The same as `.\bridge\start.ps1 -Update`, or `node bridge/start.js --update` on macOS or Linux. `bridge.js` with this
+option runs the updater and exits; it starts no second server.) It downloads the newest release's bridge bundle
+and `SHA256SUMS` with its signature, **checks the signature** against the keys in `bridge/release-key.pub` (and refuses
+without a good one), checks the bundle against `SHA256SUMS`, unpacks it next to the older versions, switches to it and
+restarts the running bridge. No account or token is needed. `--check-update` only says what is newer,
+`--version 1.2.0` picks a release, and `node bridge\bridge.js --rollback` goes back to the version before. How it works, where it keeps the
 versions and what it checks: [Versions and updating](BRIDGE.md#versions-and-updating).
 
 **The bridge, from a git checkout** (the developer setup: `install.ps1` run from a clone):
@@ -1022,7 +1062,7 @@ git pull
 .\bridge\start.ps1 -Restart
 ```
 
-(`node bridge/start.js --restart` on macOS or Linux. `update.js` in a checkout says to use git and does nothing.)
+(`node bridge/start.js --restart` on macOS or Linux. `bridge.js --update` in a checkout says to use git and does nothing.)
 
 If you set up dictation or the computer voice with the installer, run it again with the same `-Dictation`
 or `-Tts` after an update: it notices a changed package list or voice-server version and updates only

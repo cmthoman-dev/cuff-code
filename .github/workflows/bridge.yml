@@ -42,6 +42,9 @@ jobs:
       - run: node --check bridge/tar.js
       - run: node --check scripts/build-bridge-bundle.js
       - run: node --check scripts/check-version.js
+      - run: node --check bridge/release-keys.js
+      - run: node --check scripts/make-release-key.js
+      - run: node --check scripts/sign-release.js
       # One version for the whole product: VERSION (which the apps and the bridge read) and the plugin's
       # version are the same number, so a change to one is a change to both.
       - run: node scripts/check-version.js

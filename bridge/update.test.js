@@ -15,7 +15,11 @@ const { spawn, execFile } = require('child_process');
 const update = require('./update.js');
 const tar = require('./tar.js');
 const releases = require('./releases.js');
+const releaseKeys = require('./release-keys.js');
 const { build } = require('../scripts/build-bridge-bundle.js');
+
+const freePort = () => new Promise((resolve) => { const s = net.createServer().listen(0, '127.0.0.1', () => { const p = s.address().port; s.close(() => resolve(p)); }); });
+const listens = (port) => new Promise((resolve) => { const s = net.connect(port, '127.0.0.1'); s.once('connect', () => { s.destroy(); resolve(true); }); s.once('error', () => resolve(false)); });
 
 const tmp = (t, prefix = 'cuff-upd-') => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), prefix));
@@ -42,7 +46,24 @@ const bundleOf = (t, version) => build({ root: fakeSource(t, version) }).bytes;
 
 const sha = (buf) => crypto.createHash('sha256').update(buf).digest('hex');
 
-// The API server. `rels`: { '2.1.0': { bundle, sums?, draft?, noBundle?, noSums? } }; `latest` is what /releases/latest names.
+// Throwaway signing keys, made here: the maintainer's real key never comes near a test. KEY is the one the
+// "installed copy" trusts (written to a file that CUFF_RELEASE_KEY_FILE names, which only a loopback release
+// source may do); OTHER is a stranger's.
+const pair = () => {
+  const { publicKey, privateKey } = crypto.generateKeyPairSync('ed25519');
+  return { publicPem: publicKey.export({ type: 'spki', format: 'pem' }), privatePem: privateKey.export({ type: 'pkcs8', format: 'pem' }) };
+};
+const KEY = pair();
+const OTHER = pair();
+const keyDir = fs.mkdtempSync(path.join(os.tmpdir(), 'cuff-keys-'));
+process.on('exit', () => { try { fs.rmSync(keyDir, { recursive: true, force: true }); } catch {} });
+const KEY_FILE = path.join(keyDir, 'release-key.pub');
+fs.writeFileSync(KEY_FILE, '# throwaway test key\n' + KEY.publicPem);
+const sign = (data, who = KEY) => releaseKeys.signSums(Buffer.from(data), who.privatePem);
+
+// The API server. `rels`: { '2.1.0': { bundle, sums?, draft?, noBundle?, noSums?, noSig?, sig?, signedSums?, signWith? } }; `latest` is
+// what /releases/latest names. SHA256SUMS.sig is, unless said otherwise, KEY's signature of the SHA256SUMS served
+// (signedSums: sign other text; signWith: another key; sig: these bytes as they are; noSig: no such asset).
 async function releaseServer(t, rels, latest) {
   const seen = { auth: [], paths: [] };
   const cdnSeen = { auth: [], paths: [] };
@@ -52,7 +73,10 @@ async function releaseServer(t, rels, latest) {
     const m = /^\/cdn\/v([\d.]+)\/(.+)$/.exec(req.url);
     const rel = m && rels[m[1]];
     if (!rel) { res.writeHead(404); res.end(); return; }
-    const body = m[2] === 'SHA256SUMS' ? Buffer.from(rel.sums !== undefined ? rel.sums : sha(rel.bundle) + '  bridge-bundle-v' + m[1] + '.tar.gz\n') : rel.bundle;
+    const sums = rel.sums !== undefined ? rel.sums : sha(rel.bundle) + '  bridge-bundle-v' + m[1] + '.tar.gz\n';
+    const body = m[2] === 'SHA256SUMS' ? Buffer.from(sums)
+      : m[2] === 'SHA256SUMS.sig' ? Buffer.from(rel.sig !== undefined ? rel.sig : sign(rel.signedSums !== undefined ? rel.signedSums : sums, rel.signWith))
+        : rel.bundle;
     res.writeHead(200, { 'Content-Length': body.length });
     res.end(body);
   });
@@ -69,6 +93,7 @@ async function releaseServer(t, rels, latest) {
       const assets = [];
       if (!r.noBundle) assets.push(asset(v, 'bridge-bundle-v' + v + '.tar.gz'));
       if (!r.noSums) assets.push(asset(v, 'SHA256SUMS'));
+      if (!r.noSig) assets.push(asset(v, 'SHA256SUMS.sig'));
       return { tag_name: r.tagName || 'v' + v, draft: !!r.draft, assets };
     };
     let m;
@@ -88,7 +113,7 @@ async function releaseServer(t, rels, latest) {
 async function run(t, server, root, args = [], extraEnv = {}) {
   const lines = [];
   const bridgeDir = path.join(tmp(t, 'cuff-copy-'), 'bridge'); // a copy that is no git checkout
-  const env = { ...process.env, CUFF_INSTALL_DIR: root, CUFF_UPDATE_API: server.api, GITHUB_TOKEN: '', GH_TOKEN: '', ...extraEnv };
+  const env = { ...process.env, CUFF_INSTALL_DIR: root, CUFF_UPDATE_API: server.api, CUFF_RELEASE_KEY_FILE: KEY_FILE, GITHUB_TOKEN: '', GH_TOKEN: '', ...extraEnv };
   const code = await update.main(['--no-restart', ...args], { env, log: (m) => lines.push(m), bridgeDir });
   return { code, out: lines.join('\n') };
 }
@@ -115,13 +140,15 @@ test('a first update installs the newest release, checked against SHA256SUMS, an
   assert.match(again.out, /Already on 2\.1\.0/);
 });
 
-test('the token goes to the API and not along a redirect to another host, and a private download uses the asset address', async (t) => {
+test('a token, if given, goes to the API only (it raises the rate limit), never along a redirect or to a download', async (t) => {
   const root = tmp(t);
   const server = await releaseServer(t, { '2.1.0': { bundle: bundleOf(t, '2.1.0') } }, '2.1.0');
   const r = await run(t, server, root, [], { GITHUB_TOKEN: 'secret-token-1234' });
   assert.strictEqual(r.code, 0, r.out);
-  assert.ok(server.seen.auth.every((a) => a === 'Bearer secret-token-1234'), 'the API got the token');
-  assert.ok(server.seen.paths.some((p) => p.startsWith('/assets/v2.1.0/')), 'with a token, the asset is asked for by its API address');
+  const apiCalls = server.seen.paths.map((p, i) => [p, server.seen.auth[i]]).filter(([p]) => p.startsWith('/repos/'));
+  assert.ok(apiCalls.length > 0 && apiCalls.every(([, a]) => a === 'Bearer secret-token-1234'), 'the API got the token');
+  assert.ok(server.seen.paths.map((p, i) => [p, server.seen.auth[i]]).filter(([p]) => !p.startsWith('/repos/')).every(([, a]) => a === ''), 'a download did not');
+  assert.ok(!server.seen.paths.some((p) => p.startsWith('/assets/')), 'downloads use the public address');
   assert.ok(server.cdnSeen.auth.length > 0 && server.cdnSeen.auth.every((a) => a === ''), 'the other host got no token');
 });
 
@@ -194,11 +221,12 @@ test('a download that does not match SHA256SUMS is not installed', async (t) => 
   assert.deepStrictEqual(releases.installedVersions(root), []);
 });
 
-test('a release without SHA256SUMS, without a bundle, or whose sums leave the bundle out is refused', async (t) => {
+test('a release without SHA256SUMS, without a bundle, without a signature, or whose sums leave the bundle out is refused', async (t) => {
   const bundle = bundleOf(t, '2.1.0');
   for (const [rel, want] of [
     [{ bundle, noSums: true }, /no SHA256SUMS/],
     [{ bundle, noBundle: true }, /no bridge-bundle-v2\.1\.0\.tar\.gz/],
+    [{ bundle, noSig: true }, /no SHA256SUMS\.sig/],
     [{ bundle, sums: sha(bundle) + '  something-else.tar.gz\n' }, /does not list/],
   ]) {
     const root = tmp(t);
@@ -207,6 +235,101 @@ test('a release without SHA256SUMS, without a bundle, or whose sums leave the bu
     assert.match(r.out, want);
     assert.strictEqual(releases.readPointer(root, 'current'), '');
   }
+});
+
+// --- signatures ---
+
+test('a signed release says which key signed it', async (t) => {
+  const root = tmp(t);
+  const r = await run(t, await releaseServer(t, { '2.1.0': { bundle: bundleOf(t, '2.1.0') } }, '2.1.0'), root);
+  assert.strictEqual(r.code, 0, r.out);
+  assert.match(r.out, /SHA256SUMS is signed by key [0-9a-f]{16}\./);
+});
+
+test('a SHA256SUMS changed after it was signed (a different bundle, with its own hash) is refused', async (t) => {
+  const root = tmp(t);
+  const real = bundleOf(t, '2.1.0');
+  const evil = bundleOf(t, '2.1.0'); // would pass every hash check, if the hash could be believed
+  const signedText = sha(real) + '  bridge-bundle-v2.1.0.tar.gz\n';
+  const server = await releaseServer(t, { '2.1.0': { bundle: evil, sums: sha(Buffer.concat([evil, Buffer.from('x')])) + '  bridge-bundle-v2.1.0.tar.gz\n', signedSums: signedText } }, '2.1.0');
+  const r = await run(t, server, root);
+  assert.strictEqual(r.code, 1);
+  assert.match(r.out, /not a good signature/);
+  assert.deepStrictEqual(releases.installedVersions(root), []);
+  // Even when the bundle and sums agree: only the signature makes the sums worth believing.
+  const evil2 = bundleOf(t, '2.1.0');
+  const server2 = await releaseServer(t, { '2.1.0': { bundle: evil2, signedSums: 'something else\n' } }, '2.1.0');
+  const r2 = await run(t, server2, tmp(t));
+  assert.strictEqual(r2.code, 1);
+  assert.match(r2.out, /not a good signature/);
+});
+
+test('a signature by a key this copy does not trust, garbage, or an empty one is refused', async (t) => {
+  for (const rel of [{ signWith: OTHER }, { sig: 'not base64 at all!\n' }, { sig: '' }, { sig: Buffer.alloc(64).toString('base64') + '\n' }]) {
+    const root = tmp(t);
+    const r = await run(t, await releaseServer(t, { '2.1.0': { bundle: bundleOf(t, '2.1.0'), ...rel } }, '2.1.0'), root);
+    assert.strictEqual(r.code, 1, JSON.stringify(rel) + ' ' + r.out);
+    assert.match(r.out, /not a good signature/);
+    assert.strictEqual(releases.readPointer(root, 'current'), '');
+    assert.deepStrictEqual(releases.installedVersions(root), []);
+  }
+});
+
+test('a copy with the placeholder key file (no key) installs nothing, however good the release', async (t) => {
+  const none = path.join(keyDir, 'placeholder.pub');
+  fs.writeFileSync(none, '# PLACEHOLDER: no release signing key has been made yet.\n');
+  const root = tmp(t);
+  const r = await run(t, await releaseServer(t, { '2.1.0': { bundle: bundleOf(t, '2.1.0') } }, '2.1.0'), root, [], { CUFF_RELEASE_KEY_FILE: none });
+  assert.strictEqual(r.code, 1);
+  assert.match(r.out, /no release signing key/);
+  assert.deepStrictEqual(releases.installedVersions(root), []);
+});
+
+test('with several trusted keys any one may have signed; the signature file may hold several signatures', async (t) => {
+  const both = path.join(keyDir, 'both.pub');
+  fs.writeFileSync(both, OTHER.publicPem + '\n# the old one\n' + KEY.publicPem);
+  const bundle = bundleOf(t, '2.1.0');
+  for (const rel of [{ signWith: OTHER }, { signWith: KEY }]) {
+    const r = await run(t, await releaseServer(t, { '2.1.0': { bundle, ...rel } }, '2.1.0'), tmp(t), [], { CUFF_RELEASE_KEY_FILE: both });
+    assert.strictEqual(r.code, 0, r.out);
+  }
+  // Two signatures, one of them a stranger's, the other by a trusted key.
+  const sums = sha(bundle) + '  bridge-bundle-v2.1.0.tar.gz\n';
+  const two = sign(sums, OTHER) + sign(sums, KEY);
+  const r = await run(t, await releaseServer(t, { '2.1.0': { bundle, sums, sig: two } }, '2.1.0'), tmp(t));
+  assert.strictEqual(r.code, 0, r.out);
+});
+
+test('the key file named by CUFF_RELEASE_KEY_FILE counts only for a release source on this computer', () => {
+  const dir = tmp({ after() {} }, 'cuff-bd-');
+  fs.writeFileSync(path.join(dir, 'release-key.pub'), KEY.publicPem);
+  const env = { CUFF_RELEASE_KEY_FILE: path.join(keyDir, 'both.pub') };
+  assert.strictEqual(update.trustedKeys(env, 'https://api.github.com/repos/o/r', dir).file, path.join(dir, 'release-key.pub'));
+  assert.strictEqual(update.trustedKeys(env, 'http://127.0.0.1:9/repos/o/r', dir).file, env.CUFF_RELEASE_KEY_FILE);
+  assert.strictEqual(update.trustedKeys({}, 'https://api.github.com/repos/o/r', dir).keys.length, 1);
+  fs.rmSync(dir, { recursive: true, force: true });
+});
+
+test('the bridge itself updates: bridge.js --update, --check-update and --rollback run the updater and start no server', async (t) => {
+  const root = tmp(t);
+  const state = tmp(t, 'cuff-state-');
+  const port = await freePort();
+  const server = await releaseServer(t, { '2.1.0': { bundle: bundleOf(t, '2.1.0') } }, '2.1.0');
+  const env = { ...process.env, CUFF_STATE_DIR: state, CUFF_PORT: String(port), CUFF_INSTALL_DIR: root, CUFF_UPDATE_API: server.api, CUFF_RELEASE_KEY_FILE: KEY_FILE, GITHUB_TOKEN: '', GH_TOKEN: '' };
+  const bridgeJs = (...args) => new Promise((resolve) => execFile(process.execPath, [path.join(__dirname, 'bridge.js'), ...args], { env, timeout: 30000, windowsHide: true },
+    (err, stdout, stderr) => resolve({ code: err ? err.code : 0, out: String(stdout) + String(stderr) })));
+  const check = await bridgeJs('--check-update');
+  assert.strictEqual(check.code, 0, check.out);
+  assert.match(check.out, /Installed: none[\s\S]*update is available: node bridge\/bridge\.js --update/);
+  const up = await bridgeJs('--update', '--root', root, '--no-restart');
+  assert.strictEqual(up.code, 0, up.out);
+  assert.match(up.out, /signed by key/);
+  assert.strictEqual(releases.readPointer(root, 'current'), '2.1.0');
+  const back = await bridgeJs('--rollback', '--no-restart');
+  assert.strictEqual(back.code, 1);
+  assert.match(back.out, /no previous version/);
+  assert.ok(!(await listens(port)), 'no server was started');
+  assert.deepStrictEqual(fs.readdirSync(state), [], 'the bridge folder was not touched (no token made)');
 });
 
 test('a bundle that says it is another version than its release is refused', async (t) => {
@@ -301,9 +424,9 @@ test('after switching it restarts the bridge of the new version with start.js --
   const copy = tmp(t, 'cuff-copy-'); // update.js from a copy that is no git checkout
   const out = await new Promise((resolve) => {
     fs.mkdirSync(path.join(copy, 'bridge'), { recursive: true });
-    for (const f of ['update.js', 'releases.js', 'tar.js', 'version.js']) fs.copyFileSync(path.join(__dirname, f), path.join(copy, 'bridge', f));
+    for (const f of ['update.js', 'releases.js', 'tar.js', 'version.js', 'release-keys.js']) fs.copyFileSync(path.join(__dirname, f), path.join(copy, 'bridge', f));
     execFile(process.execPath, [path.join(copy, 'bridge', 'update.js')], {
-      env: { ...process.env, CUFF_INSTALL_DIR: root, CUFF_UPDATE_API: server.api, CUFF_TEST_MARK: mark, GITHUB_TOKEN: '', GH_TOKEN: '' }, timeout: 30000, windowsHide: true,
+      env: { ...process.env, CUFF_INSTALL_DIR: root, CUFF_UPDATE_API: server.api, CUFF_TEST_MARK: mark, CUFF_RELEASE_KEY_FILE: KEY_FILE, GITHUB_TOKEN: '', GH_TOKEN: '' }, timeout: 30000, windowsHide: true,
     }, (err, stdout, stderr) => resolve({ code: err ? err.code : 0, text: String(stdout) + String(stderr) }));
   });
   assert.strictEqual(out.code, 0, out.text);
@@ -314,8 +437,6 @@ test('after switching it restarts the bridge of the new version with start.js --
 
 // --- start.js follows the install ---
 
-const freePort = () => new Promise((resolve) => { const s = net.createServer().listen(0, '127.0.0.1', () => { const p = s.address().port; s.close(() => resolve(p)); }); });
-const listens = (port) => new Promise((resolve) => { const s = net.connect(port, '127.0.0.1'); s.once('connect', () => { s.destroy(); resolve(true); }); s.once('error', () => resolve(false)); });
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const runStart = (copy, env, ...args) => new Promise((resolve) => {
   execFile(process.execPath, [path.join(copy, 'bridge', 'start.js'), ...args], { env: { ...process.env, ...env }, timeout: 30000, windowsHide: true },

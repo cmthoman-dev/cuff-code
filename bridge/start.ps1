@@ -13,8 +13,9 @@
 #             stop was refused
 #   -Setup    opens the setup page in your browser (the link holds a one-time key the bridge keeps in
 #             %USERPROFILE%\.cuffcode\setup-key; the tray icon opens the page the same way)
-#   -Update   updates to the newest release (node update.js): downloads its bridge bundle, checks the SHA-256,
-#             unpacks it next to the older ones, switches to it and restarts the bridge. With it, -Check only
+#   -Update   an alias of node bridge\bridge.js --update: downloads the newest release's bridge bundle, checks
+#             the signature of its SHA256SUMS and the bundle's SHA-256, unpacks it next to the older ones,
+#             switches to it and restarts the bridge. With it, -Check only
 #             says what is installed and what is newest, -Version 2.1.0 picks a release, and -Rollback goes
 #             back to the version before the last update. -Rollback and -Check also work alone.
 #             A git checkout is updated with git instead, and this says so.
