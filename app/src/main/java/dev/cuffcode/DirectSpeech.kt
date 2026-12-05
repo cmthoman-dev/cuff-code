@@ -4,14 +4,11 @@ import org.json.JSONObject
 import java.io.IOException
 import java.io.InputStream
 import java.io.OutputStream
-import java.net.HttpURLConnection
 import java.net.InetSocketAddress
 import java.net.Socket
 import java.net.URL
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.locks.ReentrantLock
-import javax.net.ssl.SSLSocket
-import javax.net.ssl.SSLSocketFactory
 
 /**
  * Dictation straight from the watch to the bridge's speech server, over the watch's own Wi-Fi. The
@@ -24,8 +21,8 @@ import javax.net.ssl.SSLSocketFactory
 object DirectSpeech {
 
     /** The bridge's speech server's answer to GET /api/transcribe/ready: {ready, state, error}. Throws if the bridge can't be reached. */
-    fun ready(base: String, token: String, connectMs: Int): JSONObject {
-        val conn = URL("$base/api/transcribe/ready").openConnection() as HttpURLConnection
+    fun ready(base: String, token: String, pin: String, connectMs: Int): JSONObject {
+        val conn = BridgeTls.open("$base/api/transcribe/ready", pin)
         try {
             conn.connectTimeout = connectMs
             conn.readTimeout = 5_000
@@ -46,7 +43,7 @@ object DirectSpeech {
      * that before any audio is sent), so a bridge that can't be reached, doesn't take the token or
      * has no speech server fails here, before any audio has gone, and the caller still has all of it.
      */
-    fun open(base: String, token: String, pause: Double, connectMs: Int): Open {
+    fun open(base: String, token: String, pin: String, pause: Double, connectMs: Int): Open {
         val u = URL("$base/api/transcribe?pause=$pause")
         val https = u.protocol == "https"
         val port = if (u.port > 0) u.port else if (https) 443 else 80
@@ -56,15 +53,8 @@ object DirectSpeech {
             raw.tcpNoDelay = true
             raw.connect(InetSocketAddress(u.host, port), connectMs)
             raw.soTimeout = HEAD_WAIT_MS
-            if (https) {
-                sock = (SSLSocketFactory.getDefault() as SSLSocketFactory).createSocket(raw, u.host, port, true).also { s ->
-                    // A bare TLS socket checks the certificate but not whose it is: have it check the name too.
-                    (s as? SSLSocket)?.let { tls ->
-                        tls.sslParameters = tls.sslParameters.apply { endpointIdentificationAlgorithm = "HTTPS" }
-                        tls.startHandshake()
-                    }
-                }
-            }
+            // Held to the bridge's pinned key, or checked the usual way, name included, before the token goes over it.
+            if (https) sock = BridgeTls.secureSocket(raw, u.host, port, pin)
             val out = sock.getOutputStream()
             out.write(request(u.host, port, u.file, token).toByteArray())
             out.flush()

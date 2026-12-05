@@ -103,19 +103,26 @@ function evaluateFirewall(rules, { port, node, exposed }) {
   return ok(id, 'the rule "' + FIREWALL_RULE + '" allows only the Private profile, TCP ' + port + ', this Node.js program, the local subnet');
 }
 
-/** The checks on the bind address, with what the firewall check found (a scoped rule makes 0.0.0.0 acceptable on Windows). */
-function evaluateBind(host, firewall) {
+/**
+ * The checks on the bind address, with what the firewall check found (a scoped rule makes 0.0.0.0
+ * acceptable on Windows) and whether CUFF_LAN_HTTP=1 lets plain http in from the network (the bridge
+ * otherwise answers the network over https only, with its own pinned certificate).
+ */
+function evaluateBind(host, firewall, lanHttp = false) {
   const id = 'bind';
   const h = String(host || '').trim();
   if (isLoopback(h) || h === '') return ok(id, 'listens on ' + (h || '127.0.0.1') + ': this computer only');
+  const how = lanHttp ? 'over https and plain HTTP (CUFF_LAN_HTTP=1)' : 'over https only (its own certificate, pinned by the phone and watch)';
+  const plainFix = 'pair the watch again (setup page, Pair the watch), then remove CUFF_LAN_HTTP from config.json and restart the bridge';
+  if (lanHttp) return warn(id, 'listens on ' + (isAllInterfaces(h) ? 'all interfaces (' + (h || '0.0.0.0') + ')' : h) + ' ' + how + ': anyone on the network who listens can read the token of a phone that still uses plain HTTP', plainFix);
   if (isAllInterfaces(h)) {
-    if (firewall && firewall.status === 'OK') return ok(id, 'listens on all interfaces over plain HTTP (no TLS); the firewall rule limits who can reach it (below)');
-    return warn(id, 'listens on all interfaces (0.0.0.0) over plain HTTP: anyone on a network this computer joins can read the token off the wire or guess at it', 'set CUFF_HOST to 127.0.0.1, or limit the firewall to your home network (install.ps1 -Lan), or reach the bridge through a TLS tunnel');
+    if (firewall && firewall.status === 'OK') return ok(id, 'listens on all interfaces ' + how + '; the firewall rule limits who can reach it (below)');
+    return warn(id, 'listens on all interfaces (0.0.0.0) ' + how + ': anyone on a network this computer joins can reach it and guess at the token', 'set CUFF_HOST to this computer\'s home-network address or 127.0.0.1, or limit the firewall to your home network (install.ps1 -Lan)');
   }
   // One specific network address: the bridge listens on it and, for this computer's own setup page,
   // permission hook and tray icon, on 127.0.0.1 too (bridge/listen.js).
-  if (isPrivateAddress(h)) return ok(id, 'listens on ' + h + ' (a home-network address) over plain HTTP (no TLS), and on 127.0.0.1 for this computer');
-  return warn(id, 'listens on ' + h + ', which is not a private-network address, over plain HTTP (no TLS), and on 127.0.0.1 for this computer', 'use a home-network address, 127.0.0.1 or a TLS tunnel');
+  if (isPrivateAddress(h)) return ok(id, 'listens on ' + h + ' (a home-network address) ' + how + ', and on 127.0.0.1 for this computer');
+  return warn(id, 'listens on ' + h + ', which is not a private-network address, ' + how + ', and on 127.0.0.1 for this computer', 'use a home-network address, 127.0.0.1 or a tunnel');
 }
 
 // ---- the checks ---------------------------------------------------------------------------------------
@@ -200,7 +207,7 @@ async function runChecks(d) {
   } else if (exposed) {
     add(warn('firewall', 'the bridge is open to the network: check this computer\'s firewall allows port ' + port + ' from your home network only (not read here)', 'for example: sudo ufw allow from 192.168.1.0/24 to any port ' + port + ' proto tcp (your network\'s range)'));
   } else add(ok('firewall', 'no rule needed: the bridge listens on this computer only'));
-  add(evaluateBind(host, d.platform === 'win32' ? firewall : null));
+  add(evaluateBind(host, d.platform === 'win32' ? firewall : null, setting(d, config, 'CUFF_LAN_HTTP', '') === '1'));
 
   // Does the port answer, and is it the bridge
   const target = isLoopback(host) || isAllInterfaces(host) ? '127.0.0.1' : host;
@@ -211,7 +218,10 @@ async function runChecks(d) {
     add(ok('port', 'something answers on ' + target + ':' + port));
     const challenge = d.randomHex(16);
     let reply = null;
-    try { reply = await d.http(target, port, '/api/identity?challenge=' + challenge); } catch { /* none */ }
+    // Asked in plain http, so on 127.0.0.1, where a bridge with one network address listens too: the
+    // network address itself answers plain http with "pair again" (it speaks https to the network).
+    const asked = target === '127.0.0.1' || await d.tcp('127.0.0.1', port) ? '127.0.0.1' : target;
+    try { reply = await d.http(asked, port, '/api/identity?challenge=' + challenge); } catch { /* none */ }
     let proof = '';
     try { proof = JSON.parse(reply && reply.body).proof || ''; } catch { /* none */ }
     if (reply && reply.status === 401) add(warn('identity', 'the program on port ' + port + ' answers "Bad token" to the identity question: most likely a bridge from before that check existed, so it cannot be told apart from another program', 'update and restart the bridge (git pull, then node bridge/start.js --restart), then run this again'));

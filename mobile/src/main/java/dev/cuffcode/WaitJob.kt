@@ -10,8 +10,6 @@ import com.google.android.gms.tasks.Tasks
 import com.google.android.gms.wearable.Wearable
 import org.json.JSONArray
 import org.json.JSONObject
-import java.net.HttpURLConnection
-import java.net.URL
 import java.net.URLEncoder
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
@@ -44,7 +42,7 @@ object Waits {
 
     /** Adds a wait (replacing one for the same session) and starts the job that works through them. */
     fun add(context: Context, node: String, wait: JSONObject) {
-        require(Bridge.learn(context, wait.optString("url"))) { "That is not a bridge address" }
+        require(Bridge.learn(context, wait.optString("url"), Bridge.pinIn(wait))) { "That is not a bridge address" }
         synchronized(lock) {
             wait.put("node", node).put("added", System.currentTimeMillis())
             save(context, load(context).filter { it.optString("session") != wait.optString("session") } + wait)
@@ -125,7 +123,7 @@ class WaitJob : JobService() {
         val enc = { s: String -> URLEncoder.encode(s, "UTF-8") }
         val url = wait.getString("url") + "/api/wait?project=" + enc(wait.getString("project")) +
             "&session=" + enc(wait.getString("session")) + "&since=" + wait.optLong("since")
-        val conn = URL(url).openConnection() as HttpURLConnection
+        val conn = Bridge.open(this, url)
         try {
             conn.connectTimeout = 8_000
             conn.readTimeout = 60_000 // the bridge answers within 45 s

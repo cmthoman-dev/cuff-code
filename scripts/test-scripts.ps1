@@ -327,6 +327,10 @@ Test-Case 'the token and the port come from the bridge folder it is told about, 
     New-Item -ItemType Directory $bin, $st | Out-Null
     [IO.File]::WriteAllText((Join-Path $st 'token'), 'pair-test-token-0123456789abcdef')
     [IO.File]::WriteAllText((Join-Path $st 'config.json'), '{ "CUFF_PORT": 9123 }')
+    # The bridge's https key and certificate, as it makes them on its first start, and their pin.
+    & $node.Path -e "require(process.argv[1]).ensure(process.argv[2])" (Join-Path $root 'bridge\tls-cert.js') $st
+    $pin = ((& $node.Path (Join-Path $root 'bridge\tls-cert.js') --pin $st 'https://192.0.2.7:9999') -join '').Trim()
+    Assert-That ($pin -match '^[A-Za-z0-9_-]{43}$') ('no pin: ' + $pin)
     # A stand-in for adb: one watch, and every other call is written to a file.
     $nl = [Environment]::NewLine
     [IO.File]::WriteAllText((Join-Path $bin 'adb.cmd'), ('@echo off' + $nl + 'if "%1"=="devices" (echo List of devices attached& echo W1' + "`t" + 'device& exit /b 0)' + $nl + 'if "%4"=="getprop" (echo watch& exit /b 0)' + $nl + 'echo %*>>"%CUFF_ADB_LOG%"' + $nl))
@@ -338,13 +342,18 @@ Test-Case 'the token and the port come from the bridge folder it is told about, 
         $env:CUFF_STATE_DIR = $st
         Remove-Item Env:CUFF_PORT -ErrorAction SilentlyContinue
         $r = Invoke-Child -File (Join-Path $root 'bridge\pair.ps1') -Arguments @('-PairOnly')
-        $url = Invoke-Child -File (Join-Path $root 'bridge\pair.ps1') -Arguments @('-PairOnly', '-Url', 'http://192.0.2.7:9999')
+        $url = Invoke-Child -File (Join-Path $root 'bridge\pair.ps1') -Arguments @('-PairOnly', '-Url', 'https://192.0.2.7:9999')
+        $tunnel = Invoke-Child -File (Join-Path $root 'bridge\pair.ps1') -Arguments @('-PairOnly', '-Url', 'https://some-words.trycloudflare.com')
     } finally { $env:PATH = $savedPath; Remove-Item Env:CUFF_ADB_LOG -ErrorAction SilentlyContinue }
     $said = if (Test-Path $log) { Get-Content -Raw $log } else { '' }
     Assert-That ($said.Contains('pair-test-token-0123456789abcdef')) ('the token of the named folder was not sent: ' + $r.Text + $said)
-    Assert-That ($said.Contains('http://192.0.2.7:9999')) ('-Url was not used: ' + $url.Text)
+    Assert-That ($said.Contains('url https://192.0.2.7:9999 ')) ('-Url was not used: ' + $url.Text)
+    Assert-That ($said.Contains('https://192.0.2.7:9999 --es token pair-test-token-0123456789abcdef --es pin ' + $pin)) ('the pin of the key was not sent: ' + $said)
+    $lines = $said -split "`r?`n"
+    $tunnelLine = $lines | Where-Object { $_.Contains('trycloudflare') }
+    Assert-That ($tunnelLine -and -not $tunnelLine.Contains('--es pin')) ('a tunnel address got a pin: ' + $tunnel.Text + $said)
     # The guessed address needs a default route, which a build machine may not have.
-    if ($r.Code -eq 0) { Assert-That ($said -match 'url http://[0-9.]+:9123 ') ('the port in config.json was not used: ' + $said) }
+    if ($r.Code -eq 0) { Assert-That ($said -match 'url https://[0-9.]+:9123 ') ('the port in config.json was not used: ' + $said) }
 }
 
 Start-Group 'install.ps1'
@@ -355,7 +364,7 @@ Test-Case '-WhatIf shows the steps and creates nothing' {
     $r = Invoke-Script -Script 'install.ps1' -Arguments ($common + '-WhatIf', '-Lan', '-StateDir', $state) -State $state
     Assert-Equal $r.Code 0 $r.Text
     Assert-That (-not (Test-Path $state)) 'created the folder'
-    foreach ($want in 'Create the bridge folder', 'Save settings in config.json', 'firewall rule', '-RemoteAddress LocalSubnet', 'plain HTTP', 'Nothing was changed') { Assert-That ($r.Text.Contains($want)) ('missing: ' + $want + "`n" + $r.Text) }
+    foreach ($want in 'Create the bridge folder', 'Save settings in config.json', 'firewall rule', '-RemoteAddress LocalSubnet', 'over https only', 'Nothing was changed') { Assert-That ($r.Text.Contains($want)) ('missing: ' + $want + "`n" + $r.Text) }
 }
 Test-Case 'a missing prerequisite stops with the publisher link and installs nothing' {
     $ErrorActionPreference = 'Continue'
