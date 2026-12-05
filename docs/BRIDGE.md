@@ -252,7 +252,9 @@ conversation is the same transcript the watch reads. Needs Claude Code 2.1.332 o
   `CLAUDE_CONFIG_DIR`), so a chat runs in its account's own folder under `~/.cuffcode/accounts`
   and shows in that account's apps, whatever the desktop app is signed in to. `~/.claude` runs them
   only for an account with no folder of its own. A login won't start a background chat in a folder
-  it hasn't trusted: a folder `~/.claude` trusts is noted as trusted in the account folder too.
+  it hasn't trusted: a folder `~/.claude` trusts, or one inside it (such as a worktree under
+  `.claude/worktrees`, which Claude Code trusts through its parent), is noted as trusted in the
+  account folder too.
 - **Not these:** quick chats, and any chat
   that opted out (`POST /api/model` with `rc: false`, which also stops its background session).
   They run the older way. `CUFF_RC=0` turns the whole thing off; chats then run the older
