@@ -225,7 +225,7 @@ project's chat is read through a relay thread instead.
 
 Everything else, including every ordinary chat, goes through the `claude` CLI itself. The token is
 sent to `api.anthropic.com` only (the host is fixed in those three calls), is not logged and is not
-stored by the bridge; the only trace of it is a shortened hash in `logins.json` ([Files it
+stored by the bridge; the only trace of it is a one-way scrypt hash in `logins.json` ([Files it
 keeps](#files-it-keeps)). The login file is only read, never written. Each person signs the CLI in
 with their own account, and the bridge uses that account's own token for that account. See
 [PRIVACY.md](PRIVACY.md#the-claude-clis-saved-login) for what leaves your computer, and read
