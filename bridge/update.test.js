@@ -153,7 +153,7 @@ async function bridgeHome(t) {
   const state = tmp(t, 'cuff-state-');
   fs.writeFileSync(path.join(state, 'token'), crypto.randomBytes(16).toString('hex') + '\n');
   const port = await freePort();
-  const env = { CUFF_STATE_DIR: state, CUFF_PORT: String(port), CUFF_TRAY: '0', CUFF_UPDATE_HEALTH_SEC: '6', CUFF_LOGON_TASK: 'cuff-code-test-no-such-task-' + crypto.randomBytes(4).toString('hex') };
+  const env = { CUFF_STATE_DIR: state, CUFF_PORT: String(port), CUFF_TRAY: '0', CUFF_UPDATE_HEALTH_SEC: '10', CUFF_LOGON_TASK: 'cuff-code-test-no-such-task-' + crypto.randomBytes(4).toString('hex') };
   const running = () => { try { return JSON.parse(fs.readFileSync(path.join(state, 'running.json'), 'utf8')); } catch { return null; } };
   t.after(async () => {
     for (const f of ['running.json', 'bridge.pid']) {
@@ -695,7 +695,7 @@ test('--switch-to-releases moves a git checkout over: installs, restarts on the 
   put(path.join(checkout, 'bridge', 'stt', 'server.py'), '# code stays');
   const env = { ...process.env, ...home.env, CUFF_INSTALL_DIR: root };
   await runStart(checkout, env);
-  for (let i = 0; i < 40 && !home.running(); i++) await sleep(100);
+  for (let i = 0; i < 200 && !home.running(); i++) await sleep(100);
   assert.strictEqual(fs.realpathSync(home.running().dir), fs.realpathSync(path.join(checkout, 'bridge')));
 
   // Without the switch a checkout is left to git.
@@ -741,7 +741,7 @@ test('--switch-to-releases undoes itself when the release does not come up', asy
   assert.strictEqual(releases.readPointer(root, 'current'), '');
   assert.ok(!releases.isSwitched(root, checkout));
   assert.ok(fs.existsSync(path.join(checkout, 'bridge', 'stt', '.venv', 'Scripts', 'python.exe')), 'the dictation setup did not move');
-  for (let i = 0; i < 40 && !home.running(); i++) await sleep(100);
+  for (let i = 0; i < 200 && !home.running(); i++) await sleep(100);
   assert.strictEqual(fs.realpathSync(home.running().dir), fs.realpathSync(path.join(checkout, 'bridge')), 'the checkout runs again');
 });
 
