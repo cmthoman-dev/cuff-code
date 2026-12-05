@@ -82,8 +82,9 @@ flowchart LR
 ```
 
 Only the computer talks to the internet (through Claude Code). The phone reaches the bridge over
-your home network, or the phone's tunnel back to it, in https held to the bridge's own key; plain
-http is only for the computer itself ([BRIDGE.md](BRIDGE.md#https-on-the-home-network)). The speech
+your home network, or whatever route back to it you set up, in https held to the bridge's own key,
+always; plain http is only for the computer's own tools, on the computer itself
+([BRIDGE.md](BRIDGE.md#https-on-the-home-network)). The speech
 servers listen only on the computer itself (`127.0.0.1`).
 
 ## A message, step by step
@@ -127,37 +128,39 @@ servers listen only on the computer itself (`127.0.0.1`).
 
 ## Pairing
 
-The watch app is where the bridge's address and token live; the phone app is handed them by the
-watch with its requests. Pairing is just putting the two on the watch, and it needs no adb:
+The watch app is where the bridge's address, token and pin live; the phone app is handed them by the
+watch with its requests. Pairing is the only way to put them on the watch (nothing is typed there),
+and it needs no adb:
 
 1. The bridge's setup page (`GET /setup/pairing`, reachable only from the bridge computer itself,
    from a browser the page was opened in with the key in `~/.cuffcode/setup-key`)
    makes a link, `cuffcode://pair?url=<address>&token=<token>&pin=<pin>`, and draws it as a QR code.
-   The address is `https://`; the pin is the SHA-256 of the bridge's https key (left out for a
-   tunnel's address, whose certificate is checked the usual way).
+   The address is `https://` (plain http is refused); the pin is the SHA-256 of the bridge's https
+   key, in every code whatever the address.
 2. The phone app scans the code (Google's code scanner), or takes the link pasted or opened. It
    asks the bridge for `/api/settings` with the token, held to the pin (a different key stops the
    pairing before the token is sent), to say whether it can reach it, then sends `{url, token, pin}`
    to the watch as a Wear OS request on `/cuff-code/pair`.
-3. The watch app's listener (`DoneListener`) checks the shape, saves the three in its settings and
+3. The watch app's listener (`DoneListener`) checks the shape (an https address, a token and a pin,
+   all three), saves them in its settings and
    answers `{"ok": true}`, which the phone shows as "Paired". From then on every message the watch
    sends the phone with the address and token carries the pin too, and the phone keeps it with the
    address (`Bridge.kt`); every connection either app opens to the bridge goes through
    `BridgeTls.kt`, which accepts that key and nothing else.
 
 Only the watch app and the phone app built with the same key can use that path, and the token
-travels only over the Wear OS link. The older way, `adb shell am start ... --es url ... --es token ...`,
-still works ([SETUP.md](SETUP.md#pair-with-adb-instead)), but the watch app is exported, so any app
+travels only over the Wear OS link. Without the phone, `adb shell am start ... --es url ... --es token ... --es pin ...`
+carries the same three ([SETUP.md](SETUP.md#pair-with-adb-instead)), but the watch app is exported, so any app
 on the watch could send the same command: nothing is saved until a screen on the watch has shown the
-address it names (never the token) and you tapped Pair. It takes the pin as `--es pin <pin>`. Getting the watch app onto the watch is a
+address it names (never the token) and you tapped Pair. Getting the watch app onto the watch is a
 separate matter that does need developer options ([SETUP.md](SETUP.md#install-on-the-watch)).
 
 Addresses are checked by one small parser in each app (`BridgeUrl.kt`; the apps share no code, so
 the two copies are identical and a test fails if they differ). It takes the address apart rather than
-matching a pattern: only http and https, a host, an optional port, no user name or path. The same
-file decides whether a plain-http address leaves the home network (private ranges, `localhost`,
-`*.local`), which is when the apps warn that the token would cross the internet in clear. The pin
-is checked by `BridgeTls.kt`, kept identical in both apps the same way. The phone
+matching a pattern: a scheme, a host, an optional port, no user name or path; a pairing
+(`BridgeUrl.pairing`) has to be https, with a token and a pin. The pin is checked by `BridgeTls.kt`,
+kept identical in both apps the same way, which refuses plain http and a missing pin before
+connecting. The phone
 app relays the watch's requests only to the bridge the watch last named in pairing, the check for
 replies, the live sync or a wait (`Bridge.kt`); it is not a proxy for other addresses.
 

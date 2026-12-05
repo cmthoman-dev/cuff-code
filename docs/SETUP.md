@@ -84,7 +84,7 @@ Then run it for real. It asks before each step that changes the computer, in pla
 tells you which command it runs. **To pair a phone, add `-Lan`**: the plain run leaves the bridge
 listening on this computer only (`127.0.0.1`), which is the safe default and enough to look at the
 setup page, but the phone cannot reach it. Read the `-Lan` row below first; the other way is a
-[TLS tunnel](#1-settings-for-your-home-network).
+[route of your own](#1-settings-for-your-home-network) to the bridge's port.
 
 ```powershell
 powershell -NoProfile -ExecutionPolicy Bypass -File .\install.ps1 -Lan
@@ -132,7 +132,7 @@ node bridge\start.js --doctor          # or: .\doctor.ps1
 ```
 
 One line per check, `OK`, `WARN` or `FAIL`, and what to do about each: Node.js and Claude Code
-versions; the address the bridge listens on, whether that is all interfaces, and whether plain HTTP is let in from the network (`CUFF_LAN_HTTP`); whether
+versions; the address the bridge listens on, and whether that is all interfaces; whether
 the port answers and really is your bridge (it proves it knows the token without sending it); the
 firewall rule's scope; who can open the bridge folder and the token; whether the speech server is up and
 is the bridge's own; and whether each speech model file has the SHA-256 it should (`--fast` compares
@@ -292,13 +292,15 @@ Anyone on your network with the bridge's token can run Claude on that computer, 
 private. If Windows Firewall asks about Node.js the first time, allow it on private networks
 (other systems: [What each system needs](#what-each-system-needs)).
 
-**The network gets https.** The first time it starts, the bridge makes its own key and a
-certificate for it (`tls-key.pem` and `tls-cert.pem` in its folder; no certificate authority, no
-openssl, nothing downloaded). The pairing code carries a fingerprint of the key (its "pin"), and the
-phone and watch then accept that key and no other, whatever the address: someone else on the
-network can neither read the token and your chats nor pretend to be the bridge. Plain http is still
-answered on the computer itself (`http://localhost:8477`, for the setup page, the plugin's hook and a
-tunnel program); from the network it is refused, with a note to pair again
+**The phone and watch get https, always.** The first time it starts, the bridge makes its own key
+and a certificate for it (`tls-key.pem` and `tls-cert.pem` in its folder; no certificate authority,
+no openssl, nothing downloaded). Every pairing code carries a fingerprint of the key (its "pin"),
+and the phone and watch then accept that key and no other, whatever the address and however they
+reach it: someone else on the way can neither read the token and your chats nor pretend to be the
+bridge. The apps refuse plain http addresses. Plain http is kept only for the computer's own tools
+(the setup page, the plugin's permission hook, the tray icon, the doctor), and only on the computer
+itself; the phone and watch's requests in plain http are refused, from the network and from the
+computer alike, with a note to pair again
 ([Updating to https on the home network](#updating-to-https-on-the-home-network)). The key is kept
 when the certificate is renewed, so pairing once is enough.
 
@@ -316,12 +318,11 @@ of:
 - **Firewall to the phone.** Allow port 8477 in only from your phone's address or your home network's
   range (the `ufw` and Windows Firewall lines in [What each system needs](#what-each-system-needs)),
   and on Windows keep the Node.js rule to private networks.
-- **A TLS tunnel.** Keep `127.0.0.1` and reach the bridge through a tunnel that adds HTTPS, such as
-  `cloudflared tunnel --url http://localhost:8477` (`cloudflared` is Cloudflare's program, which you
-  [install yourself](https://developers.cloudflare.com/cloudflare-one/connections/connect-networks/downloads/);
-  [the tunnel section](#without-the-phone) is the place to start), then give that `https://`
-  address as the bridge address when pairing. The tunnel reaches the bridge's plain http on
-  `localhost`; its own certificate is checked the usual way, so its pairing code has no pin.
+- **A route of your own.** Keep `127.0.0.1` and reach the bridge some other way you choose (a VPN,
+  a tunnel, a forwarded port), then give that `https://` address as the bridge address when pairing.
+  How you route to the bridge is up to you; the apps hold it to the pin whatever the route. So the
+  route must carry the bridge's own https to port 8477 untouched (TCP passthrough to
+  `localhost:8477`), not answer https itself with a certificate of its own: that would fail the pin.
 
 The plugin's hooks run `node` through `sh`. If a session was started without Node.js on its PATH (a
 background service that started before Node.js was installed), the hooks use the Node.js the bridge
@@ -570,10 +571,9 @@ same one the watch uses for everything else).
    Only a browser on that computer can use this page, and only when opened that way
    ([Setup page](BRIDGE.md#setup-page)).
 2. Under **Pair the watch**, check the address in the box. It is this computer's address on your
-   network, as `https://`, which the phone must be able to reach (on the same Wi-Fi, or through its
-   tunnel home); click another listed address to use that, or type your tunnel's URL. For an address
-   of this computer (an IP address, its name, a `.local` name) the code also holds the pin of the
-   bridge's key; for a tunnel's address it does not, as the tunnel has a certificate of its own.
+   network, as `https://`, which the phone must be able to reach (on the same Wi-Fi, or however it
+   reaches home); click another listed address to use that, or type the `https://` address of a
+   route of your own. Whatever the address, the code holds the pin of the bridge's key.
 3. Press **Show pairing code**. A QR code and a link appear; they hide again after two minutes.
 4. On the phone, open **Cuff Code** and tap **Scan pairing code**. Google's scanner opens (the
    first time it may need a moment to download a part of Play services; it needs no camera
@@ -590,18 +590,10 @@ to the phone (a message to yourself works), then paste it into Cuff Code's box a
 with this link**, or tap **Paste from clipboard** first. Tapping the link in another app also
 opens Cuff Code; it asks before pairing, because a link from outside could name any bridge.
 
-**Or type it on the watch.** **Settings → Bridge setup** takes the Bridge URL and the Token (the
-token is in `token` in the bridge's `.cuffcode` folder). It works for a tunnel's `https://` address,
-but a 32-character token is slow to enter, and there is no box for the pin: for the bridge's own
-address on your network, pair with the code or with adb instead (a typed address of another place
-drops the pin kept for the old one). The address and token can also be baked into a build with
-`./gradlew assembleRelease -PbridgeUrl=... -PbridgeToken=...`.
-
-> **Never share an APK built with `-PbridgeUrl` or `-PbridgeToken`.** Those values are compiled
-> into the app (`BuildConfig.BRIDGE_URL` and `BRIDGE_TOKEN`) and anyone who has the file can read
-> the token out of it, even from a release build. Build with them only for your own watch, keep the
-> APK to yourself, and never attach one to a release, an issue or a message. The apps you publish or
-> hand to others must be built without them; pair those with the code or the link instead.
+**Nothing is typed.** The pairing code (scanned, pasted or opened on the phone) is the one way to
+set the bridge's address, token and pin; without the phone, the adb command below carries the same
+three. The watch's **Settings → Bridge setup** shows which bridge it is paired with and how to pair
+again, and nothing on it can be typed or edited, so the pin always goes with the address.
 
 How this stays safe:
 
@@ -614,15 +606,12 @@ How this stays safe:
   watch app.
 - A pairing link opened from outside the app asks you first, so a web page or message cannot quietly
   point the watch at another bridge. The question shows the host and port the link really names
-  (a link such as `http://192.168.1.5@evil.com` is read as a link to evil.com, and refused when it
+  (a link such as `https://192.168.1.5@evil.com` is read as a link to evil.com, and refused when it
   has a user name in it at all).
-- The phone and watch talk to the bridge over https, held to the key in the pairing code: a device
-  on the network that answers in its place is refused before the token is sent, and nothing is
-  readable on the way. Neither app ever switches from https to plain http by itself.
-- Plain http addresses still work where the bridge answers them (`CUFF_LAN_HTTP=1`). If you give
-  the phone or watch a plain-http address that is not on a private network (not 10.x, 172.16-31.x,
-  192.168.x, 169.254.x, 100.64-127.x, `localhost`, `*.local` or a bare machine name with no dots, or
-  the IPv6 equivalents), both apps warn you that the token would cross the internet unencrypted.
+- The phone and watch talk to the bridge over https only, held to the key in the pairing code,
+  whatever the route: anything that answers in its place, a certificate a public authority signed
+  included, is refused before the token is sent, and nothing is readable on the way. Both apps
+  refuse plain http addresses and pairing codes without a pin, and never fall back to plain http.
 - The phone only makes requests for the watch to the bridge the watch is paired with, not to any
   address the watch names.
 - Both apps keep the token encrypted on the device, with a key in the Android Keystore. (Where a
@@ -640,8 +629,9 @@ Still there as a shortcut when the watch and phone are already on adb. On Window
 It finds the phone and watch in `adb devices`, installs the relay on the phone and the app on the
 watch, and sends the watch the bridge's address (`https://`, this computer's address on your network,
 port 8477, or the port in `config.json` or `CUFF_PORT`), token and pin (from the folder
-`CUFF_STATE_DIR` names, if set; the pin is worked out by `bridge/tls-cert.js` with Node, and left out
-for a tunnel's address). Pass `-Url https://<address>:8477` if it guesses the wrong address, or
+`CUFF_STATE_DIR` names, if set; the pin is worked out by `bridge/tls-cert.js` with Node, whatever the
+address). Pass `-Url https://<address>:8477` if it guesses the wrong address (plain `http://` is
+refused), or
 `-PairOnly` to send them again later. It needs Windows PowerShell and adb on your PATH or in `ANDROID_HOME`.
 
 The adb command that pairs the watch (this script's, and the one below) has the token in it, as an
@@ -665,17 +655,16 @@ adb -s <watch> install -r app-release.apk
 adb -s <watch> shell am start -n dev.cuffcode/.MainActivity --es url "https://<computer-address>:8477" --es token "<token>" --es pin "<pin>"
 ```
 
-The pin is on the setup page (in the command it fills in), or `node bridge/tls-cert.js --pin ~/.cuffcode https://<computer-address>:8477`
-prints it.
+The pin is on the setup page (in the command it fills in), or `node bridge/tls-cert.js --pin ~/.cuffcode`
+prints it. The watch takes the address, token and pin only together, and only for an `https://` address.
 
 ### Without the phone
 
 **Settings → Bridge setup → Connection** switches the watch to its own Wi-Fi or LTE. That needs a
 bridge address the watch can reach by itself: the bridge's own address while the watch is on your
-Wi-Fi (https, held to the pin as from the phone), or, away from it, an HTTPS tunnel such as
-`cloudflared tunnel --url http://localhost:8477`. With no phone app there is nothing to scan:
-type the address and token on the watch, or pair it with adb as above. Reply notifications need
-the phone connection.
+Wi-Fi, or, away from it, a route of your own that passes https through to the bridge (held to the
+pin as from the phone). With no phone app there is nothing to scan: pair it with adb as above
+(`pair.ps1`, or the command from the setup page). Reply notifications need the phone connection.
 
 Even with the phone connection, when the phone can't reach the bridge and the watch already has
 Wi-Fi up, the watch tries the bridge directly. It never turns Wi-Fi on for this.
@@ -1037,24 +1026,26 @@ Bridges from before this change answered the phone and watch in plain http; now 
 https, with the bridge's own certificate. What to do, once:
 
 1. Update the bridge and restart it (above). On its first start it makes its key and certificate,
-   and says so in its log. Nothing else on the computer changes: the setup page, the plugin's hook
-   and a `cloudflared` tunnel still use `http://localhost:8477`, and the port and firewall rule
-   stay the same (https and http share the port).
+   and says so in its log. The setup page, the plugin's hook and the tray icon still use
+   `http://localhost:8477`, and the port and firewall rule stay the same (https and http share the
+   port). A route of your own that sent plain http to the bridge (a tunnel or proxy pointed at
+   `http://localhost:8477`) has to pass https through to it instead (TCP passthrough to
+   `localhost:8477`): the bridge no longer serves the phone and watch in plain http, even there.
 2. Install the new phone and watch apps (they know how to hold the bridge to its key; older ones
    don't).
-3. Pair again: on the setup page press **Show pairing code** (its address now starts with
-   `https://`) and scan it with the phone app ([Pair the watch](#pair-the-watch-no-adb)).
+3. Pair again, whatever address you used before (this computer's, or a route of your own): on the
+   setup page press **Show pairing code** (its address now starts with `https://`, and it holds the
+   pin) and scan it with the phone app ([Pair the watch](#pair-the-watch-no-adb)), or run
+   `pair.ps1 -PairOnly`. Until then the new watch app shows **Not paired** under **Settings →
+   Bridge setup** and asks the bridge nothing.
 
-Until you pair again, the phone and watch get "The bridge uses https now: pair the watch again" from
-the bridge, and the setup page's Checks show which address asked. They send their token in plain
-http with that one request, as they did with every request before; the bridge does not read it. If
-you need the old pairing to keep working for a while (the apps can't be updated right now), add
-`"CUFF_LAN_HTTP": "1"` to `config.json` and restart the bridge: it then answers plain http from the
-network too, as before, and the setup page and the doctor warn until you take it out.
+Old apps that have not been updated get "The bridge uses https now: pair the watch again" from the
+bridge, and the setup page's Checks show which address asked. They send their token in plain http
+with that one request, as they did with every request before; the bridge does not read it. There
+is no setting to keep plain http for them: update the apps and pair again.
 
 A paired phone stays paired from then on: the certificate is renewed with the same key, and only
-deleting `tls-key.pem` (or the state folder) makes a new key, which needs pairing again. A tunnel's
-pairing (an `https://` address of the tunnel) is not affected.
+deleting `tls-key.pem` (or the state folder) makes a new key, which needs pairing again.
 
 ## When something is wrong
 
@@ -1066,7 +1057,9 @@ pairing (an `https://` address of the tunnel) is not affected.
 | "Bad token" | Pair again: show the code on the setup page and scan it ([Pair the watch](#pair-the-watch-no-adb)). |
 | Scan pairing code: "The bridge refused the token" | The code on the page is out of date (the token changed): press Show pairing code again and scan the new one. |
 | "The bridge uses https now: pair the watch again" | The phone and watch were paired before the bridge used https. Pair again ([Updating to https on the home network](#updating-to-https-on-the-home-network)). |
-| "This is not the bridge you paired with" or "Not paired: whatever answered ... is not the bridge in the code" | Something answered at the bridge's address with a different https key: another computer that took the address, or something on the network in the way. The token was not sent. If the bridge's key was made again (its `tls-key.pem` deleted, a new state folder), pair again; otherwise find out what answers at that address. |
+| "This is not the bridge you paired with" or "Not paired: whatever answered ... is not the bridge in the code" | Something answered at the bridge's address with a different https key: another computer that took the address, something on the network in the way, or a route of your own (a tunnel or proxy) that answers https itself instead of passing it through to the bridge. The token was not sent. If the bridge's key was made again (its `tls-key.pem` deleted, a new state folder), pair again; for a route of your own, make it pass https through to `localhost:8477` (TCP passthrough); otherwise find out what answers at that address. |
+| The watch's Bridge setup says "Not paired" or "Paired before the bridge used https" | Pair with the code on the setup page ([Pair the watch](#pair-the-watch-no-adb)) or `pair.ps1`. Nothing can be typed on the watch. |
+| Pairing link: "That code is from a bridge that did not use https yet" | Update the bridge, restart it, and scan the new code (its address starts with `https://`). |
 | Scan pairing code: "The phone can't reach ..." | The address in the code is not one the phone reaches. Pick another address on the setup page, check `CUFF_HOST` is `0.0.0.0`, and that the phone is on your Wi-Fi or its tunnel. Pairing still goes ahead, so this may only mean the phone is away from home. |
 | Scan pairing code: "No watch is connected" or "did not answer" | The watch is not connected to the phone (Bluetooth, the Wear OS app), or the watch app is not installed, or it is from a different build than the phone app ([step 3](#3-get-the-apps)). |
 | Scan pairing code: "The scanner could not start" | Google's scanner needs Play services. Paste the pairing link instead ([Pair the watch](#pair-the-watch-no-adb)). |

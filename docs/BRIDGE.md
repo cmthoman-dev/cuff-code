@@ -113,10 +113,10 @@ has to be opened again, as the new bridge has a new key.
 **Checks** shows, with a tick or a warning each: whether the Claude Code CLI is signed in (at least
 one account), whether the Claude desktop app's data was found (a warning here is only the app being
 absent: its Projects and sessions then do not show), whether the bridge is reachable from the network
-or only from this computer, whether the network gets https only (with the first characters of the
-pin) or plain http too (`CUFF_LAN_HTTP`), a warning when it listens on every network interface, a
-warning naming the address of a phone or watch that last asked in plain http and was told to pair
-again, and the Node.js version.
+or only from this computer, whether the phone and watch get https (with the first characters of the
+pin), a warning when it listens on every network interface, a warning naming the address of the last
+plain-http request for the phone and watch's API that was refused (a phone or watch paired before
+the bridge used https, or a route of your own that sends plain http), and the Node.js version.
 
 **Settings** lists the settings of the [table below](#settings) that are worth editing on a page,
 with their defaults and a line about each (and `node` for `start.ps1`). The rest are left to
@@ -141,14 +141,12 @@ watch's own Settings screen does not show them. Restart the bridge after saving.
 `cuffcode://pair?url=...&token=...&pin=...`) holding the bridge's address, token and the pin of its
 https key, which the phone app scans and passes to the watch over the Wear OS link
 ([Pair the watch](SETUP.md#pair-the-watch-no-adb)). The address is `https://` and this computer's
-own by default; the pin goes with an address of this computer (an IP address, a name without dots,
-a `.local`, `.lan`, `.home.arpa` or `.internal` name, or the computer's own name) and is left out
-for anything else, such as a tunnel, whose own certificate the apps check the usual way. A plain
-`http://` address of the network is refused while `CUFF_LAN_HTTP` is off, as such a code would not
-work. The code is fetched from `GET /setup/pairing`
+own by default; whatever address you give (a route of your own included), the code holds the pin,
+as the apps check the bridge's key on every route. A plain `http://` address is refused, even this
+computer's, as the apps would refuse such a code. The code is fetched from `GET /setup/pairing`
 only when you press the button, is hidden again after two minutes, and, like the rest of the page,
-is never served to another computer or to a program that doesn't hold the page's cookie. Under **With adb instead** the page shows the older command
-that starts the watch app with the address and token. That command has the token in it (as an adb argument, visible to programs that list processes and to any command log); the bridge never logs it, and the page only puts it on the clipboard when you press Copy command.
+is never served to another computer or to a program that doesn't hold the page's cookie. Under **With adb instead** the page shows the command
+that starts the watch app with the address, token and pin. That command has the token in it (as an adb argument, visible to programs that list processes and to any command log); the bridge never logs it, and the page only puts it on the clipboard when you press Copy command.
 
 On Windows the bridge also puts an icon in the notification area while it runs: double-click it
 for the setup page, or right-click to open the log, restart or stop the bridge. `CUFF_TRAY=0`
@@ -156,21 +154,29 @@ turns the icon off.
 
 ## https on the home network
 
-The phone, and the watch when it goes by its own Wi-Fi, reach the bridge over https; plain http is
-for the computer itself.
+The phone, and the watch when it goes by its own Wi-Fi, reach the bridge over https only, held to
+its key whatever the route; plain http is for the computer's own tools, on the computer itself.
 
 - **One port, both protocols** (`bridge/listen.js`). Each listener is a plain TCP server that looks at
   the first byte of a new connection: a TLS handshake starts with `0x16`, an http request with a
   letter. TLS goes to Node's https server, plain http to its http server, both with the same request
   handler and token check. The byte is put back for whichever takes the connection, so this costs no
-  round trip, and `CUFF_PORT`, the firewall rule and the tunnel's target stay as they were.
-- **Plain http only from loopback.** A plain-http connection from anywhere but `127.0.0.1`/`::1` gets
-  `426 Upgrade Required` with `{"error": "The bridge uses https now: pair the watch again ..."}`, which
-  the watch shows, and is closed; the request (and the token in it) is read and dropped, never parsed
-  or checked. The bridge logs it (once per address every ten minutes) and the setup page names the
-  address. `CUFF_LAN_HTTP=1` serves plain http from the network as before, for phones not paired
-  again yet. The setup page, the plugin's hook, the tray icon, `start.js`, the doctor and a
-  `cloudflared tunnel --url http://localhost:8477` all use loopback http and are unaffected.
+  round trip, and `CUFF_PORT` and the firewall rule stay as they were.
+- **Plain http only for the computer's own tools, only from loopback.** A plain-http connection from
+  anywhere but `127.0.0.1`/`::1` gets `426 Upgrade Required` with `{"error": "The bridge uses https
+  now: pair the watch again ...", "https": true}`, which the watch shows, and is closed; the request
+  (and the token in it) is read and dropped, never parsed or checked. On loopback, plain http is
+  answered only for what the computer's own tools ask (`localTool` in `bridge.js`): the setup page
+  (`/setup` and `/setup/...`, which the tray icon and `start.js --setup` open), `GET /api/identity`
+  (the hook's and the doctor's "are you the bridge?") and `POST /api/permission/ask` (the plugin's
+  permission hook). Everything else, the whole API the phone and watch use, gets the same 426 over
+  plain http on loopback too, before the token is looked at: a tunnel or proxy on the computer
+  pointed at `http://localhost:8477` does not get around https. The split is by endpoint, not by
+  listener, because the tools and a route of your own both arrive on loopback; the tools stay on
+  plain http so the hook (which runs in every session, with no pin to check) needs no change. The
+  bridge logs a refusal (once per address every ten minutes) and the setup page names the address.
+  There is no setting to serve the phone and watch in plain http (`CUFF_LAN_HTTP` is gone: the apps
+  refuse plain http anyway).
 - **Its own certificate** (`bridge/tls-cert.js`). Node can make keys and sign but cannot write an
   X.509 certificate, and the bridge takes no npm packages and does not ask for openssl, so the file
   writes the few DER structures a self-signed certificate needs itself, and signs it with
@@ -186,15 +192,17 @@ for the computer itself.
   that shows that key and nothing else. Their trust manager compares the pin, their host-name check
   compares it again (the address is an IP that no certificate names), and a mismatch fails the
   handshake before the token is sent. Pinning the key, not the certificate, is why a renewal needs no
-  new pairing. Without a pin (a tunnel) https is checked the usual way, and an http address stays
-  http: nothing upgrades or downgrades by itself. `node bridge/tls-cert.js --pin <state folder>
-  <address>` prints the pin for an address (what `pair.ps1` uses).
+  new pairing. There is no other way in: no pin, or a plain http address, is refused before
+  anything is opened, and a certificate a public authority signed counts for nothing without the
+  pin. So a route of your own (a VPN, a tunnel, a forwarded port) must pass the bridge's https
+  through untouched (TCP passthrough to port 8477); one that answers https itself fails the pin.
+  `node bridge/tls-cert.js --pin <state folder>` prints the pin (what `pair.ps1` uses).
 - **Latency.** The https server keeps a connection open 65 seconds between requests (Node's default
   is 5), so the requests the watch makes every few seconds while Claude works ride one connection
   with no new handshake, and TLS 1.3 session tickets let a new connection resume without the full
   handshake. The apps keep one socket factory per pin, which Android needs to reuse a connection and
   to resume a session. Measured on one computer over loopback (Node 26, OpenSSL 3.5, 300 requests
-  each, `GET /api/permissions`, medians): plain http on a kept connection 0.22 ms, before and after
+  each, `GET /api/permissions`, medians, measured while the API still answered plain http on loopback): plain http on a kept connection 0.22 ms, before and after
   the listener started looking at the first byte; https on a kept connection 0.22 ms; a new https
   connection with a resumed session 2.1 ms, with a full handshake 2.3 ms (1.7 and 2.1 ms with
   X25519 alone); a new plain http connection 0.6 ms. On Wi-Fi a new TLS 1.3 connection also adds one
@@ -228,7 +236,6 @@ Restart the bridge after a change.
 | --- | --- | --- |
 | `CUFF_HOST` | `127.0.0.1` | Listen address. `0.0.0.0` lets your home network reach it, on every interface: the setup page warns about that. The network gets https only ([https on the home network](#https-on-the-home-network)); plain http is served on loopback. Prefer this computer's one home-network address ([SETUP.md](SETUP.md#1-settings-for-your-home-network)): with one specific address the bridge also listens on `127.0.0.1` (the same handler and token check), which the setup page, permission hook, tray icon and `start.js` use; `0.0.0.0` and `127.0.0.1` behave as they always did. The setup page is only served to a request that arrived on the loopback address. |
 | `CUFF_PORT` | `8477` | Listen port, for https and plain http alike. |
-| `CUFF_LAN_HTTP` | off | `1` also answers plain http from the network, for a phone and watch paired before the bridge used https ([Updating to https](SETUP.md#updating-to-https-on-the-home-network)). Off: such a request gets `426` and a note to pair again, unread. The setup page and the doctor warn while it is on. |
 | `CUFF_TOKEN` | generated | Overrides the access token. At least 16 characters: a shorter one stops the bridge from starting, with a message saying so. The permission hook reads the token from `token` in the state folder, not from this variable, so keep that file in step with it if you set this. |
 | `CUFF_CLAUDE_BIN` | `claude` | The Claude Code CLI to run. |
 | `CUFF_MODEL` | Claude Code's default | Model for bridge-run sessions that have no choice of their own. Chats started from the watch always have one. |

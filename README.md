@@ -86,7 +86,7 @@ Watch app → phone relay → bridge → claude CLI
 ```
 
 The watch talks to the phone over the usual Wear OS link (Bluetooth). The phone forwards requests to
-the bridge over HTTP, on your home Wi-Fi or through a tunnel home, and the bridge runs the `claude` command and reads Claude Code's own session files.
+the bridge over HTTPS held to the bridge's own key (pinned when you pair), however the phone reaches home, and the bridge runs the `claude` command and reads Claude Code's own session files.
 [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) has the details.
 
 ## Privacy

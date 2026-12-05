@@ -222,17 +222,20 @@ on the network can reach it. To let the phone in you set it to listen on your ne
   the apps accept that key and no other, so someone else on the network can neither read the traffic
   nor stand in for the bridge. Nothing leaves your computer for this: no certificate authority is
   asked.
-- Plain http is answered only on the computer itself (the setup page, the plugin's hook, a tunnel
-  program such as `cloudflared` that runs there). A phone or watch paired before the bridge used https
-  still sends its first request in plain http, token included; the bridge refuses it without reading
-  it, and the phone shows that it has to be paired again. `CUFF_LAN_HTTP=1` lets such phones in for a
-  while, in plain http as before: anyone who can see the network's traffic can then read it.
+- Plain http is answered only on the computer itself, and only for its own tools (the setup page,
+  the plugin's permission hook, the doctor's identity check). Everything the phone and watch ask is
+  https only, from the network and from the computer alike, so a route of your own has to pass
+  https through to the bridge. A phone or watch paired before the bridge used https still sends its
+  first request in plain http, token included; the bridge refuses it without reading it, and the
+  phone shows that it has to be paired again. There is no setting to let it in.
 - Anyone on the network who has the token can still run Claude on your computer: keep the token
   private, and on a shared or public network do not set the bridge to `0.0.0.0`.
-- The apps still accept plain http addresses (for `CUFF_LAN_HTTP`, and the old way), and warn you when
-  one is not on a private network. They never switch from https to http by themselves.
+- The apps take the bridge's address, token and pin only from a pairing code (or the adb command
+  that carries the same three), refuse plain http addresses and codes without a pin, and hold every
+  connection to the pin, whatever the route: a certificate a public authority signed does not stand
+  in for it. They never switch from https to http.
 - The setup page's Checks warn you when the bridge listens on every network interface. Ways to
-  narrow it (bind to one address, firewall to the phone, or an HTTPS tunnel) are in
+  narrow it (bind to one address, firewall to the phone, or a route of your own) are in
   [SETUP.md](SETUP.md#1-settings-for-your-home-network).
 - Between the watch and the phone the link is the usual Wear OS connection, which Google's Play
   services provide; this project neither adds nor removes anything there.

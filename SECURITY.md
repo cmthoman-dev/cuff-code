@@ -23,15 +23,15 @@ network, and can start Claude Code sessions with tools, so these are in scope:
 - the bridge or its speech servers reading or writing files, or running commands, that a caller
   should not be able to cause;
 - the phone app relaying the watch's requests to any address other than the bridge it is paired with;
-- the phone or watch app accepting, for a bridge paired with a certificate pin, a server whose key is
-  not the pinned one, or sending the token before that check (`BridgeTls.kt`); the bridge answering
-  plain http from the network while `CUFF_LAN_HTTP` is off, or serving its private key;
+- the phone or watch app accepting a server whose key is not the pinned one (a certificate a public
+  authority signed included), connecting over plain http or without a pin, or sending the token
+  before the key is checked (`BridgeTls.kt`); the bridge answering the phone and watch's API over
+  plain http (from the network or from the computer), or serving its private key;
 - the plugin's hooks sending a permission prompt or an answer to anything other than the bridge.
 
-Known and documented, so not vulnerabilities: with `CUFF_LAN_HTTP=1` (a setting for phones paired
-before the bridge used https) the bridge also answers plain http from the network, where anyone who
-can sniff it sees the token; a phone or watch paired before then sends its token once in plain http
-before it is told to pair again; and the bridge reads the Claude CLI's saved login for three
+Known and documented, so not vulnerabilities: a phone or watch paired before the bridge used https
+sends its token once in plain http before it is told to pair again; the computer's own tools (the
+setup page, the permission hook) use plain http on loopback; and the bridge reads the Claude CLI's saved login for three
 read-only requests to Anthropic. See
 [docs/PRIVACY.md](docs/PRIVACY.md) and [docs/BRIDGE.md](docs/BRIDGE.md) for the threat model and what is
 kept where.
