@@ -62,11 +62,12 @@ async function startBridge(env = {}) {
 
 /**
  * One request to a bridge: { status, headers, body (text), json }. The app API over https held to the
- * bridge's key, as the apps ask; the setup page and the identity question over plain http, as this
+ * bridge's key, as the apps ask; the setup page, the identity question and the hook's permission ask over plain http, as this
  * computer's own tools do.
  */
 function request(b, method, url, { headers = {}, body } = {}) {
-  const secure = url.startsWith('/api/') && !url.startsWith('/api/identity');
+  // As each client asks: the hook's question (and the identity check) in plain http, the rest in https.
+  const secure = url.startsWith('/api/') && !url.startsWith('/api/identity') && !url.startsWith('/api/permission/ask');
   return new Promise((resolve, reject) => {
     const req = (secure ? testHttps.request.bind(null, b.state) : http.request)({ host: '127.0.0.1', port: b.port, path: url, method, headers: { Host: 'localhost:' + b.port, ...headers } }, (res) => {
       let text = '';
