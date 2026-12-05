@@ -13,11 +13,16 @@
 #             stop was refused
 #   -Setup    opens the setup page in your browser (the link holds a one-time key the bridge keeps in
 #             %USERPROFILE%\.cuffcode\setup-key; the tray icon opens the page the same way)
+#   -Update   updates to the newest release (node update.js): downloads its bridge bundle, checks the SHA-256,
+#             unpacks it next to the older ones, switches to it and restarts the bridge. With it, -Check only
+#             says what is installed and what is newest, -Version 2.1.0 picks a release, and -Rollback goes
+#             back to the version before the last update. -Rollback and -Check also work alone.
+#             A git checkout is updated with git instead, and this says so.
 #   -Here     start this copy even from a git worktree (CUFF_HERE=1 does the same). Run from a
 #             linked worktree (.claude\worktrees\<name>), the bridge starts from the main checkout
 #             instead, because the speech servers' setup folders only exist there.
 
-param([switch]$Stop, [switch]$Restart, [switch]$Setup, [switch]$Here)
+param([switch]$Stop, [switch]$Restart, [switch]$Setup, [switch]$Here, [switch]$Update, [switch]$Rollback, [switch]$Check, [string]$Version = '')
 
 # CUFF_STATE_DIR moves the bridge's folder (as it does for the bridge itself and start.js).
 $state = if ($env:CUFF_STATE_DIR) { $env:CUFF_STATE_DIR } else { Join-Path $HOME '.cuffcode' }
@@ -36,6 +41,20 @@ if ($env:CUFF_PORT) { $port = [int]$env:CUFF_PORT }
 function Get-BridgeProcessId {
     $conn = Get-NetTCPConnection -LocalPort $port -State Listen -ErrorAction SilentlyContinue | Select-Object -First 1
     if ($conn) { $conn.OwningProcess } else { $null }
+}
+
+if ($Update -or $Rollback -or $Check) {
+    # The updater is node's (update.js, next to this script): the same command on every system.
+    $updateNode = $null
+    if ($config -and $config.node) { $updateNode = $config.node }
+    if (-not $updateNode) { $found = Get-Command node -ErrorAction SilentlyContinue; if ($found) { $updateNode = $found.Source } }
+    if (-not $updateNode -or -not (Test-Path $updateNode)) { "Node.js not found. Install it, or set ""node"" in $configFile."; exit 1 }
+    $updateArgs = @()
+    if ($Rollback) { $updateArgs += '--rollback' }
+    if ($Check) { $updateArgs += '--check' }
+    if ($Version) { $updateArgs += '--version'; $updateArgs += $Version }
+    & $updateNode (Join-Path $PSScriptRoot 'update.js') @updateArgs
+    exit $LASTEXITCODE
 }
 
 if ($Setup) {
@@ -115,6 +134,24 @@ if (-not $Here -and $env:CUFF_HERE -notmatch '^(1|true|yes)$') {
                 if ((Split-Path $common -Leaf) -eq '.git' -and (Test-Path -LiteralPath $candidate)) {
                     $bridge = $candidate
                     "Run from a git worktree: starting the bridge from the main checkout ($main) so speech to text and text to speech work. -Here starts this copy instead."
+                }
+            }
+        }
+    } catch { }
+}
+# A copy that is not a git checkout (a release's bridge bundle, the plugin's copy) starts the release in use
+# instead, when update.js installed one (the same rule as start.js and releases.js). -Here skips it.
+if (-not $Here -and $env:CUFF_HERE -notmatch '^(1|true|yes)$' -and $bridge -eq (Join-Path $PSScriptRoot 'bridge.js')) {
+    try {
+        if (-not (Test-Path -LiteralPath (Join-Path (Split-Path $PSScriptRoot -Parent) '.git'))) {
+            $installRoot = if ($env:CUFF_INSTALL_DIR) { $env:CUFF_INSTALL_DIR } else { Join-Path $(if ($env:LOCALAPPDATA) { $env:LOCALAPPDATA } else { Join-Path $HOME 'AppData\Local' }) 'cuff-code' }
+            $currentFile = Join-Path $installRoot 'current'
+            if (Test-Path -LiteralPath $currentFile) {
+                $current = ((Get-Content -LiteralPath $currentFile -TotalCount 1) -join '').Trim()
+                $candidate = Join-Path $installRoot "versions\$current\bridge\bridge.js"
+                if ($current -match '^\d+\.\d+\.\d+$' -and (Test-Path -LiteralPath $candidate) -and ((Resolve-Path -LiteralPath $candidate).Path -ne (Resolve-Path -LiteralPath $bridge).Path)) {
+                    $bridge = $candidate
+                    "Starting the installed release $current ($installRoot). -Here starts this copy instead."
                 }
             }
         }

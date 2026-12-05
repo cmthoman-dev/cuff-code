@@ -12,8 +12,11 @@ set up: [README.md](README.md), [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md),
   `start.js` / `start.ps1` start, stop and restart it, `stt/` and `tts/` are the speech servers.
 - `hooks/` and `.claude-plugin/`: the `cuff-code` Claude Code plugin (permission prompts,
   questions and session start). Changing a hook, or a script a hook runs (`bridge/start.js`,
-  `main-checkout.js`, `workers.js`, `tasks.js`, `moves.js`), means bumping the version in
+  `main-checkout.js`, `releases.js`, `version.js`, `workers.js`, `tasks.js`, `moves.js`), means bumping the version in
   `.claude-plugin/plugin.json` so installed copies update; a pull request's CI fails without it.
+- `VERSION`: the one version of the whole product (apps, bridge, plugin, release tag). Bump it and the
+  plugin's version together; `node scripts/check-version.js` checks they agree. A release is a tag
+  `vX.Y.Z` equal to it ([Releases](docs/SETUP.md#releases-for-maintainers)); `bridge/update.js` installs a release.
 - `docs/`: user and maintainer documentation. `docs/guide/` holds the guide's pictures, drawn by tests.
 - `install.ps1`, `uninstall.ps1`, `doctor.ps1`, `scripts/`: Windows installer and checks.
 

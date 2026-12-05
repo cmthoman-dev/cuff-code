@@ -321,6 +321,24 @@ Test-Case 'nothing on the port: -Stop says so and changes nothing' {
     Assert-That ($r.Text.Contains('was not running')) $r.Text
 }
 
+Test-Case '-Update in a git checkout says to use git; with an install folder named, -Rollback with nothing installed says so' {
+    $s6 = Join-Path $tmp 'start-update'; New-Item -ItemType Directory $s6 | Out-Null
+    $p6 = Get-FreePort
+    $saved = $env:CUFF_INSTALL_DIR
+    try {
+        if (Test-Path -LiteralPath (Join-Path $root '.git')) {
+            Remove-Item Env:CUFF_INSTALL_DIR -ErrorAction SilentlyContinue
+            $r = Invoke-StartScript -StateDir $s6 -Port $p6 -Arguments @('-Update')
+            Assert-Equal $r.Code 0 $r.Text
+            Assert-That ($r.Text.Contains('git checkout') -and $r.Text.Contains('git pull')) $r.Text
+        }
+        $env:CUFF_INSTALL_DIR = Join-Path $tmp 'install-empty'
+        $r = Invoke-StartScript -StateDir $s6 -Port $p6 -Arguments @('-Rollback')
+        Assert-Equal $r.Code 1 $r.Text
+        Assert-That ($r.Text.Contains('no previous version')) $r.Text
+    } finally { if ($null -eq $saved) { Remove-Item Env:CUFF_INSTALL_DIR -ErrorAction SilentlyContinue } else { $env:CUFF_INSTALL_DIR = $saved } }
+}
+
 Start-Group 'pair.ps1'
 Test-Case 'the token and the port come from the bridge folder it is told about, not from fixed places' {
     $d = Join-Path $tmp 'pair'; $bin = Join-Path $d 'bin'; $st = Join-Path $d 'state'
