@@ -11,9 +11,25 @@ set up: [README.md](README.md), [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md),
 - `bridge/`: the bridge on the computer (Node.js, no dependencies). `bridge.js` is the server,
   `start.js` / `start.ps1` start, stop and restart it, `stt/` and `tts/` are the speech servers.
 - `hooks/` and `.claude-plugin/`: the `cuff-code` Claude Code plugin (permission prompts,
-  questions and session start). Changing a hook, or a script a hook runs (`bridge/start.js`,
-  `main-checkout.js`, `workers.js`, `tasks.js`, `moves.js`), means bumping the version in
-  `.claude-plugin/plugin.json` so installed copies update; a pull request's CI fails without it.
+  questions and session start). The plugin ships with the product: its marketplace takes it from the
+  `release` branch, which `.github/workflows/publish.yml` moves to a release's tag when the release is
+  published, so installed copies get a hook change (or a change to a script a hook runs: `bridge/start.js`,
+  `main-checkout.js`, `releases.js`, `version.js`, `workers.js`, `tasks.js`, `moves.js`) with the next
+  release, not on merge. A pull request that changes one needs **no** version bump of its own.
+- `VERSION`: the one version of the whole product (apps, bridge, plugin, release tag), equal to the
+  `"version"` in `.claude-plugin/plugin.json` (`node scripts/check-version.js` checks that on every pull
+  request). Do not bump them in a pull request: the Staging workflow writes both when a release candidate is cut,
+  from the pull requests merged into `staging` since the last release (`scripts/next-version.js`: a `feature`
+  branch is a minor release, `fix` or `refactor` a patch, the label `breaking` a major one); the Release workflow
+  refuses a tag that is not newer than the release before. A release is a tag `vX.Y.Z` equal to it, made when
+  `staging` is merged into `main`; a release candidate is a tag `vX.Y.Z-rc.N` on `staging`
+  ([Releases](docs/SETUP.md#releases-for-maintainers)); `node bridge/bridge.js --update` installs a release after
+  checking the hybrid (Ed25519 + ML-DSA-65) signatures of its SHA256SUMS against `bridge/release-key.pub` (made once
+  with `scripts/make-release-key.js`, fingerprints published in README.md and SECURITY.md; the private keys are only
+  the `RELEASE_SIGNING_KEY` secret, never a file).
+- A release install lives in `%LOCALAPPDATA%\cuff-code` (`versions/X.Y.Z`, `current`, launchers, and `stt/` with
+  the dictation setup, which every version shares: never put it inside a version folder). A git checkout is
+  the developer setup; `bridge.js --update --switch-to-releases` moves one over.
 - `docs/`: user and maintainer documentation. `docs/guide/` holds the guide's pictures, drawn by tests.
 - `install.ps1`, `uninstall.ps1`, `doctor.ps1`, `scripts/`: Windows installer and checks.
 
@@ -29,6 +45,23 @@ set up: [README.md](README.md), [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md),
   and `python docs\guide\annotate.py` ([Updating the pictures](docs/GUIDE.md#updating-the-pictures)),
   and update the guide's text to match.
 - A behaviour change goes with a test that fails without it, and with the docs that describe it.
+
+## Testing before it reaches a device
+
+Cuff Code is released and open source: changes reach other people's watches, so test as much as
+possible before anything is installed anywhere.
+
+- **In code first.** Bridge behaviour in `node --test bridge/`, app logic in unit tests, screens in
+  Robolectric/Roborazzi screen tests against the pretend bridge with made-up chats.
+- **Then on an emulated watch, not the maintainer's watch.** Run the app on a Wear OS emulator (an
+  Android Virtual Device with a Wear OS system image, round screen) and drive it with the developer
+  tools: `adb` (install, `am start`, `input`, `screencap`, `logcat`) against the emulator. Pair it with a
+  test bridge (its own port and `CUFF_STATE_DIR`), never the real one. Only install on a real watch when
+  asked.
+- **Layout changes: show the renders before applying them.** When a change alters how a watch or phone
+  screen looks, render the new screens first (Roborazzi records, or emulator screenshots) and show them
+  to the maintainer, ideally beside the current ones, and get a go-ahead before the change goes into a
+  branch or pull request. Then redraw the guide's pictures as above.
 
 ## Restarting things
 
@@ -65,4 +98,6 @@ the bridge noted in `~/.cuffcode/node-path`.
   slowness.
 - **Keep latency in mind:** the watch waits on the bridge for every screen and every reply read
   aloud. A fix must not add waiting to those paths.
-- Work in a branch or worktree. Merge to `main` only when asked, after the tests pass.
+- Work in a branch or worktree named `<user>/<type>/<what it does>` (CONTRIBUTING.md), and open pull requests into
+  `staging`, never `main`. Merge only when asked, after the tests pass. `main` takes only `staging` itself (the
+  release) or a pull request labelled `hotfix`.

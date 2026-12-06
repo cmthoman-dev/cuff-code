@@ -1,0 +1,54 @@
+name: Publish
+# When you publish a release (the Release workflow leaves it as a draft), this moves the `release` branch to the
+# release's tag. The Claude Code plugin's marketplace (.claude-plugin/marketplace.json) takes the plugin from that
+# branch, so the plugin advances only on a published release, together with the apps and the bridge bundle of the
+# same version, never with each merge to main. Plugin users then get it with
+#   claude plugin marketplace update cuff-code && claude plugin update cuff-code@cuff-code
+# (or by themselves, if auto-update is on for the marketplace).
+#
+# The branch only moves forward: to a tag that is a vX.Y.Z on main, newer than the version the branch holds, and a
+# descendant of it (a fast-forward; the push is never forced). Publishing an older release again does nothing.
+on:
+  release:
+    types: [published]
+
+concurrency:
+  group: publish-release-branch
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  release-branch:
+    # A release candidate (a pre-release) moves nothing.
+    if: ${{ !github.event.release.prerelease }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write # to move the release branch
+    env:
+      TAG: ${{ github.event.release.tag_name }}
+    steps:
+      # Actions are pinned to a full commit SHA (the tag is in the comment); update both together.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+      - name: Move the release branch to the published tag
+        run: |
+          set -eu
+          fail() { echo "::error::$1" >&2; exit 1; }
+          [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || fail "The release's tag '$TAG' is not a version tag."
+          sha="$(git rev-parse "refs/tags/$TAG^{commit}")"
+          git merge-base --is-ancestor "$sha" origin/main || fail "The commit of $TAG is not on main."
+          [ "$(git show "$sha:VERSION" | tr -d '[:space:]')" = "${TAG#v}" ] || fail "VERSION at $TAG is not ${TAG#v}."
+          if git rev-parse --verify -q origin/release > /dev/null; then
+            old="$(git show origin/release:VERSION 2> /dev/null | tr -d '[:space:]' || true)"
+            newest="$(printf '%s\n%s\n' "$old" "${TAG#v}" | sort -V | tail -n 1)"
+            if [ -n "$old" ] && { [ "$old" = "${TAG#v}" ] || [ "$newest" != "${TAG#v}" ]; }; then
+              echo "The release branch is at $old already, not older than $TAG: left as it is."
+              exit 0
+            fi
+            git merge-base --is-ancestor origin/release "$sha" || fail "$TAG does not descend from the release branch: not moving it (the push would not be a fast-forward)."
+          fi
+          git push origin "$sha:refs/heads/release"
+          echo "The release branch is at $TAG ($sha): the plugin's marketplace now serves ${TAG#v}." >> "$GITHUB_STEP_SUMMARY"

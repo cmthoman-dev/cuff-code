@@ -80,6 +80,9 @@ if (-not (Test-Path -LiteralPath (Join-Path $root 'bridge\bridge.js'))) {
 . (Join-Path $root 'scripts\common.ps1')
 Initialize-Steps -Yes ([bool]$Yes) -WhatIf ([bool]$WhatIfPreference)
 $sttDir = Join-Path $root 'bridge\stt'
+# The speech server's environment goes in the speech home: bridge\stt in a clone; beside the versions
+# (<install folder>\stt) in a release install, so an update keeps it (Get-SpeechHome).
+$speechHome = Get-SpeechHome -Root $root
 
 Write-Host 'Cuff Code setup'
 Write-Host 'This script asks before each step that changes this computer, and needs administrator rights only for the firewall rule of -Lan.'
@@ -239,17 +242,18 @@ if ($Lan) {
 
 # ---- 5. -Dictation ---------------------------------------------------------------------------------------------
 if ($Dictation) {
-    $venvPy = Join-Path $sttDir '.venv\Scripts\python.exe'
+    $venvPy = Join-Path $speechHome '.venv\Scripts\python.exe'
     $req = Get-RequirementsFile -SttDir $sttDir
     if ((Test-Path -LiteralPath $venvPy) -and (Test-PinnedPackages -Python $venvPy -File $req.File)) {
         Write-Done 'The speech server''s Python environment is already installed with the pinned packages.'
     } else {
         $how = if ($req.Hashes) { 'every package is checked against its hash' } else { 'versions are pinned in ' + (Split-Path $req.File -Leaf) }
-        $why = "Creates a Python 3.12 environment in $sttDir\.venv and installs the speech server's packages into it ($how).`nPackages come from pypi.org only (no other index, none of your pip settings), as ready-built wheels, so no package runs a build script.`nIt downloads several GB. Dictation runs on the processor; an NVIDIA graphics card is used when present, never required.`nThe speech models download the first time you dictate (about 500 MB) and are checked by the doctor (bridge\stt\models.json); their licences: docs\MODELS.md."
+        $why = "Creates a Python 3.12 environment in $speechHome\.venv and installs the speech server's packages into it ($how).`nPackages come from pypi.org only (no other index, none of your pip settings), as ready-built wheels, so no package runs a build script.`nIt downloads several GB. Dictation runs on the processor; an NVIDIA graphics card is used when present, never required.`nThe speech models download the first time you dictate (about 500 MB) and are checked by the doctor (bridge\stt\models.json); their licences: docs\MODELS.md."
         $pipArgs = Get-PipArguments -File $req.File -Hashes $req.Hashes
         if (Confirm-Step -Title 'Install dictation (Python environment and packages)' -Why $why -Command ('python ' + ($pipArgs -join ' '))) {
             if (-not (Test-Path -LiteralPath $venvPy)) {
-                & $python -m venv (Join-Path $sttDir '.venv')
+                New-Item -ItemType Directory -Force $speechHome | Out-Null
+                & $python -m venv (Join-Path $speechHome '.venv')
                 if ($LASTEXITCODE -ne 0) { throw 'Could not create the Python environment.' }
             }
             & $venvPy @pipArgs

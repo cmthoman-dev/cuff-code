@@ -63,19 +63,32 @@ The Claude desktop app is not required. Without it the setup page warns that its
 and Claude Projects and the app's own sessions do not show on the watch; chats started from the watch
 or in a terminal work as usual.
 
-**1. Get the code** and open PowerShell in the folder:
+**1. Get the bridge from a release.** From the newest
+[release](https://github.com/cmthoman-dev/cuff-code/releases), download `bridge-bundle-vX.Y.Z.tar.gz`, `SHA256SUMS`
+and `SHA256SUMS.sig` into a new folder, open PowerShell there and
+**[check them](#verifying-a-download)** (the signatures, against the key fingerprints published in the README and
+SECURITY.md). This first check is the one that counts: every later update is checked against the keys in the copy you
+install now. Then unpack it and install it:
 
 ```powershell
-git clone https://github.com/cmthoman-dev/cuff-code.git
+tar -xzf bridge-bundle-vX.Y.Z.tar.gz
+node cuff-code-bridge-X.Y.Z\bridge\bridge.js --update
 ```
 
-(Or download the source of a release and unpack it: [verifying a download](#verifying-a-download).)
-Run the scripts from the folder; do not pipe them from the web, and read them first if you like
-(`install.ps1`, `scripts\common.ps1`): they are plain PowerShell.
+(`tar` comes with Windows 10 and later.) `--update` installs the newest release into the install folder,
+`%LOCALAPPDATA%\cuff-code` (`versions\X.Y.Z`, with a `start.js` and `start.ps1` that always start the version in
+use), checking its signatures again with the keys of the copy you just checked. The unpacked folder can go
+afterwards. Read the scripts first if you like (`install.ps1`, `scripts\common.ps1`: plain PowerShell); do not pipe
+them from the web.
 
-**2. Run the installer.** Start with `-WhatIf`, which shows every step and changes nothing:
+(A developer can `git clone` the repository and run `.\install.ps1` from the clone instead: that is the developer
+setup, updated with `git pull`. `node bridge\bridge.js --update --switch-to-releases` later moves such an install over
+to releases, the dictation setup and logon task included: [how](BRIDGE.md#versions-and-updating).)
+
+**2. Run the installer** of the installed version. Start with `-WhatIf`, which shows every step and changes nothing:
 
 ```powershell
+cd "$env:LOCALAPPDATA\cuff-code\versions\X.Y.Z"
 powershell -NoProfile -ExecutionPolicy Bypass -File .\install.ps1 -WhatIf
 ```
 
@@ -88,6 +101,9 @@ trust); the other way is a [TLS tunnel](#1-settings-for-your-home-network).
 ```powershell
 powershell -NoProfile -ExecutionPolicy Bypass -File .\install.ps1 -Lan
 ```
+
+The commands below that say `node bridge\start.js` are, for this install,
+`node "$env:LOCALAPPDATA\cuff-code\start.js"` with the same options (`--setup`, `--doctor`, `--restart`, `--update`).
 
 (`-ExecutionPolicy Bypass` applies to that one run only; Windows' default setting may refuse to run
 a script file at all.) What it does, in order, skipping whatever is already done:
@@ -105,7 +121,7 @@ a script file at all.) What it does, in order, skipping whatever is already done
 | `-WhatIf` | Shows each step and what it would do. Nothing is changed. |
 | `-Yes` | Does not ask: answers yes to the steps you asked for. For unattended runs. |
 | `-Lan` | Lets your phone reach the bridge over your home network. The default is this computer only (`127.0.0.1`). It sets `CUFF_HOST` (if you have not set it) to `0.0.0.0`, or, when this computer has exactly one home-network address (a private IPv4 on a network Windows calls Private, with a default gateway) and you answer yes to the question about it, to that address (`install.sh` does the same when there is exactly one private address; `-Yes` always keeps `0.0.0.0`). It makes a firewall rule, "Cuff Code bridge (LAN)": inbound, TCP, the bridge's port, the Private network profile only, this Node.js program only, from your own subnet only (`LocalSubnet`). **The bridge speaks plain HTTP (no TLS): use it only on a network you trust**, or leave `-Lan` out and reach it through a TLS tunnel ([step 1](#1-settings-for-your-home-network)). |
-| `-Dictation` | Makes the speech server's Python environment (several GB) from the pinned package list, from pypi.org only (no extra index, none of your pip settings, ready-built packages only; every hash is checked when the repository has a hash-locked list). The speech models download the first time you dictate, at the exact versions in `bridge\stt\models.json`. See [step 6](#6-optional-dictation-on-your-computer). |
+| `-Dictation` | Makes the speech server's Python environment (several GB; in `%LOCALAPPDATA%\cuff-code\stt` for a release install, shared by every version so an update keeps it, or in `bridge\stt` of a clone) from the pinned package list, from pypi.org only (no extra index, none of your pip settings, ready-built packages only; every hash is checked when the repository has a hash-locked list). The speech models download the first time you dictate, at the exact versions in `bridge\stt\models.json`. See [step 6](#6-optional-dictation-on-your-computer). |
 | `-Tts` | Sets up the natural computer voice in its own WSL distro (several GB) by running `bridge\tts\setup.sh` in it, after saying what that does. The server's files belong to an unprivileged user in the distro, not root. The model weights have their own licence: read [MODELS.md](MODELS.md) first. See [step 7](#7-optional-a-natural-voice-from-your-computer). |
 | `-Port 8480`, `-StateDir D:\somewhere`, `-NodePath C:\...\node.exe`, `-NoStart`, `-NoBrowser` | The port (saved in `config.json` only if it has none), another folder for the bridge's files, a particular Node.js, and "do not start it" / "do not open the page". |
 | `-DistroName name`, `-WslLocation C:\somewhere` | With `-Tts`: the name of the WSL distro (default `tontaube`; letters, digits, `.`, `_` and `-`) and the folder it is made in (default `%LOCALAPPDATA%\cuff-code\wsl\<name>`). A distro of that name that already exists is used as it is. |
@@ -170,8 +186,11 @@ something ([What each system needs](#what-each-system-needs)).
 ### Verifying a download
 
 Each [release](https://github.com/cmthoman-dev/cuff-code/releases) has the two APKs
-(`watch-app-v1.2.0.apk`, `phone-app-v1.2.0.apk`; the number is the version), a `SHA256SUMS` file and
-the licence lists of the two apps. If you got the project with `git clone` instead, check the commit
+(`watch-app-v1.2.0.apk`, `phone-app-v1.2.0.apk`; the number is the version), the bridge bundle
+(`bridge-bundle-v1.2.0.tar.gz`: the bridge, plugin and installer scripts that
+[`node bridge/bridge.js --update`](BRIDGE.md#versions-and-updating) installs), a `SHA256SUMS` file that lists all three,
+its signatures `SHA256SUMS.sig` (Ed25519 and ML-DSA-65, made by the release workflow), and
+the licence lists of the two apps. The whole product has one version, and a release ships all of it. If you got the project with `git clone` instead, check the commit
 you got with `git log -1`, and build the apps yourself.
 
 Put the files you downloaded in one folder, and check, with either:
@@ -189,8 +208,49 @@ check also that it was built from this repository by its release workflow, with 
 gh attestation verify .\watch-app-v1.2.0.apk --repo cmthoman-dev/cuff-code --signer-workflow cmthoman-dev/cuff-code/.github/workflows/release.yml
 ```
 
-It prints the commit and workflow run that built the file, or fails. Both APKs of a release are
-signed with the same key; Android refuses an update signed with another key.
+It prints the commit and workflow run that built the file, or fails; do the same for
+`bridge-bundle-v1.2.0.tar.gz`. Both APKs of a release are signed with the same key; Android refuses an update signed
+with another key.
+
+**The signatures.** What shows a release is the maintainer's is `SHA256SUMS.sig`: two signatures of `SHA256SUMS`, by an
+Ed25519 key and an ML-DSA-65 key. Their fingerprints are published in three places that should agree: the
+[README](../README.md#release-signing-keys), [SECURITY.md](../SECURITY.md#release-signing-keys) and the release's own
+notes. `node bridge/bridge.js --update` checks the signatures by itself, with the keys of the copy that is installed;
+the **first** copy you install has nothing before it, so check that one by hand, in one of two ways.
+
+With `scripts/verify-release.js` (one file, no dependencies, Node.js 24.6.0 or later for the ML-DSA signature): fetch
+it and the key file at the release's commit (the release notes have the exact lines, with the commit filled in), read
+it, and run it in the folder with the downloads, giving the two published fingerprints:
+
+```powershell
+curl.exe -fsSLO https://raw.githubusercontent.com/cmthoman-dev/cuff-code/<commit>/scripts/verify-release.js
+curl.exe -fsSLO https://raw.githubusercontent.com/cmthoman-dev/cuff-code/<commit>/bridge/release-key.pub
+node verify-release.js --keys release-key.pub --fingerprint <Ed25519 fingerprint> --fingerprint <ML-DSA-65 fingerprint>
+```
+
+It refuses a key file whose keys are not those fingerprints, checks both signatures, and checks every downloaded file
+against `SHA256SUMS`; it ends with "All good" or with what failed. On an older Node.js it refuses, because it cannot
+check ML-DSA (`--ed25519-only` accepts Ed25519 alone, and says so).
+
+Or with OpenSSL (3.0 or later for Ed25519; **3.5 or later for ML-DSA**), for example in Git Bash, macOS or Linux:
+
+```bash
+awk '/BEGIN PUBLIC KEY/{n++; f=1} f{print > ("key" n ".pem")} /END PUBLIC KEY/{f=0}' release-key.pub
+openssl pkey -pubin -in key1.pem -outform DER | openssl dgst -sha256     # must be the Ed25519 fingerprint
+openssl pkey -pubin -in key2.pem -outform DER | openssl dgst -sha256     # must be the ML-DSA-65 fingerprint
+grep '^ed25519 ' SHA256SUMS.sig | cut -d' ' -f3 | base64 -d > ed25519.sig
+grep '^ml-dsa-65 ' SHA256SUMS.sig | cut -d' ' -f3 | base64 -d > ml-dsa-65.sig
+openssl pkeyutl -verify -pubin -inkey key1.pem -rawin -in SHA256SUMS -sigfile ed25519.sig
+openssl pkeyutl -verify -pubin -inkey key2.pem -rawin -in SHA256SUMS -sigfile ml-dsa-65.sig
+sha256sum --check --ignore-missing SHA256SUMS
+```
+
+Both `pkeyutl` lines must print "Signature Verified Successfully", and `sha256sum` "OK" for each file you downloaded.
+(`release-key.pub` lists the Ed25519 key first; `openssl pkey -pubin -in key1.pem -noout -text | head -n 1` names a
+key's kind. After a key rotation the file lists more keys: use the pair whose fingerprints are published.) The
+attestation above is an extra check, of which commit and workflow built the files. What the signatures cannot
+protect against: [SECURITY.md](../SECURITY.md#updates-what-the-signatures-protect-and-what-they-do-not).
+
 
 ### What the quick start leaves out
 
@@ -326,22 +386,25 @@ Windows-only.
 
 The repository is also a Claude Code plugin, `cuff-code`. Once installed, every Claude session
 that starts (in the desktop app or a terminal) checks that the bridge is running and starts it in
-the background if it is not. Install it from your clone:
+the background if it is not: the release in use, from the install folder, when there is one. Install it
+from GitHub:
 
 ```powershell
-claude plugin marketplace add .
+claude plugin marketplace add cmthoman-dev/cuff-code
 ```
 
 ```powershell
 claude plugin install cuff-code@cuff-code
 ```
 
-Or, without a clone, straight from GitHub (the bridge then runs from Claude's copy of the plugin,
-and `claude plugin update cuff-code` brings a new version):
-
-```powershell
-claude plugin install cuff-code --marketplace cmthoman-dev/cuff-code
-```
+**The plugin is released with the product.** Its marketplace takes it from the repository's `release` branch, which
+moves to a release's tag only when that release is published, so the plugin you have is always the one of a
+published release, with the same version number as the apps and the bridge bundle. It does not change with each
+merge to `main`. To update it after a release: `claude plugin marketplace update cuff-code`, then
+`claude plugin update cuff-code@cuff-code` (or turn on auto-update for the marketplace in `/plugin`); sessions that
+are already running pick the new hooks up when they start again. `claude plugin marketplace add .` from a clone gives
+the same (the marketplace file points at GitHub's `release` branch, not at the clone). To try a hook you are changing,
+start a session with `claude --plugin-dir <clone>` instead.
 
 The plugin does more than start the bridge: it also sends permission prompts to the watch
 ([step 8](#8-optional-notifications-and-replies-from-the-claude-app)), holds helper agents to the
@@ -358,19 +421,20 @@ The bridge writes its access token to `%USERPROFILE%\.cuffcode\token` on its fir
 stop or restart it, see [BRIDGE.md](BRIDGE.md#starting-and-stopping).
 
 Prefer it to start when you sign in to Windows, whether or not Claude is open? Add a logon task
-instead of (or as well as) the plugin. Run this in PowerShell (Windows PowerShell 5.1 or PowerShell 7)
-from the repository folder, because `$PWD` is the folder it points the task at; a path with spaces is
-fine:
+instead of (or as well as) the plugin. Run this in PowerShell (Windows PowerShell 5.1 or PowerShell 7).
+For a release install it points at the install folder's `start.ps1`, which starts whichever version is in use, so
+updates need no change to the task (from a clone, use `"$PWD\bridge\start.ps1"` in the repository folder instead;
+`--switch-to-releases` moves such a task over later). A path with spaces is fine:
 
 ```powershell
-$action = New-ScheduledTaskAction -Execute 'powershell.exe' -Argument "-NoProfile -WindowStyle Hidden -ExecutionPolicy Bypass -File `"$PWD\bridge\start.ps1`""
+$action = New-ScheduledTaskAction -Execute 'powershell.exe' -Argument "-NoProfile -WindowStyle Hidden -ExecutionPolicy Bypass -File `"$env:LOCALAPPDATA\cuff-code\start.ps1`""
 $trigger = New-ScheduledTaskTrigger -AtLogOn -User $env:USERNAME
 $settings = New-ScheduledTaskSettingsSet -ExecutionTimeLimit ([TimeSpan]::Zero) -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries
 Register-ScheduledTask -TaskName 'Cuff Code bridge' -Action $action -Trigger $trigger -Settings $settings
 ```
 
 The task runs for you when you sign in, with no window, and does what `.\bridge\start.ps1` does:
-nothing if the bridge is already up. Keep the repository folder where it is, or make the task again.
+nothing if the bridge is already up. (For a clone: keep the repository folder where it is, or make the task again.)
 Remove it with `Unregister-ScheduledTask -TaskName 'Cuff Code bridge'` (or `uninstall.ps1`, which
 removes a task of exactly that name). (These are PowerShell's own commands, not `schtasks.exe`, so no
 argument quoting is involved, which is why the same lines work in both PowerShell versions.)
@@ -736,7 +800,8 @@ optional GPU file, below), and the models from Hugging Face and GitHub. The pack
 restrictions are in [MODELS.md](MODELS.md).
 
 1. Make the speech server's Python environment and install its packages (several minutes; run
-   from the repository folder):
+   from the repository folder). These lines are for a clone; for a release install the environment goes in
+   `%LOCALAPPDATA%\cuff-code\stt\.venv` instead (shared by every version: use `install.ps1 -Dictation` there):
 
    ```powershell
    py -3.12 -m venv bridge\stt\.venv
@@ -928,10 +993,14 @@ when they next start.
 
 ## Releases (for maintainers)
 
-A release is a draft GitHub release made by the **Release** workflow (`.github/workflows/release.yml`)
-when you push a version tag. It runs the tests, builds both apps signed with your release key, checks
-the signatures, and attaches `watch-app-vX.Y.Z.apk`, `phone-app-vX.Y.Z.apk`, `SHA256SUMS` and the
-two licence lists, with a signed [build attestation](#verifying-a-download) for the APKs (only once the
+Changes reach a release through the `staging` branch: pull requests are merged into `staging`, what is there is
+tested as **release candidates**, and merging `staging` into `main` is the release
+([Each release](#each-release) has the steps). A release is a draft GitHub release made by the **Release** workflow
+(`.github/workflows/release.yml`) from a version tag, which the **Staging** workflow makes for you. It runs the tests, builds both apps signed with your release key, checks
+the signatures, and attaches `watch-app-vX.Y.Z.apk`, `phone-app-vX.Y.Z.apk`, the bridge bundle
+`bridge-bundle-vX.Y.Z.tar.gz` (the bridge without its tests, the plugin and the installer scripts, with a `VERSION`
+file in it; `node bridge/bridge.js --update` installs it), `SHA256SUMS` (of those three), its signature
+`SHA256SUMS.sig` and the two licence lists, with a signed [build attestation](#verifying-a-download) for the APKs and the bundle (only once the
 repository is public: GitHub keeps attestations only for public repositories). It leaves the
 release as a **draft**: nothing reaches users until you read it and publish it. It never runs for a
 pull request.
@@ -957,33 +1026,137 @@ pull request.
    unless the APKs carry exactly that certificate.
 6. Optional: a tag ruleset (Settings → Rules) so that only you can create `v*` tags. The workflow also
    refuses a tag whose commit is not on `main`.
+7. Make the **update signing keys** (next section) before the first release: the run fails without them.
 
-**Each release.**
+### The signing key (once)
 
-1. Merge what you want released into `main`; the tests there should pass.
-2. Tag and push (the tag must look like `v1.2.0`: numbers only; the version of both apps and their
-   `versionCode` come from it, and `versionCode` is `major×10000 + minor×100 + patch`, so each release
-   must be a higher number than the last):
+`SHA256SUMS` is signed so that `bridge.js --update` installs a release only if you made it. It is signed **twice**: with an
+Ed25519 key and with an ML-DSA-65 key, the post-quantum signature (a computer that could one day forge Ed25519
+signatures is not expected to forge ML-DSA ones, and the other way round: an installed copy wants both to be good, so a
+forger has to break both; see [Versions and updating](BRIDGE.md#versions-and-updating)). These are different from the APK
+keystore. Their private halves live only in GitHub's secret store, in **one** secret that holds both. You do this once, on
+your own computer, with **Node.js 24.6.0 or later** (the first with ML-DSA in `crypto`; `node -v` shows yours), and nothing is
+ever generated or stored for you:
 
-   ```bash
-   git tag v1.2.0
-   git push origin v1.2.0
-   ```
+1. In a checkout of this repository, in a new branch, run `node scripts/make-release-key.js`. It writes the two **public**
+   keys into `bridge/release-key.pub` (replacing the placeholder), and prints the two **private** keys once, on the screen
+   only: they are not saved anywhere. (It refuses to run over existing keys unless you add `--add` or `--replace`.)
+2. Copy both private keys as one piece: from the first `-----BEGIN PRIVATE KEY-----` to the last `-----END PRIVATE KEY-----`,
+   both blocks included. On GitHub, in **Settings → Environments → release → Environment secrets**, add the secret
+   `RELEASE_SIGNING_KEY` with that text as its value (the same environment as the four keystore secrets, so it too waits for
+   your approval). Then clear the screen and the clipboard. Keep a copy in your password manager if you want one; if the
+   keys are lost, make new ones with `--add` and sign the next release as in the rotation notes below.
+3. Put the two fingerprints it printed into the "Release signing keys" tables of `README.md` and `SECURITY.md`
+   (people checking a first download by hand compare them, and the release notes repeat them; the Release workflow
+   refuses keys that are not listed there, and so do the bridge's tests). Commit `bridge/release-key.pub` with them,
+   open a pull request and merge it **before** you tag a release. (A release is built from the tagged commit, and the
+   bundle carries that file.)
+4. That is all. The Release workflow now stops at once, before building anything, with a message that names the cause, if the
+   secret is missing, if it lacks either key, if `bridge/release-key.pub` is still the placeholder, or if a key in the secret is not
+   the private half of a key in that file. After building it signs `SHA256SUMS` with both keys (`scripts/sign-release.js`),
+   checks the signatures against the file the way the updater will, and attaches `SHA256SUMS.sig` to the draft release.
 
-3. Open the run under **Actions → Release** and approve the `release` environment when it asks.
-   When it ends, the release is waiting under **Releases** as a draft, with the generated release notes. Read it,
-   download one APK and [verify it](#verifying-a-download) if you like, then publish.
-4. If a run fails, the message names the reason (missing secret, wrong password, tag not on `main`,
-   two different certificates, a debug certificate). Fix it and run the workflow again on the same tag:
+Installed copies trust the keys in the `release-key.pub` they already have: the first time, the one in your clone or in the
+bundle you [checked by hand](#verifying-a-download). A clone from before this step (the placeholder) cannot verify an
+update: it needs `git pull` once, then `node bridge/bridge.js --update --switch-to-releases` works. The hybrid check is
+enforced on Node.js 24.6.0 or later; someone updating on an older Node.js gets the Ed25519 check only, with a warning to
+upgrade Node.js (and an install that has checked ML-DSA once refuses that from then on).
+
+Every pull request runs the bridge part of this with throwaway keys (the Bridge workflow's `release-dry-run` job,
+`node scripts/release-dry-run.js`): it builds the bundle twice and compares the bytes, makes keys with
+`make-release-key.js`, signs with `sign-release.js` as the Release workflow does and verifies with
+`verify-release.js` and the updater's rules. So a broken release path shows up before a tag.
+
+**Replacing the keys (rotation).** Run `node scripts/make-release-key.js --add`: the file then lists both pairs. Merge it,
+and **add the new private keys to the secret next to the old ones** (four blocks in all). Make one release: it is signed by both
+pairs, installed copies verify the old signatures (they do not know the new keys yet, and ignore those), and the
+bundle they install carries both pairs of public keys. After that release, remove the old private keys from the secret; later
+releases are signed with the new pair only, which every copy that took that release trusts. When no installed copy is older than
+that release, you may run `--replace` so the file lists the new pair alone.
+
+### Each release
+
+1. **Merge pull requests into `staging`.** The **Pull request** workflow (`.github/workflows/pull-request.yml`) fails
+   one aimed at `main` (unless it is `staging` itself, or labelled `hotfix`), and one whose branch or labels do not
+   say what it is. After each merge the **Staging** workflow (`.github/workflows/staging.yml`) works out the next
+   release's version and says it in the run's summary: the last release, raised by the highest change merged since
+   (`node scripts/next-version.js`):
+
+   | The pull request is | The next release is |
+   | --- | --- |
+   | a `feature` (its branch is `<user>/feature/...`) | a minor release, `2.1.3` to `2.2.0` |
+   | a `fix` or a `refactor` | a patch release, `2.1.3` to `2.1.4` |
+   | `docs`, `test` or `chore` | nothing of its own: it goes out with the next release |
+   | labelled `breaking` | a major release, `2.1.3` to `3.0.0`, whatever its type |
+
+   A label named as a type (`feature`, `fix`, ...) says the type when the branch's name does not. Nobody bumps the
+   version in a pull request; a `VERSION` on `staging` that you wrote by hand and that is already higher is kept.
+2. **Cut a release candidate** when you want to test what is on `staging` as a whole: **Actions → Staging → Run
+   workflow**, on the `staging` branch. It writes the version to `VERSION` and `.claude-plugin/plugin.json` on
+   `staging` if they do not say it yet (one commit, "Version 2.2.0"), tags `staging` `v2.2.0-rc.1` (then `-rc.2`, and
+   so on; the count starts again if a later merge raises the version) and starts the Release workflow on the tag.
+   The candidate is built, signed and checked exactly as a release is, with the version it is a candidate for (the
+   apps and the bridge say `2.2.0`; only the file names say `-rc.1`), and is left as a draft **pre-release**. The
+   updater and the plugin never take a pre-release, published or not. Install it by hand, test, fix with more pull
+   requests into `staging`, and cut another.
+3. **Release: merge `staging` into `main`** with a pull request, as a **merge commit** (not squashed or rebased, so
+   that `main` contains `staging` and the next release starts from it). The Staging workflow then tags `main`
+   `v2.2.0`, starts the Release workflow on the tag and moves `staging` up to `main`. A tag by hand still works
+   (`git tag v2.2.0 && git push origin v2.2.0`): it must be `v` and the version in `VERSION`, on a commit of `main`,
+   and newer than the last release (`versionCode` is `major×10000 + minor×100 + patch`, so each release must be a
+   higher number than the last).
+
+   A **hotfix** for what is released, when `staging` already holds other things: a pull request into `main` labelled
+   `hotfix` that raises `VERSION` and the plugin's version itself (a patch). Afterwards merge `main` into `staging`
+   with a pull request, since `staging` can then no longer be moved up by itself.
+
+4. Open the run under **Actions → Release** and approve the `release` environment when it asks.
+   When it ends, the release is waiting under **Releases** as a draft, with the generated release notes and
+   `SHA256SUMS.sig`; its notes start with the signing keys' fingerprints and the commands to check the files by hand.
+   Read it, download one APK and [verify it](#verifying-a-download) if you like, then publish
+   (`bridge.js --update` sees only published releases).
+5. Publishing starts the **Publish** workflow (`.github/workflows/publish.yml`), which moves the `release` branch to the
+   tag (a fast-forward, never forced, only to a newer version on `main`). The plugin's marketplace takes the plugin from
+   that branch, so this is the moment plugin users can update to it. The first publish makes the branch; until then,
+   installing the plugin from the marketplace fails, so publish the first release soon after this is merged (or push
+   `release` once by hand to a commit of `main` you trust). Protect the branch (Settings → Branches: no deletion, no force
+   push) and let only the workflow and you push to it.
+6. If a run fails, the message names the reason (missing secret, wrong password, tag not on `main`, a version not newer
+   than the last release, fingerprints not published,
+   two different certificates, a debug certificate, no update signing keys or a placeholder public key file). Fix it and run the workflow again on the same tag:
    **Actions → Release → Run workflow**, choosing the tag (not a branch) under "Use workflow from". Delete
    a draft you do not want first; a second run for a tag that already has a release stops.
 
-The version a plain local build gets is the one in `gradle.properties`; change it there whenever
-you like (it does not affect releases). To try the release build on your own machine, set the four
-`CUFF_*` variables of the [Signing key](#signing-key) section and run
-`./gradlew assembleRelease -PappVersionName=1.2.0 -PappVersionCode=10200`.
+A plain local build gets its version from the same `VERSION` file (`versionCode` worked out from it), so a
+local APK and a release of the same commit carry the same version. To try the release build on your own machine,
+set the four `CUFF_*` variables of the [Signing key](#signing-key) section and run
+`./gradlew assembleRelease`; the release workflow passes `-PappVersionName=1.2.0 -PappVersionCode=10200` explicitly
+(that wins over `VERSION`, and the workflow has already checked they are the same).
 
 ## Updating
+
+The apps, the bridge and the plugin share [one version](BRIDGE.md#versions-and-updating), and a release ships all of
+them. The phone app tells you, when it pairs the watch, if the bridge is not its version.
+
+**The bridge, from a release** (what to use unless you develop it):
+
+```powershell
+node "$env:LOCALAPPDATA\cuff-code\start.js" --update
+```
+
+(The same as `node bridge\bridge.js --update` run from any copy of the release, or `.\start.ps1 -Update` in the install
+folder. With this option the bridge runs the updater and exits; it starts no second server.) It downloads the newest
+release's bridge bundle and `SHA256SUMS` with its signature, **checks the signatures** against the keys of the copy that is
+installed (Ed25519 always; the post-quantum ML-DSA one too, enforced, on Node.js 24.6.0 or later) and refuses without
+good ones, checks the bundle against `SHA256SUMS`, unpacks it next to the older versions, switches to it, restarts the
+bridge and **checks that it answers**; if it does not within about 15 seconds, it goes back to the version before by
+itself. No account or token is needed. `--check-update` only says what is newer, `--version 1.2.0` picks a release, and
+`--rollback` goes back to the version before. The dictation setup is shared by all versions and kept. How it works,
+where it keeps the versions and what it checks: [Versions and updating](BRIDGE.md#versions-and-updating).
+
+**The bridge, from a git checkout** (the developer setup: `install.ps1` run from a clone). To move it over to releases
+instead (the logon task and the dictation setup move with it): `node bridge\bridge.js --update --switch-to-releases`
+([what it does](BRIDGE.md#versions-and-updating)). Otherwise:
 
 ```powershell
 git pull
@@ -993,16 +1166,20 @@ git pull
 .\bridge\start.ps1 -Restart
 ```
 
-(`node bridge/start.js --restart` on macOS or Linux.)
+(`node bridge/start.js --restart` on macOS or Linux. `bridge.js --update` in a checkout says to use git and does nothing.)
 
 If you set up dictation or the computer voice with the installer, run it again with the same `-Dictation`
 or `-Tts` after an update: it notices a changed package list or voice-server version and updates only
-what differs, and does nothing if it is current. If the plugin's version changed and sessions that are
-already running should use it, `node bridge\restart-sessions.js` restarts Claude Code's background
+what differs, and does nothing if it is current (for a release install, run the new version's installer, in
+`%LOCALAPPDATA%\cuff-code\versions\X.Y.Z`).
+
+**The plugin** follows releases on its own: after a release is published, `claude plugin marketplace update cuff-code`
+and `claude plugin update cuff-code@cuff-code` bring it ([step 2](#2-start-the-bridge-with-claude)). If sessions that
+are already running should use the new hooks, `node bridge\restart-sessions.js` restarts Claude Code's background
 services and sessions, which is a bigger step than the update needs
 ([what it does](BRIDGE.md#restarting-the-background-sessions)).
 
-For app changes, build again (step 3) and install the new APKs the same way as the first time
+For the apps, install the release's new APKs (or build again, step 3) the same way as the first time
 ([step 4](#4-install-and-pair)). Installing over the old app keeps its saved bridge address and
 token, so there is nothing to pair again; the watch app is the one that needs adb or an installer
 app again. When the plugin's version has changed, update it too ([Helper limits in every session](#chats-on-your-phone-and-desktop)).
@@ -1023,10 +1200,11 @@ app again. When the plugin's version has changed, update it too ([Helper limits 
 | A project can't be messaged ("other account") | The bridge's `claude` CLI is signed in to a different claude.ai account than the project. |
 | A model switch or Stop is declined | The relay thread has no rule, or predates it: see step 5. |
 | A permission prompt never reaches the watch | Is the `cuff-code` plugin installed and enabled (`claude plugin list`)? Is **Push new replies** on, and the phone connected? The session may have been started before the plugin was installed: sessions pick hooks up when they start. |
-| Dictation keeps falling back to the watch's own recogniser (it does that by itself when the computer is not ready or cannot be reached), or says the speech server did not start | `bridge\stt\.venv` exists (step 6)? The first start downloads models and can take a minute. `%USERPROFILE%\.cuffcode\stt.log` shows each pass. |
+| Dictation keeps falling back to the watch's own recogniser (it does that by itself when the computer is not ready or cannot be reached), or says the speech server did not start | `bridge\stt\.venv` (a release install: `%LOCALAPPDATA%\cuff-code\stt\.venv`) exists (step 6)? `--doctor` says where it looks. The first start downloads models and can take a minute. `%USERPROFILE%\.cuffcode\stt.log` shows each pass. |
 | Voice match drops your words, or lets others in | **Settings → Match strictness**: looser or stricter. `stt.log` shows each score. |
 | "Not sent: Session … can't be opened from one of its own commands" | A bridge from before the fix was started from inside that chat. Update (`git pull`) and restart the bridge (`.\bridge\start.ps1 -Restart`). |
 | A chat vanished from the watch while Claude edits files | A bridge from before the worktree fix: update and restart it. The chat comes back when it leaves its worktree either way. |
+| Replies stop being read aloud, and the chat stays *Working…*, while Claude has a helper running in the background (`bridge.log` shows "message queued mid-turn" for each message and no "done") | A bridge from before the fix, which waited for every helper to finish. Update (`git pull`) and restart the bridge (`node bridge/start.js --restart`). A reply is now read once Claude's own turn ends, and the helpers show as working under Helpers. |
 | "Still finishing what it started" or "open in a terminal or an app" | The chat's old process is still at work, or the chat is open elsewhere; it takes messages again when that is done. |
 | The computer voice never starts | `wsl -l -v` should list `tontaube`; the bridge log says why a start failed. Without a working graphics card the default *Natural* voice is replaced by Flash after `CUFF_TTS_LOAD_SEC`: pick Flash or Natural (CPU) in **Settings → Computer voice** to skip the wait. |
 | No reply notification | It needs the phone connection and notifications allowed for Cuff Code on the watch. Battery saver on the phone can delay it. |

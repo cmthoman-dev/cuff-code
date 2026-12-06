@@ -508,7 +508,10 @@ def log(line: str):
 # couple of seconds) turns speech into a voiceprint. Each half second you speak is compared with the
 # one saved from a sample you recorded; what isn't you is silenced before Whisper hears it, and the
 # watch is told which parts were you, for its silence timers.
-SPK_MODEL = os.path.join(os.path.dirname(os.path.abspath(__file__)), "models", "wespeaker_en_voxceleb_CAM++.onnx")
+# Downloaded files live in the speech home (CUFF_STT_HOME, which the bridge sets: a release install keeps it
+# beside its versions, so an update finds them), else next to this file as in a git checkout.
+STT_HOME = os.environ.get("CUFF_STT_HOME") or os.path.dirname(os.path.abspath(__file__))
+SPK_MODEL = os.path.join(STT_HOME, "models", "wespeaker_en_voxceleb_CAM++.onnx")
 SPK_URL = "https://github.com/k2-fsa/sherpa-onnx/releases/download/speaker-recongition-models/wespeaker_en_voxceleb_CAM++.onnx"
 # Cosine similarity a half second (heard with the second before it) needs to count as you (the watch
 # sets it per message: Match strictness). Same

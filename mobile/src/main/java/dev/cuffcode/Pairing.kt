@@ -43,8 +43,13 @@ object Pairing {
     /** Checks the bridge from the phone, then hands the watch the address and token. Blocks: run it off the main thread. Returns what to tell the user. */
     fun run(context: Context, link: Link): String {
         val lines = mutableListOf<String>()
-        when (val code = check(link)) {
-            200 -> lines += "The phone reaches the bridge, and it accepts the token."
+        val checked = check(link)
+        when (val code = checked.code) {
+            200 -> {
+                lines += "The phone reaches the bridge, and it accepts the token."
+                // Once, here, and not on any screen the watch waits for: the apps and the bridge are one release.
+                VersionNotice.mismatch(appVersion(context), checked.bridgeVersion, checked.channel)?.let { lines += it }
+            }
             401 -> return "The bridge refused the token. The code on its setup page may be old: show it again and scan the new one."
             else -> lines += if (code == 0) {
                 "The phone can't reach ${link.url} right now. Pairing goes ahead anyway; check that the phone is on your home Wi-Fi or its tunnel."
@@ -56,19 +61,37 @@ object Pairing {
         return lines.joinToString("\n\n")
     }
 
-    /** The HTTP status of a cheap, authorised request to the bridge; 0 if it could not be reached. */
-    private fun check(link: Link): Int = try {
+    /**
+     * The HTTP status of a cheap, authorised request to the bridge (0 if it could not be reached), the version the
+     * bridge says it is, and how it is updated ("git" or "release"; "" when it says none).
+     */
+    private class Checked(val code: Int, val bridgeVersion: String, val channel: String = "")
+
+    private fun check(link: Link): Checked = try {
         val conn = URL(link.url + "/api/settings").openConnection() as HttpURLConnection
         try {
             conn.connectTimeout = 5_000
             conn.readTimeout = 8_000
             conn.setRequestProperty("Authorization", "Bearer ${link.token}")
-            conn.responseCode
+            val code = conn.responseCode
+            val body = if (code == 200) {
+                runCatching { JSONObject(conn.inputStream.use { it.readBytes().take(64 * 1024).toByteArray().toString(Charsets.UTF_8) }) }.getOrNull()
+            } else {
+                null
+            }
+            Checked(code, body?.optString("version").orEmpty(), body?.optString("channel").orEmpty())
         } finally {
             conn.disconnect()
         }
     } catch (e: Exception) {
-        0
+        Checked(0, "")
+    }
+
+    /** This app's versionName (the release it came from), or "" if the system will not say. */
+    private fun appVersion(context: Context): String = try {
+        context.packageManager.getPackageInfo(context.packageName, 0).versionName.orEmpty()
+    } catch (e: Exception) {
+        ""
     }
 
     private fun tell(context: Context, link: Link): String {
