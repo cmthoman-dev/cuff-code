@@ -1,10 +1,55 @@
-# PLACEHOLDER: no release signing keys have been made yet.
-#
-# This file lists the public keys that may sign a release: an Ed25519 key and an ML-DSA-65 (post-quantum) key,
-# one "-----BEGIN PUBLIC KEY-----" block each. `node bridge/bridge.js --update` installs a release only when its
-# SHA256SUMS.sig verifies against them, and the Release workflow refuses to run while this file has none.
-#
-# The maintainer makes the keys once, on their own computer (Node.js 24.6.0 or later), and commits the result of:
-#     node scripts/make-release-key.js
-# (docs/SETUP.md, "The signing key (once)"). It prints the two private keys once, for the repository's
-# RELEASE_SIGNING_KEY secret, and never writes them to a file.
+# Cuff Code release signing keys (public halves): an Ed25519 key and an ML-DSA-65 (post-quantum) key.
+# Every release is signed with both. `node bridge/bridge.js --update` installs a release only when its
+# SHA256SUMS.sig verifies against these (the Ed25519 one always, the ML-DSA one too on Node.js 24.6.0 or later).
+# The private keys are in the repository's RELEASE_SIGNING_KEY secret and nowhere else. See docs/SETUP.md, "Releases".
+
+# Ed25519 key f8e84a18fb026548, made 2026-12-06
+-----BEGIN PUBLIC KEY-----
+MCowBQYDK2VwAyEAKHzbl9GeApOaJD6rTFd0CsyhtB6IpjrSOvO5TaUKrSk=
+-----END PUBLIC KEY-----
+
+# ML-DSA-65 key 98e73aa225bbfb2f, made 2026-12-06
+-----BEGIN PUBLIC KEY-----
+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
+IyrWriWC
+-----END PUBLIC KEY-----

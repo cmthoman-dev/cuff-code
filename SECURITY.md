@@ -46,8 +46,8 @@ notes; check that they agree before you trust your first download.
 
 | Key | Id | SHA-256 fingerprint |
 | --- | --- | --- |
-| Ed25519 | not made yet | the maintainer adds it with the keys, before the first release |
-| ML-DSA-65 | not made yet | the maintainer adds it with the keys, before the first release |
+| Ed25519 | `f8e84a18fb026548` | `f8e84a18fb026548e7cc6bf976f61695e75c6efba7df6c88f6d58edd18f1e57b` |
+| ML-DSA-65 | `98e73aa225bbfb2f` | `98e73aa225bbfb2f601f132153dfde4ba2a9a7b534f3b0272cc534397c990b79` |
 
 To check a download by hand, use `scripts/verify-release.js` (one file, no dependencies; fetch it at the release's
 commit and read it) with `--fingerprint` for both keys, or OpenSSL: the commands are in

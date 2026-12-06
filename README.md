@@ -96,8 +96,8 @@ agree before you trust a first download ([how](docs/SETUP.md#verifying-a-downloa
 
 | Key | Id | SHA-256 fingerprint |
 | --- | --- | --- |
-| Ed25519 | not made yet | the maintainer adds it with the keys, before the first release |
-| ML-DSA-65 | not made yet | the maintainer adds it with the keys, before the first release |
+| Ed25519 | `f8e84a18fb026548` | `f8e84a18fb026548e7cc6bf976f61695e75c6efba7df6c88f6d58edd18f1e57b` |
+| ML-DSA-65 | `98e73aa225bbfb2f` | `98e73aa225bbfb2f601f132153dfde4ba2a9a7b534f3b0272cc534397c990b79` |
 
 The installer starts the bridge once. It does not start again after a reboot unless you install the
 `cuff-code` plugin, which starts it with each Claude Code session, or add a logon task
