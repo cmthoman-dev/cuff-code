@@ -29,7 +29,7 @@
 .PARAMETER WhatIf
     Show each step and what it would do; change nothing.
 .PARAMETER Lan
-    Let your phone reach the bridge over your home network (plain HTTP, no TLS: only on a network you trust).
+    Let your phone reach the bridge over your home network (https, with the bridge's own certificate, which the pairing code pins).
 .PARAMETER Dictation
     Also set up dictation on this computer (Python 3.12 environment; several GB).
 .PARAMETER Tts
@@ -199,7 +199,7 @@ if ($missing.Count -eq 0) {
 } else {
     $lines = ($missing.Keys | ForEach-Object { '  ' + $_ + ' = ' + $missing[$_] }) -join "`n"
     $why = "Adds these to $($config.File) (created if it does not exist); nothing already in it is changed:`n$lines"
-    if ($missing.Contains('CUFF_HOST')) { $why += "`nThe bridge then listens on your home network. It speaks plain HTTP (no TLS), so use it only on a network you trust." }
+    if ($missing.Contains('CUFF_HOST')) { $why += "`nThe bridge then listens on your home network. It answers it over https only (its own certificate; the pairing code tells the phone and watch its key), and anyone there with the token can run Claude here, so keep the token private." }
     if (Confirm-Step -Title 'Save settings in config.json' -Why $why) {
         Add-MissingSettings -Config $config -Missing $missing
         Write-Done 'Saved.'
@@ -357,5 +357,5 @@ if ($script:CW.ForYou.Count -gt 0) {
 Write-Host ''
 Write-Host 'Next: install the phone and watch apps (docs\SETUP.md, "Install and pair"), then open the setup page'
 Write-Host '(node bridge\start.js --setup), press Show pairing code, and scan it with the Cuff Code phone app.'
-if ($Lan) { Write-Host 'The bridge speaks plain HTTP: only on a home network you trust. Check it any time with: node bridge\start.js --doctor' }
+if ($Lan) { Write-Host 'The bridge answers your network over https, with a certificate of its own that the pairing code pins. Check it any time with: node bridge\start.js --doctor' }
 Write-Host 'Remove it all later with: uninstall.ps1 (it asks before each step; -WhatIf shows what it would do).'

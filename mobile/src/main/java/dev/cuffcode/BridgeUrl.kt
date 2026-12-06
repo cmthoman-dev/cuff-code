@@ -1,8 +1,8 @@
 package dev.cuffcode
 
 /**
- * What counts as a bridge address, and whether sending a token to it in plain http is safe enough
- * to say nothing. Plain Kotlin, no Android classes, so it can be tested on the PC.
+ * What counts as a bridge address, and as a pairing (an https address with a token and a pin). Plain
+ * Kotlin, no Android classes, so it can be tested on the PC.
  *
  * The watch app and the phone app each carry a copy of this file (they share no code); the two
  * must stay identical, and a test fails when they are not. Change both.
@@ -23,9 +23,6 @@ object BridgeUrl {
         /** What is saved and used: "scheme://host[:port]", with no path. */
         val origin: String get() = "$scheme://$hostPort"
     }
-
-    /** The warning shown beside a plain-http address that leaves the home network. */
-    const val WARNING = "Plain http outside your home network: the token would cross the internet unencrypted. Use https, or a VPN."
 
     /**
      * A bridge address as it is saved: http or https, a host, an optional port, and nothing else (a
@@ -48,45 +45,103 @@ object BridgeUrl {
     }
 
     /**
-     * The warning to show for [text], an address as typed or saved, or null when there is nothing to
-     * say: https, a private address, or something that is not an address. A missing scheme is read as
-     * [defaultScheme], as the watch does.
+     * The address of a pairing, or null when it is not one: an https bridge address (with no user
+     * name, path or query), a token of 8 characters or more, and the pin of the bridge's key
+     * ([BridgeTls.isPin]). Plain http, or a missing pin, is no pairing: the apps would refuse it.
      */
-    fun warningFor(text: String?, defaultScheme: String = "http"): String? {
-        val t = text?.trim().orEmpty()
-        val address = parseRequest(if ("://" in t) t else "$defaultScheme://$t") ?: return null
-        return if (address.scheme == "http" && !isPrivateHost(address.host)) WARNING else null
+    fun pairing(url: String?, token: String?, pin: String?): Address? {
+        val address = parse(url) ?: return null
+        if (address.scheme != "https") return null
+        if (token == null || token.trim().length < 8 || !BridgeTls.isPin(pin?.trim())) return null
+        return address
     }
+
+    /** The scheme of a pairing link. */
+    const val SCHEME = "cuffcode"
 
     /**
-     * Whether [host] is a place only the local network (or this device) reaches: 127/8, 10/8,
-     * 172.16/12, 192.168/16, 169.254/16, and 100.64/10 (VPN and carrier-internal addresses, such as
-     * Tailscale's); IPv6 ::1, fc00::/7 and fe80::/10, and IPv4 addresses written as ::ffff:a.b.c.d;
-     * `localhost`, `*.local`, and a bare machine name that starts with a letter (no one outside resolves one). Anything
-     * else, including a name this cannot place, counts as public.
+     * A pairing link, `cuffcode://pair?url=<https address>&token=<token>&pin=<pin>`, as the bridge's
+     * setup page (and pair.ps1) make it, taken apart and checked ([pairing]). It is the one way the
+     * phone and watch learn a bridge's address, token and pin: only [parse] makes a [Link], so whatever
+     * holds one came from a pairing code.
      */
-    fun isPrivateHost(host: String): Boolean {
-        val h = host.trim().removePrefix("[").removeSuffix("]").lowercase().trimEnd('.')
-        if (h.isEmpty()) return false
-        ipv4(h)?.let { return privateV4(it) }
-        if (':' in h) {
-            val g = ipv6(h) ?: return false
-            if (g.take(5).all { it == 0 } && g[5] == 0xffff) return privateV4(intArrayOf(g[6] shr 8, g[6] and 255, g[7] shr 8, g[7] and 255))
-            if (g.take(7).all { it == 0 } && g[7] == 1) return true
-            return (g[0] and 0xfe00) == 0xfc00 || (g[0] and 0xffc0) == 0xfe80
+    class Link private constructor(val address: Address, val token: String, val pin: String) {
+        /** The bridge's origin, "https://host[:port]". */
+        val url: String get() = address.origin
+
+        /** The link again, as the bridge writes it: what the phone hands on to the watch. */
+        val text: String get() = "$SCHEME://pair?url=${encode(url)}&token=${encode(token)}&pin=${encode(pin)}"
+
+        /** The start of the pin, as the setup page shows it under Checks: to compare before saying yes. */
+        val pinStart: String get() = pin.take(12)
+
+        companion object {
+            /**
+             * The pairing in [text], or null if it is not a pairing link of an https bridge with a token
+             * and a pin. The parts are percent-decoded; a part named twice, or anything a parser could
+             * read two ways (spaces, control characters, a bad escape), makes it no pairing.
+             */
+            fun parse(text: String?): Link? {
+                val query = pairQuery(text) ?: return null
+                val fields = HashMap<String, String>()
+                for (part in query.split('&')) {
+                    if (part.isEmpty()) continue
+                    val eq = part.indexOf('=')
+                    val key = decode(if (eq < 0) part else part.substring(0, eq)) ?: return null
+                    val value = decode(if (eq < 0) "" else part.substring(eq + 1)) ?: return null
+                    if (key in FIELDS && fields.put(key, value) != null) return null
+                }
+                val token = fields["token"].orEmpty().trim()
+                val pin = fields["pin"].orEmpty().trim()
+                val address = pairing(fields["url"], token, pin) ?: return null
+                return Link(address, token, pin)
+            }
+
+            private val FIELDS = setOf("url", "token", "pin")
         }
-        if (h == "localhost" || h.endsWith(".localhost") || h.endsWith(".local")) return true
-        // A bare machine name. Not a number (some systems read 134744072 as 8.8.8.8) or 0x08080808.
-        return '.' !in h && h[0] in 'a'..'z'
     }
 
-    private fun privateV4(q: IntArray): Boolean = when (q[0]) {
-        10, 127 -> true
-        169 -> q[1] == 254
-        172 -> q[1] in 16..31
-        192 -> q[1] == 168
-        100 -> q[1] in 64..127
-        else -> false
+    /** Whether [text] is a cuffcode://pair link at all, whether or not [Link.parse] takes it (an old bridge's has no pin). */
+    fun isPairingLink(text: String?): Boolean = pairQuery(text) != null
+
+    /** The query of a cuffcode://pair link (without a fragment), or null when [text] is not one. */
+    private fun pairQuery(text: String?): String? {
+        val s = text?.trim() ?: return null
+        if (s.any { it.isWhitespace() || it.isISOControl() || it.code > 126 }) return null
+        val start = listOf("$SCHEME://pair?", "$SCHEME://pair/?").firstOrNull { s.startsWith(it, ignoreCase = true) } ?: return null
+        return s.substring(start.length).substringBefore('#')
+    }
+
+    private const val HEX = "0123456789ABCDEF"
+
+    /** Percent-decodes [s] as UTF-8; null for a bad escape or bytes that are not UTF-8. A '+' stays a '+'. */
+    private fun decode(s: String): String? {
+        if ('%' !in s) return s
+        val bytes = java.io.ByteArrayOutputStream()
+        var i = 0
+        while (i < s.length) {
+            if (s[i] == '%') {
+                if (i + 2 >= s.length) return null
+                val hi = HEX.indexOf(s[i + 1].uppercaseChar())
+                val lo = HEX.indexOf(s[i + 2].uppercaseChar())
+                if (hi < 0 || lo < 0) return null
+                bytes.write(hi * 16 + lo)
+                i += 3
+            } else {
+                bytes.write(s[i].code)
+                i++
+            }
+        }
+        return runCatching { Charsets.UTF_8.newDecoder().decode(java.nio.ByteBuffer.wrap(bytes.toByteArray())).toString() }.getOrNull()
+    }
+
+    /** Percent-encodes [s] as encodeURIComponent does for the characters a pairing link holds. */
+    private fun encode(s: String): String = buildString {
+        for (b in s.toByteArray(Charsets.UTF_8)) {
+            val c = b.toInt() and 0xff
+            if (c in 'A'.code..'Z'.code || c in 'a'.code..'z'.code || c in '0'.code..'9'.code || c == '-'.code || c == '_'.code || c == '.'.code || c == '~'.code) append(c.toChar())
+            else append('%').append(HEX[c shr 4]).append(HEX[c and 15])
+        }
     }
 
     private fun parseWith(text: String?, anyPath: Boolean): Address? {

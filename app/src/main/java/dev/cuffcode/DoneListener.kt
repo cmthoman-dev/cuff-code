@@ -81,20 +81,19 @@ class DoneListener : WearableListenerService() {
 
     /**
      * Pairing without adb: the phone app (same app id and signing key, over the Wear OS link only)
-     * sends `{"url": "<bridge address>", "token": "..."}` after you scanned or pasted the code from
-     * the bridge's setup page. Answers `{"ok": true}` once saved, so the phone can say so.
+     * sends `{"link": "cuffcode://pair?url=...&token=...&pin=..."}`, the pairing code you scanned or
+     * pasted from the bridge's setup page, which is parsed here as the phone parsed it
+     * ([BridgeUrl.Link.parse]): an https address, a token and the pin of the bridge's key, or nothing is
+     * saved. Answers `{"ok": true}` once saved, so the phone can say so.
      */
     override fun onRequest(nodeId: String, path: String, data: ByteArray): Task<ByteArray>? {
         if (path != PAIR_PATH) return null
         val pair = runCatching { JSONObject(String(data)) }.getOrNull()
-        val address = BridgeUrl.parse(pair?.optString("url"))
-        val token = pair?.optString("token").orEmpty().trim()
-        val reply = if (address == null || token.length < 8) {
-            JSONObject().put("ok", false).put("error", "That is not a bridge address and token")
+        val link = BridgeUrl.Link.parse(pair?.optString("link"))
+        val reply = if (link == null) {
+            JSONObject().put("ok", false).put("error", "That is not a pairing code of the bridge (it needs its https address, token and pin): update the phone app and scan the code again")
         } else {
-            val settings = Settings(this)
-            settings.url = address.origin
-            settings.token = token
+            Settings(this).pair(link)
             Paired.count++
             android.util.Log.i("CuffCode", "paired with a bridge from the phone")
             JSONObject().put("ok", true)

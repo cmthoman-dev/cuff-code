@@ -8,7 +8,7 @@ const path = require('path');
 const zlib = require('zlib');
 const { spawn, spawnSync } = require('child_process');
 const net = require('net');
-const http = require('http');
+const testHttps = require('./test-https.js'); // the app API is https only, held to the bridge's key
 const pics = require('./pictures.js');
 
 const SID = '11111111-2222-4333-8444-555555555555';
@@ -177,8 +177,9 @@ function wicReadsWebp() {
   return (r.stdout || '').trim() === 'yes';
 }
 const freePort = () => new Promise((resolve) => { const s = net.createServer(); s.listen(0, '127.0.0.1', () => { const p = s.address().port; s.close(() => resolve(p)); }); });
+let STATE_ROOT; // the folder of the bridge the running test started
 const get = (port, url) => new Promise((resolve, reject) => {
-  http.get({ host: '127.0.0.1', port, path: url, headers: { Authorization: 'Bearer ' + TOKEN } }, (res) => {
+  testHttps.get(path.join(STATE_ROOT, 'state'), { host: '127.0.0.1', port, path: url, headers: { Authorization: 'Bearer ' + TOKEN } }, (res) => {
     let t = ''; res.on('data', (d) => { t += d; });
     res.on('end', () => { let json = null; try { json = JSON.parse(t); } catch {} resolve({ status: res.statusCode, json }); });
   }).on('error', reject);
@@ -186,6 +187,7 @@ const get = (port, url) => new Promise((resolve, reject) => {
 
 // A bridge of its own in a folder of its own: [root] holds its state, Claude's config (cfg) and temp folder (tmp).
 async function startBridge(root, env = {}) {
+  STATE_ROOT = root;
   const port = await freePort();
   for (const d of ['cfg/projects/p', 'state', 'desktop', 'tmp']) fs.mkdirSync(path.join(root, d), { recursive: true });
   const own = Object.fromEntries(Object.entries(process.env).filter(([k]) => !/^CUFF_|^CLAUDE_CODE_TMPDIR$/.test(k)));

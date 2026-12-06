@@ -9,7 +9,6 @@ import com.google.android.gms.tasks.Tasks
 import com.google.android.gms.wearable.Wearable
 import org.json.JSONObject
 import java.net.HttpURLConnection
-import java.net.URL
 import java.net.URLEncoder
 import java.util.concurrent.TimeUnit
 import kotlin.concurrent.thread
@@ -150,7 +149,7 @@ object PushLink {
         val prefs = Poll.prefs(context)
         val url = prefs.getString("url", "") + "/api/push?boot=" + URLEncoder.encode(prefs.getString("boot", ""), "UTF-8") +
             "&after=" + prefs.getLong("seq", 0) + "&hold=" + hold
-        val conn = URL(url).openConnection() as HttpURLConnection
+        val conn = Bridge.open(context, url)
         open = conn
         try {
             conn.connectTimeout = 8_000

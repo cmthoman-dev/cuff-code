@@ -20,10 +20,6 @@ androidComponents {
     }
 }
 
-// Optional build-time defaults so you never have to type them on the watch:
-//   ./gradlew assembleDebug -PbridgeUrl=https://... -PbridgeToken=...
-fun prop(name: String) = (project.findProperty(name) as String? ?: "").replace("\\", "\\\\").replace("\"", "\\\"")
-
 android {
     namespace = "dev.cuffcode"
     compileSdk = 37
@@ -35,8 +31,6 @@ android {
         // Both apps take the version from the VERSION file (build.gradle.kts), or -PappVersionName / -PappVersionCode.
         versionCode = rootProject.property("appVersionCode").toString().toInt()
         versionName = rootProject.property("appVersionName").toString()
-        buildConfigField("String", "BRIDGE_URL", "\"${prop("bridgeUrl")}\"")
-        buildConfigField("String", "BRIDGE_TOKEN", "\"${prop("bridgeToken")}\"")
     }
     signingConfigs {
         releaseKeystore?.let { key ->
@@ -61,7 +55,6 @@ android {
     }
     buildFeatures {
         compose = true
-        buildConfig = true
     }
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_25

@@ -5,12 +5,16 @@
 # (USB or wireless debugging; `adb devices` must list them).
 #
 #   .\bridge\pair.ps1                      installs both apps and pairs the watch
-#   .\bridge\pair.ps1 -Url http://10.0.0.5:8477   uses this bridge address instead of the guessed one
-#   .\bridge\pair.ps1 -PairOnly            only sends the address and token to the watch
+#   .\bridge\pair.ps1 -Url https://10.0.0.5:8477  uses this bridge address instead of the guessed one
+#                                          (https only; any route that passes https through to the bridge)
+#   .\bridge\pair.ps1 -PairOnly            only sends the pairing link to the watch
 #
-# The token is read from %USERPROFILE%\.cuffcode\token (the bridge writes it on its first start; the
-# folder and the port follow CUFF_STATE_DIR and CUFF_PORT, as for the bridge)
-# and is not printed or logged here. It is an argument of the last adb command, though, so a program
+# The watch gets the same pairing link the setup page shows (cuffcode://pair?url=...&token=...&pin=...),
+# which it parses as the phone app does: nothing else sets its bridge. The token is read from
+# %USERPROFILE%\.cuffcode\token (the bridge writes it on its first start; the
+# folder and the port follow CUFF_STATE_DIR and CUFF_PORT, as for the bridge), and the pin of the
+# bridge's https key from tls-cert.pem there (by bridge\tls-cert.js, with Node)
+# and is not printed or logged here. It is in an argument of the last adb command, though, so a program
 # that lists processes can read it while that runs, and a PowerShell transcript or command log
 # (if you have one on) would record it: see docs/SETUP.md, "Pair with adb instead".
 
@@ -40,15 +44,25 @@ foreach ($d in $devices) {
     $kind = (& $adb -s $d shell getprop ro.build.characteristics) -join ''
     if ($kind -match 'watch') { if (-not $Watch) { $Watch = $d } } elseif (-not $Phone) { $Phone = $d }
 }
+if ($Url -and $Url -notmatch '^https://[^\s/?#]+/?$') { throw "The watch reaches the bridge over https only: pass -Url https://<address>:$port" }
 if (-not $Watch) { throw 'No watch found in "adb devices". On the watch: Developer options > Wireless debugging, then adb pair / adb connect.' }
 
 if (-not $Url) {
     # The address of this computer on the home network: the adapter that has the default route.
     $route = Get-NetRoute -DestinationPrefix '0.0.0.0/0' -ErrorAction SilentlyContinue | Sort-Object RouteMetric | Select-Object -First 1
     $ip = if ($route) { (Get-NetIPAddress -InterfaceIndex $route.InterfaceIndex -AddressFamily IPv4 | Select-Object -First 1).IPAddress } else { $null }
-    if (-not $ip) { throw "Could not tell this computer's address: pass -Url http://<address>:$port" }
-    $Url = "http://${ip}:$port"
+    if (-not $ip) { throw "Could not tell this computer's address: pass -Url https://<address>:$port" }
+    $Url = "https://${ip}:$port"
 }
+
+# The pin of the bridge's https key, whatever the address: the watch accepts that key and no other.
+# Node works it out, as the bridge does.
+$pin = ''
+$nodeExe = (Get-Command node -ErrorAction SilentlyContinue).Source
+$nodeNoted = Join-Path $state 'node-path'
+if (-not $nodeExe -and (Test-Path $nodeNoted)) { $nodeExe = (Get-Content $nodeNoted -Raw).Trim() }
+if ($nodeExe) { $pin = ((& $nodeExe (Join-Path $PSScriptRoot 'tls-cert.js') --pin $state) -join '').Trim() }
+if (-not $pin) { throw "No pin for the bridge's https key: start the bridge once (it makes the key), and make sure Node is installed." }
 
 $root = Split-Path $PSScriptRoot -Parent
 if (-not $PairOnly) {
@@ -66,5 +80,8 @@ if (-not $PairOnly) {
     & $adb -s $Watch install -r $watchApk
     & $adb -s $Watch shell cmd package compile -m speed -f dev.cuffcode | Out-Null
 }
-& $adb -s $Watch shell am start -n dev.cuffcode/.MainActivity --es url $Url --es token $token | Out-Null
-"The watch now uses the bridge at $Url."
+# The pairing link, as the setup page makes it. adb hands the command to the watch's shell, so the
+# link is in single quotes there (it has & in it).
+$link = 'cuffcode://pair?url=' + [Uri]::EscapeDataString($Url.TrimEnd('/')) + '&token=' + [Uri]::EscapeDataString($token) + '&pin=' + [Uri]::EscapeDataString($pin)
+& $adb -s $Watch shell am start -n dev.cuffcode/.MainActivity --es link "'$link'" | Out-Null
+"Look at the watch: it asks to pair with $Url and shows the start of the key's pin ($($pin.Substring(0, 12))...). Tap Pair if that is your bridge."

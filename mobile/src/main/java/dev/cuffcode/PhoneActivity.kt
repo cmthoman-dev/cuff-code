@@ -159,36 +159,35 @@ class PhoneActivity : Activity() {
     private fun pair(text: String?, confirm: Boolean) {
         val link = Pairing.parse(text)
         if (link == null) {
-            pairStatus.text = "\nThat is not a pairing link. It starts with cuffcode://pair and comes from the bridge's setup page."
+            pairStatus.text = if (Pairing.isOld(text)) {
+                "\nThat code is from a bridge that did not use https yet (no pin in it). Update the bridge, restart it, and scan the new code on its setup page."
+            } else {
+                "\nThat is not a pairing link. It starts with cuffcode://pair and comes from the bridge's setup page."
+            }
+            paste.setText("") // it may hold a token
             return
         }
-        // Where the watch would be pointed, as parsed (not as written in the link), and a warning when
-        // the token would go over plain http beyond the home network.
+        // Where the watch would be pointed, as parsed (not as written in the link).
         val where = link.address.hostPort
-        val warning = BridgeUrl.warningFor(link.url)
         if (confirm) {
             AlertDialog.Builder(this)
                 .setTitle("Pair the watch?")
-                .setMessage(
-                    "The watch will use the bridge at $where. Only continue if you opened this link from your own bridge's setup page." +
-                        (if (warning != null) "\n\n$warning" else ""),
-                )
-                .setPositiveButton("Pair") { _, _ -> send(link, warning) }
+                .setMessage("The watch will use the bridge at $where, with the key whose pin starts ${link.pinStart}… (the bridge's setup page shows it under Checks). Only continue if you opened this link from your own bridge's setup page.")
+                .setPositiveButton("Pair") { _, _ -> send(link) }
                 .setNegativeButton("Cancel") { _, _ -> paste.setText("") } // the link holds the token
                 .setOnCancelListener { paste.setText("") }
                 .show()
         } else {
-            if (warning != null) pairStatus.text = "\n$warning"
-            send(link, warning)
+            send(link)
         }
     }
 
-    private fun send(link: Pairing.Link, warning: String? = null) {
-        pairStatus.text = "\nPairing with ${link.address.hostPort}…" + (if (warning != null) "\n\n$warning" else "")
+    private fun send(link: BridgeUrl.Link) {
+        pairStatus.text = "\nPairing with ${link.address.hostPort}…"
         Thread {
             val result = try { Pairing.run(this, link) } catch (e: Exception) { "Pairing failed: ${e.message ?: e.javaClass.simpleName}" }
             runOnUiThread {
-                pairStatus.text = "\n$result" + (if (warning != null) "\n\n$warning" else "")
+                pairStatus.text = "\n$result"
                 // The link holds the token: don't leave it in the box once it has been used.
                 paste.setText("")
             }

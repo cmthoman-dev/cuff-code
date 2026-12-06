@@ -14,7 +14,6 @@ import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
 import java.net.HttpURLConnection
-import java.net.URL
 import java.net.URLEncoder
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.ExecutionException
@@ -191,7 +190,6 @@ data class Helpers(val sessions: List<Item>, val agents: List<Helper>)
 /** [weekly] is the plan's weekly usage as a percentage of its limit, or -1 when not known. */
 data class Home(val sessions: List<Item>, val projects: List<ClaudeProject>, val quick: Int, val quickId: String, val weekly: Int = -1, val accounts: List<Account> = emptyList(), val sameLogins: List<String> = emptyList())
 
-/** Where the bridge lives. Saved on the watch; build-time values are the defaults. */
 /** The choices for [Settings.voicePause]. */
 val VOICE_PAUSES = listOf(1, 2, 3, 5)
 
@@ -201,20 +199,38 @@ val VOICE_AUTO_SENDS = listOf(0, 5, 8, 10, 15, 20, 30)
 class Settings(context: Context) {
     private val prefs = context.getSharedPreferences("bridge", Context.MODE_PRIVATE)
 
-    var url: String
-        get() = prefs.getString("url", null) ?: BuildConfig.BRIDGE_URL
-        set(value) = prefs.edit().putString("url", value.trim().trimEnd('/')).apply()
+    /*
+     * Where the bridge is: its https address, its token and the pin of its key ([BridgeTls]), set
+     * together by pairing and in no other way: a pairing link, parsed ([BridgeUrl.Link]), that the
+     * phone app sends after scanning the code, or that the adb command the bridge's setup page and
+     * pair.ps1 give carries. Nothing is typed on the watch.
+     */
 
-    /** The token is kept encrypted (see [SecretPrefs]); the build-time default is used when none is saved. */
+    /** The bridge's address, "https://host[:port]"; empty before pairing. */
+    val url: String
+        get() = prefs.getString("url", null).orEmpty()
+
+    /** The pin of the bridge's https key, from the pairing code: requests to the bridge accept that key and no other. */
+    val pin: String
+        get() = prefs.getString("pin", null).orEmpty()
+
+    /** The token is kept encrypted (see [SecretPrefs]). */
     private val secrets = SecretPrefs.of(context, "bridge")
 
-    var token: String
-        get() = secrets.get("token") ?: BuildConfig.BRIDGE_TOKEN
-        set(value) = secrets.put("token", value.trim())
+    val token: String
+        get() = secrets.get("token").orEmpty()
+
+    /**
+     * Pairing: the bridge's https address, token and pin, together, from a parsed pairing link (only
+     * [BridgeUrl.Link.parse] makes one, and it takes nothing but an https address, a token and a pin).
+     */
+    fun pair(link: BridgeUrl.Link) {
+        prefs.edit().putString("url", link.url).putString("pin", link.pin).apply()
+        secrets.put("token", link.token)
+    }
 
     /** Whether a token is set, without opening it: nothing waits for the keystore to find that out. */
-    private fun hasToken(): Boolean =
-        if (prefs.contains("token")) !prefs.getString("token", null).isNullOrEmpty() else BuildConfig.BRIDGE_TOKEN.isNotEmpty()
+    private fun hasToken(): Boolean = !prefs.getString("token", null).isNullOrEmpty()
 
     /** Seconds of quiet that end a sentence in a voice message (see [VOICE_PAUSES]). */
     var voicePause: Int
@@ -295,7 +311,11 @@ class Settings(context: Context) {
         get() = CuffThemes.byId(prefs.getString("theme", null)).id
         set(value) = prefs.edit().putString("theme", CuffThemes.byId(value).id).apply()
 
-    val configured get() = url.isNotEmpty() && hasToken()
+    /** Paired: an https address, the pin of the bridge's key and a token. */
+    val configured get() = BridgeTls.isHttps(url) && BridgeTls.isPin(pin) && hasToken()
+
+    /** Paired before the bridge used https (a plain http address, or no pin): the watch has to be paired again. */
+    val pairedBeforeHttps get() = url.isNotEmpty() && !configured
 }
 
 /** Choices for the two ring update intervals, in seconds. */
@@ -528,7 +548,7 @@ class Api(private val settings: Settings, private val context: Context) {
         fun now() { on = true; runCatching { conn?.disconnect() } }
     }
 
-    private fun base(): String = settings.url.let { if (it.contains("://")) it else (if (settings.viaPhone) "http://" else "https://") + it }
+    private fun base(): String = settings.url
 
     /** The bridge's address as this watch reaches it itself (a dictation streamed straight to it, see [DictationRoute]). */
     fun directBase(): String = base()
@@ -547,7 +567,7 @@ class Api(private val settings: Settings, private val context: Context) {
 
     /** POST /api/sync from the watch itself, held by the bridge until something changed ([hold] seconds at most). */
     suspend fun syncHeld(focus: JSONArray, rest: JSONArray, cut: Cut, hold: Int): JSONObject = withContext(Dispatchers.IO) {
-        val conn = URL(base() + "/api/sync").openConnection() as HttpURLConnection
+        val conn = BridgeTls.open(base() + "/api/sync", settings.pin)
         cut.conn = conn
         try {
             if (cut.on) throw Exception("Dropped")
@@ -571,7 +591,7 @@ class Api(private val settings: Settings, private val context: Context) {
 
     /** Tells the phone what the watch shows; it answers with what already differs and sends the rest as it changes. */
     suspend fun syncPhone(focus: JSONArray, rest: JSONArray): JSONObject = withContext(Dispatchers.IO) {
-        val ask = JSONObject().put("url", base()).put("token", settings.token).put("front", true).put("focus", focus).put("rest", rest).put("every", 45)
+        val ask = JSONObject().put("url", base()).put("token", settings.token).put("pin", settings.pin).put("front", true).put("focus", focus).put("rest", rest).put("every", 45)
         val reply = phone("/cuff-code/sync", ask.toString().toByteArray())
         val code = reply.optInt("code", -1)
         if (code == 0) {
@@ -798,9 +818,8 @@ class Api(private val settings: Settings, private val context: Context) {
         if (!settings.viaPhone) return
         withContext(Dispatchers.IO) {
             runCatching {
-                var base = settings.url
-                if (!base.contains("://")) base = "http://$base"
-                val config = JSONObject().put("url", base).put("token", settings.token).put("minutes", if (settings.notify) settings.poll else 0)
+                val base = settings.url
+                val config = JSONObject().put("url", base).put("token", settings.token).put("pin", settings.pin).put("minutes", if (settings.notify) settings.poll else 0)
                     .put("push", settings.notify && settings.push).toString()
                 // The same setting again within half an hour (the app coming to the front) is not sent:
                 // the phone has it, and each send is a round trip over Bluetooth.
@@ -849,9 +868,8 @@ class Api(private val settings: Settings, private val context: Context) {
         if (!settings.notify || !settings.viaPhone || sentAt == 0L) return
         withContext(Dispatchers.IO) {
             runCatching {
-                var base = settings.url
-                if (!base.contains("://")) base = "http://$base"
-                val wait = JSONObject().put("url", base).put("token", settings.token).put("project", project)
+                val base = settings.url
+                val wait = JSONObject().put("url", base).put("token", settings.token).put("pin", settings.pin).put("project", project)
                     .put("session", session).put("title", title).put("since", sentAt)
                 phone("/cuff-code/notify", wait.toString().toByteArray())
             }
@@ -890,8 +908,9 @@ class Api(private val settings: Settings, private val context: Context) {
     private val store = context.getSharedPreferences("cache", Context.MODE_PRIVATE)
 
     private suspend fun request(path: String, body: JSONObject?): JSONObject = withContext(Dispatchers.IO) {
-        var base = settings.url
-        if (!base.contains("://")) base = (if (settings.viaPhone) "http://" else "https://") + base
+        val base = settings.url
+        // Not paired, or paired before the bridge used https: nothing is asked (it would be refused).
+        if (!settings.configured) throw BridgeTls.NotPaired("Pair the watch again: scan the code on the bridge's setup page with the phone app")
         val (code, text) = when {
             !settings.viaPhone -> direct(base + path, body)
             // The phone couldn't reach the bridge a moment ago and the watch's own Wi-Fi could: stay on that.
@@ -927,7 +946,7 @@ class Api(private val settings: Settings, private val context: Context) {
     private fun onWifi(): Boolean = DictationRoute.onWifi(context)
 
     private fun direct(url: String, body: JSONObject?, connect: Int = 10_000): Pair<Int, String> {
-        val conn = URL(url).openConnection() as HttpURLConnection
+        val conn = BridgeTls.open(url, settings.pin)
         try {
             conn.connectTimeout = connect
             conn.readTimeout = 20_000
@@ -946,7 +965,7 @@ class Api(private val settings: Settings, private val context: Context) {
 
     /** Hands the request to RelayService in the phone app over the Wear Data Layer. */
     private fun viaPhone(url: String, body: JSONObject?): Pair<Int, String> {
-        val request = JSONObject().put("url", url).put("token", settings.token)
+        val request = JSONObject().put("url", url).put("token", settings.token).put("pin", settings.pin)
         if (body != null) request.put("body", body.toString())
         val reply = phone("/cuff-code/http", request.toString().toByteArray())
         if (reply.getInt("code") == 0) throw PhoneCantReach("Phone can't reach the bridge: ${reply.optString("error")}")

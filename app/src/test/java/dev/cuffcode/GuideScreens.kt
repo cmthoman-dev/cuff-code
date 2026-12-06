@@ -1,6 +1,7 @@
 package dev.cuffcode
 
 import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onRoot
@@ -10,8 +11,7 @@ import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipe
 import androidx.test.core.app.ApplicationProvider
 import com.github.takahirom.roborazzi.captureRoboImage
-import java.net.InetAddress
-import java.net.ServerSocket
+import javax.net.ssl.SSLServerSocket
 import kotlin.concurrent.thread
 import org.json.JSONArray
 import org.json.JSONObject
@@ -41,9 +41,9 @@ class GuideScreens {
 
     @Before
     fun pointAtPretendBridge() {
+        // Paired as the phone app pairs it: the pretend bridge's https address, a token and the pin of its key.
         Settings(context).apply {
-            url = "http://127.0.0.1:${server.localPort}"
-            token = "guide"
+            pair(TestBridgeKey.link("https://127.0.0.1:${server.localPort}", "guide-token"))
             viaPhone = false
         }
         CuffThemes.current = CuffThemes.default
@@ -619,8 +619,11 @@ class GuideScreens {
     @Test fun modelCompact() = shot("model-compact", Screen.Home, chat, Screen.Model(PROJECT, "s-rc", "Fix the sync test"), ready = "Opus 5.5 · high", scroll = 20, tap = "Max", after = 2)
     @Test fun archive() = shot("archive", Screen.Home, Screen.Archive(PROJECT, "s-icons", "Swap the app icons for the new set"), ready = "Archive chat?")
     @Test fun setup() {
-        Settings(context).url = "http://192.168.1.20:8477" // an address as it would be at home (this screen asks nothing of it)
+        Settings(context).pair(TestBridgeKey.link("https://192.168.1.20:8477", "guide-token")) // an address as it would be at home (this screen asks nothing of it)
         shot("bridge-setup", Screen.Home, Screen.Display, Screen.Setup, ready = "Bridge setup", nudge = 0.25f)
+        // Nothing to type: the address, token and pin come from pairing only.
+        compose.onNode(hasText("Paired with 192.168.1.20:8477")).assertExists()
+        for (typed in listOf("Bridge URL", "Token", "Not set")) compose.onAllNodes(hasText(typed)).assertCountEquals(0)
     }
     @Test fun helpers() = shot("helpers", Screen.Home, chat, Screen.Model(PROJECT, "s-trail", "Trail map offline mode", helpers = 2), Screen.Helpers(PROJECT, "s-trail", "Trail map offline mode"), ready = "Explore")
     @Test fun folders() = shot("folders", Screen.Home, Screen.Folders, ready = "trailhead-app")
@@ -672,7 +675,8 @@ class GuideScreens {
 
     companion object {
         const val PROJECT = "D--code-trailhead-app"
-        lateinit var server: ServerSocket
+        /** The pretend bridge: https with a key of its own, as the bridge has ([TestBridgeKey]). */
+        lateinit var server: SSLServerSocket
         /** The pretend bridge answers once this is counted down (open unless a test closes it). */
         /** How many requests the pretend bridge has answered (counted from [letAnswersLand]). */
         private val served = java.util.concurrent.atomic.AtomicInteger()
@@ -693,7 +697,7 @@ class GuideScreens {
 
         @BeforeClass @JvmStatic
         fun start() {
-            server = ServerSocket(0, 50, InetAddress.getByName("127.0.0.1"))
+            server = TestBridgeKey.serverSocket()
             thread(isDaemon = true) {
                 while (!server.isClosed) {
                     val socket = try { server.accept() } catch (e: Exception) { break }

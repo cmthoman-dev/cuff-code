@@ -13,6 +13,8 @@ if (require.main === module && ['--update', '--check-update', '--rollback', '--s
   return;
 }
 const http = require('http');
+const https = require('https');
+const tls = require('tls');
 const fs = require('fs');
 const path = require('path');
 const os = require('os');
@@ -34,6 +36,7 @@ const { trustLike: trustLikeIn } = require('./trust.js');
 const { shellPath } = require('./shell-path.js');
 const { loginKey } = require('./login-key.js');
 const listen = require('./listen.js');
+const tlsCert = require('./tls-cert.js');
 const pictureRules = require('./pictures.js');
 const { validEmail, noteText, noteId, cutSummary, installCrashGuard, inside } = require('./safe.js');
 const answerTools = require('./answers.js');
@@ -121,6 +124,28 @@ const CHUNK = 512 * 1024;
 
 fs.mkdirSync(QUICK_DIR, { recursive: true });
 const TOKEN = loadToken();
+
+// https for the phone and watch, whatever way they reach the bridge: its own key and certificate
+// (tls-cert.js), made the first time and kept in the state folder. Every pairing link carries the pin
+// of the key, which the phone and watch accept and nothing else. Without them (the folder can't be
+// written) the phone and watch can't reach the bridge at all: plain http is only for this computer's
+// own tools (localTool, below).
+// A key file that is there but can't be read (busy, locked, access denied) is never replaced: https
+// stays off, and TLS_ERROR says why (the log, and the setup page's Checks).
+let TLS = null;
+let TLS_ERROR = '';
+let TLS_REPLACED = '';
+try {
+  TLS = tlsCert.ensure(STATE_DIR);
+  if (TLS.replaced) {
+    TLS_REPLACED = TLS.replaced;
+    console.error(`[${new Date().toISOString()}] WARNING: ${tlsCert.KEY_FILE} in the state folder held no usable key, so it was renamed to ${TLS.replaced} and a NEW https key was made. EVERY paired phone and watch must pair again: show the pairing code on the setup page and scan it with the phone app.`);
+  } else if (TLS.created) console.log(`[${new Date().toISOString()}] Made this bridge's https key and certificate (${tlsCert.KEY_FILE}, ${tlsCert.CERT_FILE} in the state folder). The pairing code on the setup page carries its pin: a phone paired before this has to scan it again.`);
+  else if (TLS.renewed) console.log(`[${new Date().toISOString()}] Made a new https certificate for the same key: the pin, and paired phones, are unchanged.`);
+} catch (e) {
+  TLS_ERROR = e.code === 'KEY_UNREADABLE' ? 'No https: ' + e.message + '.' : `No https: could not make or read the key and certificate in ${STATE_DIR} (${e.message}). The phone and watch cannot reach the bridge until it can.`;
+  console.error(`[${new Date().toISOString()}] ${TLS_ERROR}`);
+}
 
 function defaultDesktopDir() {
   if (process.platform === 'win32') return path.join(process.env.APPDATA || path.join(os.homedir(), 'AppData', 'Roaming'), 'Claude');
@@ -5063,6 +5088,9 @@ async function setupState() {
   for (const list of Object.values(os.networkInterfaces())) for (const n of list || []) if (n.family === 'IPv4' && !n.internal) ips.push(n.address);
   return {
     version: BRIDGE_VERSION, host: HOST, port: PORT, ips, platform: process.platform, node: process.version,
+    tls: TLS ? { pin: TLS.pin, until: TLS.notAfter, groups: TLS_GROUPS, replaced: TLS_REPLACED } : null,
+    tlsError: TLS_ERROR,
+    plainRefused: plainRefused.at ? { at: plainRefused.at, from: plainRefused.from, what: plainRefused.what, remoteAt: plainRefused.remoteAt } : null,
     cpus: { host: cpuInfo('host'), wsl: cpuInfo('wsl') },
     settings: SETUP_KEYS.map(([key, def, help, extra]) => ({ key, def, help, label: (extra || {}).label || '', cpus: (extra || {}).cpus || '', value: cfg[key] === undefined ? '' : String(cfg[key]), env: key !== 'node' && process.env[key] !== undefined && cfg[key] === undefined })),
     accounts: rows,
@@ -5071,22 +5099,31 @@ async function setupState() {
     desktop: fs.existsSync(DESKTOP_SESSIONS),
   };
 }
-// What pairs the watch without adb: a link that holds the bridge's address and token. The phone app
-// takes it (scanned from the QR code, pasted, or opened) and passes it on to the watch over the
-// Wear OS link. It is as secret as the token itself: only this page, on this computer, shows it.
-function pairingLink(url) {
-  return 'cuffcode://pair?url=' + encodeURIComponent(url) + '&token=' + encodeURIComponent(TOKEN);
+// What pairs the watch: a link that holds the bridge's address, token and the pin of its https key,
+// whatever the address (this computer's own, or one that reaches it another way: the route is the
+// user's, and the key is checked on every one). The phone app takes it (scanned from the QR code,
+// pasted, or opened) and passes it on to the watch over the Wear OS link. It is as secret as the token
+// itself: only this page, on this computer, shows it.
+function pairingLink(url, pin) {
+  return 'cuffcode://pair?url=' + encodeURIComponent(url) + '&token=' + encodeURIComponent(TOKEN) + '&pin=' + encodeURIComponent(pin);
 }
 function setupPairing(req) {
   const ips = [];
   for (const list of Object.values(os.networkInterfaces())) for (const n of list || []) if (n.family === 'IPv4' && !n.internal) ips.push(n.address);
   const given = new URL(req.url, 'http://x').searchParams.get('url') || '';
-  const url = (given || 'http://' + (ips[0] || 'THIS-COMPUTER') + ':' + PORT).trim().replace(/\/+$/, '');
-  if (!/^https?:\/\/[^\s/?#]+$/i.test(url)) throw httpError(400, 'The address should look like http://192.168.1.20:' + PORT);
-  const link = pairingLink(url);
+  const url = (given || 'https://' + (ips[0] || 'THIS-COMPUTER') + ':' + PORT).trim().replace(/\/+$/, '');
+  // The phone and watch take https and nothing else: a code for a plain http address would not work.
+  if (/^http:\/\//i.test(url)) throw httpError(400, 'The phone and watch reach the bridge over https only: use https://' + url.slice(7));
+  if (!/^https:\/\/[^\s/?#]+$/i.test(url)) throw httpError(400, 'The address should look like https://192.168.1.20:' + PORT);
+  if (!TLS) throw httpError(503, 'The bridge has no https key yet (see its log): the phone and watch cannot reach it');
+  const pin = TLS.pin;
+  const link = pairingLink(url, pin);
   return {
-    url, link, svg: qrSvg(link),
-    adb: 'adb shell am start -n dev.cuffcode/.MainActivity --es url "' + url + '" --es token "' + TOKEN + '"',
+    url, link, pin, svg: qrSvg(link),
+    // The watch takes the same pairing link, parsed as the phone app parses it; nothing else sets its
+    // bridge. adb hands the command to the watch's shell, where the link's & signs need the single
+    // quotes; the double quotes around them keep those through the computer's own shell.
+    adb: 'adb shell am start -n dev.cuffcode/.MainActivity --es link "\'' + link + '\'"',
   };
 }
 async function setupRoute(req, key) {
@@ -5544,12 +5581,28 @@ async function syncWait(req, body) {
   }
 }
 
+// What this computer's own tools ask for, the one thing plain http is for (and only from this computer:
+// plainAllowed): the setup page (start.js, the tray icon), the hook's "are you the bridge?" and its
+// permission question (hooks/permission-request.js), and doctor.js's identity check. The app API (all
+// the phone and watch use) is https only, from anywhere: a request for it over plain http, even from
+// this computer (a tunnel or proxy pointed at http://localhost), gets 426 and is never read.
+function localTool(method, at) {
+  return at === '/setup' || at.startsWith('/setup/') || (method === 'GET' && at === '/api/identity') || (method === 'POST' && at === '/api/permission/ask');
+}
+
 // One handler for every listener (see listen.js: a specific network address as the host adds 127.0.0.1).
 const requestHandler = async (req, res) => {
   let status = 200;
   let payload;
   try {
     const at = new URL(req.url, 'http://x').pathname;
+    if (!req.socket.encrypted && !localTool(req.method, at)) {
+      noteRefused(req.socket.remoteAddress, 'the app API over plain http');
+      status = 426;
+      res.setHeader('Upgrade', 'TLS/1.2, HTTP/1.1');
+      res.setHeader('Connection', 'close');
+      throw httpError(426, PLAIN_REFUSED);
+    }
     if (at === '/setup' || at.startsWith('/setup/')) {
       if (!setupLocal(req)) throw httpError(403, 'Open the setup page on the bridge computer itself, from the tray icon or with: node bridge/start.js --setup');
       // The link from the tray icon (or start.js --setup) carries the key once: it is traded for the
@@ -5604,6 +5657,7 @@ const requestHandler = async (req, res) => {
   } catch (e) {
     status = e.status || 500;
     payload = { error: e.status ? e.message : 'Bridge error' };
+    if (status === 426) payload.https = true;
     if (!e.status) console.error(e);
   }
   let data = JSON.stringify(payload);
@@ -5620,20 +5674,71 @@ const requestHandler = async (req, res) => {
   res.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8', 'Content-Length': Buffer.byteLength(data) });
   res.end(data);
 };
-const server = http.createServer(requestHandler);
+// Both protocols on the one port (listen.js): https for anyone, with the bridge's own certificate;
+// plain http only from this computer, and there only for its own tools (localTool). Nothing else
+// changes for a request: the same handler and the same token check.
+const TLS_GROUPS = listen.tlsGroups((groups) => { try { tls.createSecureContext({ ecdhCurve: groups }); return true; } catch { return false; } });
+const plainServer = http.createServer(requestHandler);
+// Session tickets (Node's default) let a phone that comes back resume without the full handshake.
+// A handshake gets HANDSHAKE_MS (10 s, not Node's 120): a phone on a slow network completes it in well under that.
+const tlsOptions = () => ({ key: TLS.key, cert: TLS.cert, minVersion: 'TLSv1.2', ecdhCurve: TLS_GROUPS });
+const secureServer = TLS ? https.createServer({ ...tlsOptions(), handshakeTimeout: listen.HANDSHAKE_MS }, requestHandler) : null;
+// The certificate is renewed (same key, same pin) at each start, and checked once a day while the
+// bridge runs: a bridge that runs for years keeps a certificate in date.
+if (secureServer) {
+  setInterval(() => {
+    try {
+      const r = tlsCert.renewCert(STATE_DIR, TLS.key);
+      if (!r.renewed) return;
+      TLS.cert = r.cert;
+      TLS.notAfter = r.notAfter;
+      secureServer.setSecureContext(tlsOptions());
+      console.log(`[${new Date().toISOString()}] Made a new https certificate for the same key: the pin, and paired phones, are unchanged.`);
+    } catch (e) { console.error(`[${new Date().toISOString()}] Could not renew the https certificate: ${e.message}`); }
+  }, 24 * 60 * 60 * 1000).unref();
+}
+// The phone and watch ask every few seconds while Claude works. A connection kept open between those
+// requests saves a TCP and TLS handshake each time (Node's default closes it after 5 seconds idle).
+if (secureServer) secureServer.keepAliveTimeout = 65_000;
+const PLAIN_REFUSED = 'The bridge uses https now: pair the watch again (scan the code on the bridge\'s setup page with the phone app).';
+// The last refusal, for the setup page; [remoteAt] is when one last came from another machine (an
+// app from before https, which sent its token in plain http with it: the setup page says to change
+// the token). Each address is logged at most once every ten minutes, and the log of that is pruned.
+const plainRefused = { at: 0, from: '', what: '', remoteAt: 0, log: listen.refusalLog() };
+function noteRefused(address, what) {
+  const from = String(address || '').replace(/^::ffff:/, '');
+  const now = Date.now();
+  plainRefused.at = now;
+  plainRefused.from = from;
+  plainRefused.what = what;
+  if (!listen.isLoopbackAddress(address)) plainRefused.remoteAt = now;
+  if (plainRefused.log.shouldLog(from, now)) {
+    console.log(`[${new Date(now).toISOString()}] Refused ${what} from ${from}: the phone and watch use https, held to this bridge's key. Pair the watch again (setup page, Pair the watch)` + (listen.isLoopbackAddress(address) ? '; a tunnel or proxy on this computer must pass https through to the bridge, not send it plain http.' : '. An app from before https sends its token in plain http with that request: once the apps are updated, change the token (delete the token file in the state folder, restart the bridge) and pair again.'));
+  }
+}
+// Plain http from another machine: answered without reading a byte of the request.
+function refusePlain(socket) {
+  noteRefused(socket.remoteAddress, 'plain http');
+  const body = JSON.stringify({ error: PLAIN_REFUSED, https: true });
+  // Answered and closed within a fixed time, whatever the client keeps sending (listen.refuse).
+  listen.refuse(socket, 'HTTP/1.1 426 Upgrade Required\r\nUpgrade: TLS/1.2, HTTP/1.1\r\nConnection: close\r\nContent-Type: application/json; charset=utf-8\r\nContent-Length: ' + Buffer.byteLength(body) + '\r\n\r\n' + body);
+}
+const plainAllowed = (socket) => listen.isLoopbackAddress(socket.remoteAddress);
+const listener = () => listen.sniffing({ plain: plainServer, secure: secureServer, plainAllowed, refusePlain });
+const server = listener();
 
 // The setup page, the permission hook, the tray icon and start.js use 127.0.0.1: when the host is one
 // specific network address, the bridge listens there too. If that fails the bridge carries on with the
 // network listener (the phone and watch still work) and says what is missing.
 let loopbackServer = null;
 if (listen.needsLoopbackListener(HOST)) {
-  loopbackServer = http.createServer(requestHandler);
+  loopbackServer = listener();
   loopbackServer.on('error', (e) => console.log(`[${new Date().toISOString()}] Could not also listen on 127.0.0.1:${PORT} (${e.code || e.message}): the setup page, the permission hook and the tray icon will not reach the bridge`));
-  loopbackServer.listen(PORT, '127.0.0.1', () => console.log(`Also listening on http://127.0.0.1:${PORT} (for this computer's setup page, hook and tray icon)`));
+  loopbackServer.listen(PORT, '127.0.0.1', () => console.log(`Also listening on 127.0.0.1:${PORT} (for this computer's setup page, hook and tray icon)`));
 }
 
 server.listen(PORT, HOST, () => {
-  console.log(`Cuff Code bridge ${BRIDGE_VERSION} listening on http://${HOST}:${PORT}`);
+  console.log(`Cuff Code bridge ${BRIDGE_VERSION} listening on ${HOST}:${PORT}: ` + (TLS ? 'https for the phone and watch' : 'no https (see above), so not for the phone and watch') + ', plain http for this computer\'s own tools');
   console.log(`Setup page (on this computer): double-click the tray icon, or run: node bridge/start.js --setup`);
   // For the plugin's hooks (hooks/run-node.sh): the Node to run them with when a session's PATH has none.
   try { fs.writeFileSync(path.join(STATE_DIR, 'node-path'), process.execPath.replace(/\\/g, '/') + '\n'); } catch {}

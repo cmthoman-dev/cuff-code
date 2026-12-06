@@ -4,7 +4,7 @@
 const test = require('node:test');
 const assert = require('node:assert');
 const fs = require('fs');
-const http = require('http');
+const testHttps = require('./test-https.js'); // the app API is https only, held to the bridge's key
 const net = require('net');
 const os = require('os');
 const path = require('path');
@@ -97,7 +97,7 @@ test('a running bridge reports its version on /api/settings (with the token) and
   for (let i = 0; i < 150 && !out.includes('listening'); i++) await new Promise((r) => setTimeout(r, 100));
   assert.ok(out.includes('Cuff Code bridge ' + VERSION + ' listening'), out);
   const get = (auth) => new Promise((resolve, reject) => {
-    http.get({ host: '127.0.0.1', port, path: '/api/settings', headers: auth ? { Authorization: 'Bearer 1234567890123456' } : {} }, (res) => {
+    testHttps.get(path.join(root, 'state'), { host: '127.0.0.1', port, path: '/api/settings', headers: auth ? { Authorization: 'Bearer 1234567890123456' } : {} }, (res) => {
       let body = '';
       res.on('data', (d) => { body += d; });
       res.on('end', () => resolve({ status: res.statusCode, body }));
@@ -134,7 +134,7 @@ test('a copy from a release bundle (no .git) says channel "release"', async (t) 
   proc.stderr.on('data', (d) => { out += d; });
   for (let i = 0; i < 150 && !out.includes('listening'); i++) await new Promise((r) => setTimeout(r, 100));
   const body = await new Promise((resolve, reject) => {
-    http.get({ host: '127.0.0.1', port, path: '/api/settings', headers: { Authorization: 'Bearer 1234567890123456' } }, (res) => {
+    testHttps.get(path.join(root, 'state'), { host: '127.0.0.1', port, path: '/api/settings', headers: { Authorization: 'Bearer 1234567890123456' } }, (res) => {
       let b = '';
       res.on('data', (d) => { b += d; });
       res.on('end', () => resolve(b));
