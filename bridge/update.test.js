@@ -103,7 +103,7 @@ async function releaseServer(t, rels, latest) {
     const body = m[2] === 'SHA256SUMS' ? Buffer.from(sums)
       : m[2] === 'SHA256SUMS.sig' ? Buffer.from(rel.sig !== undefined ? rel.sig : sign(rel.signedSums !== undefined ? rel.signedSums : sums, rel.signWith))
         : rel.bundle;
-    res.writeHead(200, { 'Content-Length': body.length });
+    res.writeHead(200, { 'Content-Type': 'application/octet-stream', 'X-Content-Type-Options': 'nosniff', 'Content-Length': body.length });
     res.end(body);
   });
   await new Promise((r) => cdn.listen(0, '127.0.0.1', r));
@@ -717,7 +717,9 @@ test('--switch-to-releases moves a git checkout over: installs, restarts on the 
   assert.ok(releases.isSwitched(root, checkout));
   assert.strictEqual(releases.installedBridge(path.join(checkout, 'bridge'), { env: { CUFF_INSTALL_DIR: root } }).version, '2.1.0');
   assert.ok(fs.existsSync(path.join(root, 'start.ps1')));
-  assert.match(r.out, /No logon task|does not start/);
+  // The logon task is a Windows thing: elsewhere nothing is looked at, and nothing is said.
+  if (process.platform === 'win32') assert.match(r.out, /No logon task|does not start/);
+  else assert.doesNotMatch(r.out, /logon task/);
   assert.match(r.out, /claude plugin marketplace add cmthoman-dev\/cuff-code/);
   // And bridge.js --update in that checkout now updates the release instead of saying "git pull".
   const again = await run(t, server, root, [], { ...home.env, ...byDefault }, { bridgeDir: path.join(checkout, 'bridge') });

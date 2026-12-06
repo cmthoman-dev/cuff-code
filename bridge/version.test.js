@@ -30,7 +30,8 @@ test('the VERSION file is a version, and the plugin, the bridge and the release 
   assert.strictEqual(bridgeVersion(__dirname), VERSION);
   assert.strictEqual(readVersion(ROOT), VERSION);
   const check = path.join(ROOT, 'scripts', 'check-version.js');
-  assert.match(execFileSync(process.execPath, [check, '--tag', 'v' + VERSION], { encoding: 'utf8' }), new RegExp('Version ' + VERSION.replace(/\./g, '\\.')));
+  const said = execFileSync(process.execPath, [check, '--tag', 'v' + VERSION], { encoding: 'utf8' });
+  assert.ok(said.includes('Version ' + VERSION), said);
   const [major, minor, patch] = parse(VERSION);
   assert.strictEqual(execFileSync(process.execPath, [check, '--print'], { encoding: 'utf8' }).trim(), 'versionName=' + VERSION + '\nversionCode=' + (major * 10000 + minor * 100 + patch));
 });
@@ -94,7 +95,7 @@ test('a running bridge reports its version on /api/settings (with the token) and
   proc.stdout.on('data', (d) => { out += d; });
   proc.stderr.on('data', (d) => { out += d; });
   for (let i = 0; i < 150 && !out.includes('listening'); i++) await new Promise((r) => setTimeout(r, 100));
-  assert.match(out, new RegExp('Cuff Code bridge ' + VERSION.replace(/\./g, '\\.') + ' listening'));
+  assert.ok(out.includes('Cuff Code bridge ' + VERSION + ' listening'), out);
   const get = (auth) => new Promise((resolve, reject) => {
     http.get({ host: '127.0.0.1', port, path: '/api/settings', headers: auth ? { Authorization: 'Bearer 1234567890123456' } : {} }, (res) => {
       let body = '';
