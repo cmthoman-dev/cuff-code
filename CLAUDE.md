@@ -30,6 +30,23 @@ set up: [README.md](README.md), [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md),
   and update the guide's text to match.
 - A behaviour change goes with a test that fails without it, and with the docs that describe it.
 
+## Testing before it reaches a device
+
+Cuff Code is released and open source: changes reach other people's watches, so test as much as
+possible before anything is installed anywhere.
+
+- **In code first.** Bridge behaviour in `node --test bridge/`, app logic in unit tests, screens in
+  Robolectric/Roborazzi screen tests against the pretend bridge with made-up chats.
+- **Then on an emulated watch, not the maintainer's watch.** Run the app on a Wear OS emulator (an
+  Android Virtual Device with a Wear OS system image, round screen) and drive it with the developer
+  tools: `adb` (install, `am start`, `input`, `screencap`, `logcat`) against the emulator. Pair it with a
+  test bridge (its own port and `CUFF_STATE_DIR`), never the real one. Only install on a real watch when
+  asked.
+- **Layout changes: show the renders before applying them.** When a change alters how a watch or phone
+  screen looks, render the new screens first (Roborazzi records, or emulator screenshots) and show them
+  to the maintainer, ideally beside the current ones, and get a go-ahead before the change goes into a
+  branch or pull request. Then redraw the guide's pictures as above.
+
 ## Restarting things
 
 The bridge and Claude Code's background service are separate, and a session may be running inside
