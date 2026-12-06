@@ -78,11 +78,28 @@ const handBack = (sid, agent) => ({
   promptSource: 'system', turnOrigin: 'peer',
 });
 // The notice of a helper that reported but stopped with background work of its own still running.
-const waitingNotice = (sid, agent) => ({
+// [turn]: Claude Code gave it a turn (turnOrigin); mostly it only records it (queueTranscriptOnly).
+const waitingNotice = (sid, agent, turn = true) => ({
   ...base(sid), type: 'user',
   message: { role: 'user', content: `<task-notification>\n<task-id>${agent}</task-id>\n<status>completed</status>\n<summary>Agent "Helper" is waiting on its own background work</summary>\n<note>This agent stopped with background work of its own still running. It may resume on its own when that work completes or reports.</note>\n</task-notification>` },
   origin: { kind: 'task-notification', producer: 'session-task' },
+  promptSource: 'system', resultEndsInWaitingNote: true,
+  ...(turn ? { turnOrigin: 'task_notification' } : { queueTranscriptOnly: true, queueSkipAttachments: true }),
+});
+// A helper's notice that it has finished, which starts a turn.
+const notice = (sid, agent) => ({
+  ...base(sid), type: 'user',
+  message: { role: 'user', content: `<task-notification>\n<task-id>${agent}</task-id>\n<status>completed</status>\n<summary>Agent "Helper" finished</summary>\n</task-notification>` },
+  origin: { kind: 'task-notification', producer: 'session-task' },
   promptSource: 'system', turnOrigin: 'task_notification',
+});
+const enqueue = (sid, content = '<task-notification>…') => ({ type: 'queue-operation', operation: 'enqueue', sessionId: sid, content });
+const dequeue = (sid) => ({ type: 'queue-operation', operation: 'dequeue', sessionId: sid });
+const toolCall = (sid) => ({ ...base(sid), type: 'assistant', message: { role: 'assistant', model: 'claude-opus-5-5', content: [{ type: 'tool_use', id: 'toolu_x' + (++seq), name: 'Bash', input: { command: 'make' } }], stop_reason: 'tool_use' } });
+const interrupted = (sid) => ({ ...base(sid), type: 'user', message: { role: 'user', content: [{ type: 'text', text: '[Request interrupted by user for tool use]' }] } });
+const apiError = (sid) => ({
+  ...base(sid), type: 'assistant', isApiErrorMessage: true,
+  message: { role: 'assistant', model: '<synthetic>', content: [{ type: 'text', text: 'API Error: 529 Overloaded' }], stop_reason: 'stop_sequence' },
 });
 
 // A scenario's transcript: its entries a second and a half apart, the last AGO ago (or [ago]).
@@ -156,11 +173,35 @@ test.before(async () => {
   // 10. Just answered, but the entry that closes the turn is not written yet: working for a while still.
   //     Only the service's word makes it working, so it also tells when the bridge has looked.
   transcript('answer-not-closed', (s) => [human(s, 'Start a helper.'), ...launch(s, 'agA', 'Docs'), reply(s, 'Started.')], 0, 0);
-  // 11. The turn closed, but a notice was queued after it, to start the next turn: working.
-  transcript('queued-after', (s) => [human(s, 'Start a helper.'), ...launch(s, 'agA', 'Docs'), reply(s, 'Started.'), turnEnded(s),
-    { type: 'queue-operation', operation: 'enqueue', sessionId: s, content: '<task-notification>\n<task-id>bx1</task-id>\n<status>completed</status>\n</task-notification>' }], 0, 0);
+  // 11. A hand-back turn closed, but a notice was taken from the queue while its reply was being
+  //     written (so before turn_duration in the file), and the notice's own entry, the start of the
+  //     next turn, is not written yet: working.
+  transcript('queued-after', (s) => [human(s, 'Start two helpers.'), ...launch(s, 'agA', 'One'), ...launch(s, 'agB', 'Two'), reply(s, 'Started.'), turnEnded(s),
+    enqueue(s, '<agent-message from="agA">…'), dequeue(s), handBack(s, 'agA'), enqueue(s), dequeue(s), reply(s, 'One is done.'), turnEnded(s)], 0, 0);
   // 12. A helper at work and the turn over, and you send a message: it goes in as a new turn.
   transcript('send-while-helper', (s) => [human(s, 'Start a helper.'), ...launch(s, 'agA', 'Docs'), reply(s, 'Started.'), turnEnded(s)]);
+  // 13. A notice started a turn a minute ago, and Claude is still writing its first reply (nothing
+  //     after the notice yet): working, though nothing has been said for a while.
+  transcript('notice-turn', (s) => [human(s, 'Start a helper.'), ...launch(s, 'agA', 'Docs'), reply(s, 'Started.'), turnEnded(s),
+    enqueue(s), dequeue(s), notice(s, 'agA')], 60_000, 60_000);
+  // 14. The same in a transcript of an older Claude Code, which writes no turn_duration entries: over
+  //     once quiet for a while, as before.
+  transcript('notice-turn-old', (s) => [human(s, 'Start a helper.'), ...launch(s, 'agA', 'Docs'), reply(s, 'Started.'), notice(s, 'agA')], 60_000, 60_000);
+  // 15. Stopped (Esc) a moment ago, with a helper still at work: no turn_duration entry follows a
+  //     stop, and it is over at once.
+  transcript('interrupted', (s) => [human(s, 'Start a helper.'), ...launch(s, 'agA', 'Docs'), reply(s, 'Started.'), turnEnded(s),
+    human(s, 'Build it.'), toolCall(s), interrupted(s)], 0, 0);
+  // 16. An error from the API a moment ago, with a helper still at work: over at once.
+  transcript('api-error', (s) => [human(s, 'Start a helper.'), ...launch(s, 'agA', 'Docs'), reply(s, 'Started.'), turnEnded(s),
+    human(s, 'Build it.'), apiError(s)], 0, 0);
+  // 17. A helper's interim notice ("waiting on its own background work") a moment ago, which Claude
+  //     Code only records: no turn, so not working, and a message sent now goes in as a new turn.
+  transcript('waiting-now', (s) => [human(s, 'Start a helper.'), ...launch(s, 'agA', 'Docs'), reply(s, 'Started.'), turnEnded(s),
+    enqueue(s), dequeue(s), waitingNotice(s, 'agA', false)], 0, 0);
+  // 18. At work on your message (busy, an open turn), when you change its model and effort.
+  transcript('model-busy', (s) => [human(s, 'Hello.'), reply(s, 'Hi.'), turnEnded(s), human(s, 'Do the thing.'), toolCall(s)]);
+  // 19. Another chat, sent messages to make the bridge look at the service again.
+  transcript('poke', (s) => [human(s, 'Hello.'), reply(s, 'Hi.'), turnEnded(s)]);
 
   const saved = {};
   const agents = [];
@@ -276,4 +317,54 @@ test('a message sent while a helper works and the turn is over goes in as a new 
   const line = log.split('\n').find((l) => l.includes(sid + ' message'));
   assert.ok(line, 'the bridge says how the message went in');
   assert.match(line, /message sent \(background session/);
+});
+
+test('a turn a notice started, its first reply still being written a minute on: working', async () => {
+  assert.strictEqual(await busy('notice-turn'), true);
+});
+
+test('the same in a transcript with no turn_duration entries (an older Claude Code): over once quiet', async () => {
+  assert.strictEqual(await busy('notice-turn-old'), false);
+});
+
+test('stopped a moment ago while a helper works: not working at once', async () => {
+  assert.strictEqual(await busy('interrupted'), false);
+});
+
+test('an API error a moment ago while a helper works: not working at once', async () => {
+  assert.strictEqual(await busy('api-error'), false);
+});
+
+test("a helper's interim notice a moment ago, only recorded: not working, and a message then is a new turn", async () => {
+  const sid = sessions['waiting-now'];
+  assert.strictEqual(await busy('waiting-now'), false);
+  const r = await post('/api/send', { project: PROJECT, session: sid, text: 'Anything else?' });
+  assert.strictEqual(r.session, sid);
+  const line = log.split('\n').find((l) => l.includes(sid + ' message'));
+  assert.ok(line, 'the bridge says how the message went in');
+  assert.match(line, /message sent \(background session/);
+});
+
+test('a model or effort change while the session works waits until it is idle, and the watch is told', async () => {
+  const sid = sessions['model-busy'];
+  const savedSig = () => JSON.parse(fs.readFileSync(path.join(root, 'state', 'rc.json'), 'utf8'))[sid].sig;
+  assert.strictEqual(await busy('model-busy'), true);
+  const m = await post('/api/model', { project: PROJECT, session: sid, model: 'claude-opus-5-5', effort: 'high' });
+  assert.strictEqual(m.effort, 'high');
+  assert.match(m.problem, /Takes effect once/, 'the watch says the change is still to come');
+  // A message meanwhile goes into the session as it runs, which keeps its old options.
+  await post('/api/send', { project: PROJECT, session: sid, text: 'And this.' });
+  assert.strictEqual(savedSig(), 'claude-opus-5-5|medium', 'the session still runs with what it was started with');
+  assert.ok(!log.includes(sid + ' model or effort changed'), 'not started over while at work');
+  // The service says it is idle: started over with the new options.
+  const agentsFile = path.join(root, 'agents.json');
+  const agents = JSON.parse(fs.readFileSync(agentsFile, 'utf8'));
+  for (const a of agents) if (a.sessionId === sid) a.status = 'idle';
+  fs.writeFileSync(agentsFile, JSON.stringify(agents));
+  const until = Date.now() + 20_000;
+  while (!log.includes(sid + ' model or effort changed')) {
+    if (Date.now() > until) assert.fail('the change was never made');
+    await post('/api/send', { project: PROJECT, session: sessions.poke, text: 'Hello again.' }).catch(() => {}); // the bridge looks at the service
+    await new Promise((r) => setTimeout(r, 500));
+  }
 });

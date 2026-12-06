@@ -13,7 +13,7 @@ const { StringDecoder } = require('string_decoder');
 const net = require('net');
 const { qrSvg } = require('./qr.js');
 const { tasksOf } = require('./tasks.js');
-const { staleBusy, turnClosed } = require('./background.js');
+const { staleBusy, turnMarks, noTurn } = require('./background.js');
 const { WATCH_MARK, WATCH_ACK, CARD_NOTE, unmark, chatLine, directLines } = require('./chat-lines.js');
 const { DecisionBook, answerText } = require('./decisions.js');
 const { pickRecent, needsOf, permissionRows, WINDOW_MS } = require('./recent.js');
@@ -1626,7 +1626,9 @@ const OTHER = 'other';
 
 // When the transcript last had a message (yours, Claude's, a tool's). The file itself changes
 // long after a thread goes quiet: the app keeps appending its own bookkeeping (data-flow records,
-// queue entries) to it, which would date an idle thread, and its project, "just now".
+// queue entries) to it, which would date an idle thread, and its project, "just now". A notice that
+// starts no turn (one only recorded, or a helper's "waiting on its own background work") is not a
+// message either: nothing answers it.
 const saidCache = new Map(); // transcript -> { size, at }
 function lastSaid(file, st) {
   const hit = saidCache.get(file);
@@ -1647,7 +1649,7 @@ function lastSaid(file, st) {
         if (!line.includes('"type":"user"') && !line.includes('"type":"assistant"')) continue;
         try {
           const o = JSON.parse(line);
-          if ((o.type === 'user' || o.type === 'assistant') && o.timestamp) at = Date.parse(o.timestamp) || 0;
+          if ((o.type === 'user' || o.type === 'assistant') && o.timestamp && !noTurn(o)) at = Date.parse(o.timestamp) || 0;
         } catch {}
       }
       if (start === 0) break;
@@ -3244,6 +3246,9 @@ function modelInfo(project, session) {
     }
   }
   let problem = waiting || !asked ? '' : asked.problem || '';
+  // A background session at work (its turn, or a helper agent it started) is started over with the
+  // new model or effort once it is idle: not yet in effect.
+  if (!live && !problem && rcSigPending(session)) problem = 'Takes effect once Claude and its helpers are done: the chat restarts with it then.';
   if (asked && !waiting && !asked.problem) modelSwitched.set(session, Date.now());
   if (asked && !waiting && (!asked.problem || Date.now() - asked.at > 10 * 60_000)) modelRequests.delete(session);
   // What the app shows can be wrong (it has shown one model while replies came from another): the
@@ -3774,6 +3779,7 @@ const rcLive = new Map(); // session id -> its entry of `claude agents --json`: 
 const rcStale = new Map(); // session id -> a stopped one the service still lists
 const rcOpen = new Set(); // session ids an interactive session (a terminal, the app) has open
 const rcRuns = new Map(); // session id -> { turn, sawBusy, sentAt, stopped, … }: working or not
+const rcSigWaiting = new Set(); // sessions with a change of model or effort still to make
 let rcAt = 0;
 let rcPending = null;
 let rcSentAt = 0;
@@ -3886,27 +3892,41 @@ function rcTurnEnd(run, failed) {
 // back for it: the watch reads a reply aloud once the chat stops working, and a message sent
 // meanwhile goes in as a new turn, not as one queued mid-turn. A new turn (your message, a
 // hand-back, a notice) writes to the transcript and starts one again.
+// A turn Claude Code starts by itself (a notice, a hand-back) is open until it ends (its own
+// turn_duration entry, a stop or an API error) in a transcript that has had turn_duration entries:
+// the command line's sessions, which background sessions are. In one that never has (an older
+// Claude Code) such a turn is judged as before: over once answered and quiet for a while.
 const RC_STALE_QUIET = 45_000;
-const closedCache = new Map(); // transcript -> { size, closed }
-function rcTurnClosed(file, st) {
-  const hit = closedCache.get(file);
-  if (hit && hit.size === st.size) return hit.closed;
-  let closed = false;
+const marksCache = new Map(); // transcript -> { size, marks }
+const durationSeen = new Set(); // transcripts that have had a turn_duration entry
+function rcTurnMarks(file, st) {
+  const hit = marksCache.get(file);
+  if (hit && hit.size === st.size) return hit.marks;
+  let marks = { closed: false, opened: false, seen: false };
   try {
     const start = Math.max(0, st.size - CHUNK);
     const lines = readChunk(file, start, st.size - start).split('\n');
     if (start > 0) lines.shift(); // cut mid-line
-    closed = turnClosed(lines);
+    marks = turnMarks(lines);
   } catch {}
-  closedCache.set(file, { size: st.size, closed });
-  return closed;
+  if (marks.seen) durationSeen.add(file);
+  marksCache.set(file, { size: st.size, marks });
+  return marks;
+}
+// Open by the transcript: the turn it ends on (turnOpen), or one Claude Code started by itself that
+// has not ended (taken as abandoned after a long quiet, as inTurn does).
+function rcTurnOpen(file, st, said, now) {
+  if (turnOpen(file, st.mtimeMs)) return true;
+  const marks = rcTurnMarks(file, st);
+  return marks.opened && durationSeen.has(file) && now - said < TURN_QUIET_MAX;
 }
 function rcStaleBusy(id, run, now) {
   const file = rcFile(id);
   let st;
   try { st = fs.statSync(file); } catch { return false; }
+  const said = lastSaid(file, st);
   return staleBusy({
-    open: turnOpen(file, st.mtimeMs), ended: rcTurnClosed(file, st), said: lastSaid(file, st), sentAt: run.sentAt, now,
+    open: rcTurnOpen(file, st, said, now), ended: rcTurnMarks(file, st).closed, said, sentAt: run.sentAt, now,
     settleMs: RC_STALE_QUIET, graceMs: RC_GRACE,
   });
 }
@@ -3942,6 +3962,16 @@ function rcSync() {
     if (run.turn) { cutOff.set(id, now); rcTurnEnd(run, run.stopped ? '' : 'The background session ended'); }
     rcRuns.delete(id);
   }
+  // A change of model or effort asked for while the session was at work: made now that it is idle.
+  for (const id of rcSigWaiting) {
+    const a = rcLive.get(id);
+    const run = rcRuns.get(id);
+    if (!a || !rcSaved[id]) { rcSigWaiting.delete(id); continue; }
+    if (a.status === 'busy' || (run && run.turn)) continue;
+    rcSigWaiting.delete(id);
+    const project = rcSaved[id].project;
+    setImmediate(() => rcApply(project, id).catch((e) => console.log(`[${new Date().toISOString()}] ${id} model change: ${e.message}`)));
+  }
   // A session left idle for a long time is stopped, so they don't pile up; the next message starts it again.
   if (RC_IDLE > 0) {
     for (const [id, a] of rcLive) {
@@ -3971,7 +4001,34 @@ setInterval(() => {
     for (const r of rcRuns.values()) if (r.turn) only.add(rcDirOf(r.id));
   }
   if (hot ? Date.now() - rcAt > 1200 : Date.now() - rcAt > idle) rcRefresh(only);
+  else if (!hot && Date.now() - rcAt > 1200) {
+    // A turn Claude Code started by itself (a notice, a hand-back) can be over before the next look:
+    // its transcript says it has begun, so the service is asked at once and the turn is followed.
+    const begun = rcBegun();
+    if (begun.size) rcRefresh(begun);
+  }
 }, 500).unref();
+// The login folders of background sessions not in a turn (idle, or busy only with helpers) whose
+// transcript has grown since the last look and now has a turn open. Only the file's size is looked
+// at until it changes.
+const rcSizes = new Map(); // session id -> transcript size at the last look
+function rcBegun() {
+  const dirs = new Set();
+  const now = Date.now();
+  for (const [id, a] of rcLive) {
+    const run = rcRuns.get(id);
+    if (!rcSaved[id] || (run && run.turn)) continue;
+    const file = rcFile(id);
+    let st;
+    try { st = fs.statSync(file); } catch { continue; }
+    const was = rcSizes.get(id);
+    rcSizes.set(id, st.size);
+    if (was === undefined || was === st.size) continue;
+    if (rcTurnOpen(file, st, lastSaid(file, st), now)) dirs.add(a.dir || rcDirOf(id));
+  }
+  for (const id of rcSizes.keys()) if (!rcLive.has(id)) rcSizes.delete(id);
+  return dirs;
+}
 if (RC_ON && Object.keys(rcSaved).length) rcRefresh(); // a restarted bridge finds them again, and what they are doing
 
 // Runs a `claude` command and resolves with { out, err, code }.
@@ -4120,12 +4177,16 @@ async function sendRc(projectId, sessionId, text, accountOrg, command = false) {
     if (!title) { try { title = sessionMeta(rcFile2(projectId, id), fs.statSync(rcFile2(projectId, id))).title || ''; } catch {} }
   } else title = oneLine(text).slice(0, 40);
   rcSentAt = Date.now();
-  // A change of model or effort is made by starting the session over; not while it is at work.
+  // A change of model or effort is made by starting the session over; not while it is at work (its
+  // turn, or a helper agent of it, which would be cut off). Then it is made once the session is idle.
   if (agent && rcSaved[id] && rcSaved[id].sig && rcSaved[id].sig !== sig) {
     const run = rcRuns.get(id);
     if (agent.status !== 'busy' && !(run && run.turn)) { await rcStopSession(id); agent = null; }
+    else rcSigWaiting.add(id);
   }
   let withStart = false;
+  // The options it runs with: the new ones only if it is started now.
+  const runsSig = agent && rcSaved[id] && rcSaved[id].sig ? rcSaved[id].sig : sig;
   if (!agent) {
     // The first message goes in with the start when it is short enough for a command line.
     const prompt = text.length < 4000 && !/^[/!#]/.test(text) && !/[\x00-\x08\x0b-\x1f\x7f]/.test(text) ? text.trim() : '';
@@ -4138,7 +4199,7 @@ async function sendRc(projectId, sessionId, text, accountOrg, command = false) {
     if (accountOf(accountOrg)) modelPrefs[id].account = accountOrg;
     try { fs.writeFileSync(MODEL_FILE, JSON.stringify(modelPrefs)); } catch {}
   }
-  rcSaved[id] = { short: agent.id, project: projectId, cwd, sig, title, at: Date.now(), dir: agent.dir || dir };
+  rcSaved[id] = { short: agent.id, project: projectId, cwd, sig: runsSig, title, at: Date.now(), dir: agent.dir || dir };
   rcSaveFile();
   const run = rcRunFor(id);
   run.project = projectId;
@@ -4185,14 +4246,26 @@ async function rcRelease(id) {
 }
 
 // A model or effort change for a chat with an idle session: start it over now, so the apps show it.
+// One at work (its turn, or a helper agent it started, which a restart would cut off) is started over
+// once the service says it is idle (rcSync), or by its next message after that.
+const rcWantedSig = (session) => { const own = modelPrefs[session] || {}; return (own.model || MODEL) + '|' + (own.effort || ''); };
+// Whether a change of model or effort waits for the chat's session to be idle.
+function rcSigPending(session) {
+  const saved = rcSaved[session];
+  const a = rcLive.get(session);
+  if (!saved || !saved.sig || !a || saved.sig === rcWantedSig(session)) return false;
+  const run = rcRuns.get(session);
+  return a.status === 'busy' || !!(run && run.turn) || rcSigWaiting.has(session);
+}
 async function rcApply(project, session) {
   const own = modelPrefs[session] || {};
   const saved = rcSaved[session];
   const a = rcLive.get(session);
   const run = rcRuns.get(session);
-  if (!saved || !a || a.status === 'busy' || (run && run.turn)) return; // applied with its next message
-  const sig = (own.model || MODEL) + '|' + (own.effort || '');
-  if (saved.sig === sig) return;
+  const sig = rcWantedSig(session);
+  if (!saved || !a || saved.sig === sig) { rcSigWaiting.delete(session); return; }
+  if (a.status === 'busy' || (run && run.turn)) { rcSigWaiting.add(session); return; }
+  rcSigWaiting.delete(session);
   console.log(`[${new Date().toISOString()}] ${session} model or effort changed: starting its background session over`);
   await rcStopSession(session);
   const dir = a.dir || rcDirOf(session);

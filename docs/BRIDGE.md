@@ -281,7 +281,10 @@ conversation is the same transcript the watch reads. Needs Claude Code 2.1.332 o
   turn runs, it is queued, and Claude reads it between steps. Control characters are dropped;
   a message starting with `/`, `!` or `#` gets a space in front so it can't run a command.
 - **Working or not:** what `claude agents --json` reports (`busy` / `idle`), looked at every
-  1.2 s during a turn and every 15 s otherwise. Turns started elsewhere (the phone, a helper
+  1.2 s during a turn and every 15 s otherwise (every minute when the watch and phone have not
+  asked for anything in two minutes). A session not in a turn whose transcript grows and now has
+  a turn open (a hand-back, a notice) is looked at at once, so a short turn is followed too; the
+  transcript is read only when its size changes. Turns started elsewhere (the phone, a helper
   agent's hand-back, a finished background task's notice) show as working too. The service also
   says `busy` while a helper agent the chat started in the background is open as a task: from its
   start until it ends, and longer for a helper that hands in its report and stops with background
@@ -291,13 +294,26 @@ conversation is the same transcript the watch reads. Needs Claude Code 2.1.332 o
   chat read as working until every helper was done, so its reply was not read aloud and what you
   sent meanwhile was logged as "queued mid-turn". So `busy` is checked against the transcript. It
   is taken as stale, and the chat as idle, when the last turn is closed, no message was just sent
-  (15 s for it to show up), and either Claude Code has written the entry that ends a turn
-  (`system` / `turn_duration`, after the last message, with no message queued after it) or
-  nothing has been said for 45 seconds. With that entry the turn is over at once, so the reply is
-  read aloud as soon as it is written, whatever the helpers are doing. An open turn or a message
-  just said keeps it working. The next turn (your message, a hand-back, a notice) starts it again,
-  and its reply is read aloud the same way. The helpers themselves show as working under Helpers
-  and in the chat's background jobs.
+  (15 s for it to show up), and either Claude Code has written an entry that ends a turn or
+  nothing has been said for 45 seconds. The entries that end a turn: `system` / `turn_duration`,
+  which the command line's sessions write after a reply that ends the turn; and, since nothing
+  follows those, a stop (`[Request interrupted …]`) and an error from the API (an assistant entry
+  with `isApiErrorMessage`, or of the model `<synthetic>`). With one of them after the last
+  message the turn is over at once, so the reply is read aloud as soon as it is written, whatever
+  the helpers are doing. Entries are written as they finish, not in time order: a notice taken
+  from the queue while a reply is being written has its `dequeue` entry before that reply and its
+  `turn_duration`, and its own user entry (the next turn) after them. So a `dequeue` that no user
+  entry or queued command has used up yet keeps the turn going. An open turn or a message just
+  said keeps it working. A turn Claude Code starts by itself (a notice or a relayed note marked
+  `turnOrigin`, or a hand-back) is open from its entry until it ends, in a transcript that has
+  `turn_duration` entries; Claude's first reply can take a while to be written, and until it is,
+  nothing else says the turn is on. A transcript that has never had one (an older Claude Code) is
+  judged as before: over once answered and quiet for 45 seconds. A notice that starts no turn
+  counts for nothing, not even as something said: one Claude Code only records
+  (`queueTranscriptOnly`), and a helper's "waiting on its own background work" notice
+  (`resultEndsInWaitingNote`) that was not given a turn. The next turn (your message, a
+  hand-back, a notice) starts it again, and its reply is read aloud the same way. The helpers
+  themselves show as working under Helpers and in the chat's background jobs.
   Replies are read from the transcript, as for every chat, so `/api/wait` and `/api/push` work as
   before.
 - **Hand-backs and task notices:** a helper agent's final report (a "peer" user entry marked
@@ -305,13 +321,19 @@ conversation is the same transcript the watch reads. Needs Claude Code 2.1.332 o
   `<task-notification>` start a turn of Claude's own, with no message from you. The watch shows
   Claude's reply to it, and pushes it, like any other reply. The entry itself is hidden, in
   whatever shape Claude Code recorded it (the helper's own chat under Helpers has its report). A
-  hand-back counts as the start of a turn for working or not; a notice does not, because it is
-  also written after the turn that handled it.
+  hand-back counts as the start of a turn for working or not. A notice counts in a background
+  session's transcript that has `turn_duration` entries and when Claude Code marked it as starting
+  a turn (`turnOrigin`); otherwise it does not, because an older Claude Code also wrote it after
+  the turn that handled it.
 - **Stop:** Esc pressed in the same terminal, which interrupts the turn as in a terminal; the
   session and its conversation stay. (`claude stop` would end the whole session.)
 - **Model and effort:** set when the session starts. A change from the watch stops the session
-  when it is idle and starts it again with the new flags (same id, same Remote Control session);
-  while it is working the change waits for its next message. Typing `/model` or `/effort` into the
+  when it is idle and starts it again with the new flags (same id, same Remote Control session).
+  While it is working, which includes a helper agent it started still running (a restart would
+  cut the helper off), the change waits: the session goes on with the options it was started
+  with (`rc.json` keeps those), messages go into it as they are, and once the service says it is
+  idle the bridge starts it over with the new ones. Until then the watch's Model screen says the
+  change takes effect once Claude and its helpers are done. Typing `/model` or `/effort` into the
   session is not used: they also overwrite your default model and effort in `~/.claude/settings.json`.
 - **Bridge restart:** the sessions belong to Claude's background service, so they keep running.
   The new bridge reads them from `claude agents --json`, picks up the ones working, and never
