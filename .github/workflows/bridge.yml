@@ -1,10 +1,10 @@
 name: Bridge
 # The bridge on the computer and the Claude Code plugin: the bridge's tests, the version check, and a dry run of
-# the Release workflow's bridge path with throwaway keys. Runs on a pull request and on main when they change.
+# the Release workflow's bridge path with throwaway keys. Runs on a pull request, and on main and staging, when they change.
 # It uses no secrets and the token below can only read the repository.
 on:
   push:
-    branches: [main]
+    branches: [main, staging]
     paths: &paths
       - 'bridge/**'
       - 'hooks/**'
@@ -16,6 +16,8 @@ on:
       - '.github/workflows/bridge.yml'
       - '.github/workflows/release.yml'
       - '.github/workflows/publish.yml'
+      - '.github/workflows/staging.yml'
+      - '.github/workflows/pull-request.yml'
   pull_request:
     paths: *paths
   workflow_dispatch:
@@ -46,6 +48,7 @@ jobs:
       - run: node --check bridge/tar.js
       - run: node --check scripts/build-bridge-bundle.js
       - run: node --check scripts/check-version.js
+      - run: node --check scripts/next-version.js
       - run: node --check bridge/release-keys.js
       - run: node --check scripts/make-release-key.js
       - run: node --check scripts/sign-release.js

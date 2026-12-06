@@ -21,6 +21,8 @@ permissions:
 
 jobs:
   release-branch:
+    # A release candidate (a pre-release) moves nothing.
+    if: ${{ !github.event.release.prerelease }}
     runs-on: ubuntu-latest
     permissions:
       contents: write # to move the release branch

@@ -4,6 +4,7 @@
 // download by hand, with openssl or with scripts/verify-release.js fetched at the release's own commit.
 //
 //   node scripts/release-notes.js --tag v2.1.0 [--commit <sha>] [--keys bridge/release-key.pub]
+// The tag may be a release candidate's, v2.1.0-rc.1.
 'use strict';
 const crypto = require('crypto');
 const path = require('path');
@@ -13,7 +14,7 @@ const arg = (flag, fallback) => { const i = process.argv.indexOf(flag); return i
 const tag = arg('--tag', '');
 const commit = arg('--commit', tag);
 const file = path.resolve(arg('--keys', keys.KEY_FILE));
-if (!/^v\d+\.\d+\.\d+$/.test(tag)) { console.error('--tag vX.Y.Z is needed'); process.exit(1); }
+if (!/^v\d+\.\d+\.\d+(-rc\.\d+)?$/.test(tag)) { console.error('--tag vX.Y.Z (or vX.Y.Z-rc.N) is needed'); process.exit(1); }
 
 // The fingerprint is the SHA-256 of the key's SPKI (DER) form; the id is its first 16 hex digits.
 const list = keys.readKeyFile(file).map((k) => {
