@@ -1,7 +1,7 @@
 package dev.cuffcode
 
 import android.content.Context
-import android.graphics.BitmapFactory
+import kotlinx.coroutines.CancellationException
 import android.util.Base64
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
@@ -51,8 +51,11 @@ class VoiceInfo(
 
 class SpeechPart(val chunks: List<String>, val next: Int, val done: Boolean, val error: String = "")
 
-/** [image] is what to ask the bridge for when the file is a picture, empty otherwise. */
-data class CardItem(val text: String, val state: Int = 0, val options: List<String> = emptyList(), val image: String = "")
+/**
+ * [image] is what to ask the bridge for when the item is a picture, empty otherwise; [v] is its version
+ * (the file's change time), so a picture made again under the same name is fetched again.
+ */
+data class CardItem(val text: String, val state: Int = 0, val options: List<String> = emptyList(), val image: String = "", val v: String = "")
 
 /** What the Claude app shows as a card and not as text; see [CardView] for the kinds. */
 data class Card(val kind: String, val text: String, val ask: String, val actions: List<String>, val items: List<CardItem>)
@@ -341,7 +344,7 @@ object Parse {
         a?.objects().orEmpty().map { c ->
             Card(
                 c.optString("kind"), c.optString("text"), c.optString("ask"), c.optJSONArray("actions").strings(),
-                c.optJSONArray("items")?.objects().orEmpty().map { CardItem(it.optString("text"), it.optInt("state"), it.optJSONArray("options").strings(), it.optString("image")) },
+                c.optJSONArray("items")?.objects().orEmpty().map { CardItem(it.optString("text"), it.optInt("state"), it.optJSONArray("options").strings(), it.optString("image"), it.optString("v")) },
             )
         }
     }
@@ -665,20 +668,34 @@ class Api(private val settings: Settings, private val context: Context) {
     suspend fun tasks(project: String, session: String): TaskInfo =
         TaskParse.info(kept(tasksPath(project, session)))
 
-    /** A picture a session sent, as the bridge's small copy of it; the last few stay in memory. */
-    suspend fun picture(id: String): ImageBitmap {
-        synchronized(pictures) { pictures[id] }?.let { return it }
-        val data = request("/api/picture?id=${Paths.enc(id)}", null).let { readReply { it.getString("data") } }
-        val bitmap = withContext(Dispatchers.Default) {
-            val bytes = Base64.decode(data, Base64.DEFAULT)
-            BitmapFactory.decodeByteArray(bytes, 0, bytes.size)?.asImageBitmap()
-        } ?: throw Exception("Not a picture")
-        synchronized(pictures) {
-            pictures[id] = bitmap
-            while (pictures.size > 6) pictures.remove(pictures.keys.first())
+    /**
+     * A picture in a chat (picture [id] at version [v]), as the bridge's small copy of it or, from a
+     * bridge that can't make one, the picture itself made small here ([Pictures]). The last few stay
+     * in memory. One that couldn't be had is not asked for again until the chat is opened again
+     * ([retryPictures]); the exception says why.
+     */
+    suspend fun picture(id: String, v: String = ""): ImageBitmap {
+        val key = "$id@$v"
+        synchronized(pictures) { pictures[key] }?.let { return it }
+        synchronized(pictures) { pictureFailures[key] }?.let { throw Exception(it) }
+        try {
+            val data = request("/api/picture?id=${Paths.enc(id)}", null).let { readReply { it.getString("data") } }
+            val bitmap = withContext(Dispatchers.Default) { Pictures.decode(Base64.decode(data, Base64.DEFAULT)).asImageBitmap() }
+            synchronized(pictures) {
+                pictures[key] = bitmap
+                while (pictures.size > 6) pictures.remove(pictures.keys.first())
+            }
+            return bitmap
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            synchronized(pictures) { pictureFailures[key] = e.message ?: "Couldn't load it" }
+            throw e
         }
-        return bitmap
     }
+
+    /** A chat was opened: pictures that couldn't be had are asked for again, once. */
+    fun retryPictures() = synchronized(pictures) { pictureFailures.clear() }
 
     /** Tells the bridge conversation mode is on, so it gets its voice ready; answers with its state. */
     suspend fun voice(on: Boolean): String = request("/api/voice", JSONObject().put("on", on)).optString("state")
@@ -978,7 +995,9 @@ class Api(private val settings: Settings, private val context: Context) {
         /** The poll setting last sent to the phone, and when. */
         @Volatile private var polled = ""
         @Volatile private var polledAt = 0L
+        /** Pictures by id and version ("id@v"), and why the ones that couldn't be had couldn't. */
         private val pictures = LinkedHashMap<String, ImageBitmap>()
+        private val pictureFailures = HashMap<String, String>()
 
         /** Until when requests go straight to the bridge, after the phone failed to reach it. */
         @Volatile private var directUntil = 0L

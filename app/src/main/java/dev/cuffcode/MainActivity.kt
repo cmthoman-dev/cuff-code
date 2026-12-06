@@ -2235,6 +2235,8 @@ fun ChatScreen(api: Api, chat: Screen.Chat, go: (Screen) -> Unit) {
     // Back from another screen (its details, its model, a helper): the chat as last fetched shows at
     // once while it is fetched again, in place of an empty screen.
     val kept = remember { chat.session?.let { api.cachedThread(chat.project, it, chat.agent) } }
+    // Pictures that couldn't be had last time are asked for again, once, each time the chat opens.
+    LaunchedEffect(Unit) { api.retryPictures() }
     var messages by remember { mutableStateOf(kept?.messages ?: emptyList()) }
     var loading by remember { mutableStateOf(chat.session != null && kept == null) }
     val owner = context as? LifecycleOwner
@@ -2790,7 +2792,7 @@ fun ChatScreen(api: Api, chat: Screen.Chat, go: (Screen) -> Unit) {
                                 if (newest && ask.isNotEmpty() && card.kind == "question") continue
                                 // The newest message's buttons answer it, when a reply can go in.
                                 val canReply = newest && card.kind == "next" && !readOnly && !sending && (cloud || !busy)
-                                CardView(card, if (canReply) say else null) { api.picture(it) }
+                                CardView(card, if (canReply) say else null) { id, v -> api.picture(id, v) }
                             }
                         }
                     }

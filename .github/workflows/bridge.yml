@@ -60,8 +60,22 @@ jobs:
       # when a release is published (the marketplace follows the release branch, publish.yml), and the Release
       # workflow refuses a version that is not newer than the release before (check-version.js --previous).
       - run: node scripts/check-version.js
+      # ImageMagick, for the test of pictures made small off Windows (the runner image usually has it).
+      - run: command -v convert || command -v magick || (sudo apt-get update && sudo apt-get install -y imagemagick) || true
       # Run from inside the folder: newer Node takes "bridge/" as a file to run, not a folder to search.
       - run: node --test
+        working-directory: bridge
+  pictures-windows:
+    # The bridge makes small copies of pictures with Windows itself (GDI+ and WIC, through PowerShell):
+    # its picture tests check them there (transparency, EXIF orientation, WebP, long thin pictures,
+    # relative paths). The rest of the tests run on Ubuntu above.
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 26
+      - run: node --test pictures.test.js
         working-directory: bridge
   release-dry-run:
     # The Release workflow's bridge path before a real tag: build the bundle (twice, the same bytes), make throwaway
