@@ -164,7 +164,9 @@ Claude can hand long work (a build, edits across many files) to helper agents th
 background, end its turn, and report back when they finish, so you can keep talking. A hook,
 `bridge/workers.js`, runs before each helper starts in every Claude session on the computer
 (added by the bridge to its own chats, and by the cuff-code plugin to the Claude app and
-terminals). It refuses one more than the number allowed at once, and lowers a helper's model and
+terminals). It refuses one more than the number allowed at once (counted from the chat's
+transcript, plus helpers allowed a moment ago that it doesn't show yet, each call once even where
+both copies of the hook run), and lowers a helper's model and
 effort to the ceiling set on the watch (Settings, or a chat's own Model screen), unless you asked
 Claude for a stronger one. It skips Claude Project threads, which follow their project's own
 rules for helpers. Its reports show under **Helpers** (in the chat's model menu) on the watch, not in the chat; the helpers a chat has running, and its other background jobs, are on the chat's second page.

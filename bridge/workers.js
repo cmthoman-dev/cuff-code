@@ -12,7 +12,11 @@
 // list below is only for what the transcript can't show yet (a worker allowed a moment ago, whose
 // launch isn't written there), and for the count when the transcript can't be read. Counting starts
 // and stops on the hooks alone drifted upward: SubagentStop is not known to fire for background
-// workers, so finished ones were never subtracted, and a chat was refused with one running.
+// workers, so finished ones were never subtracted, and a chat was refused with one running. The list
+// is keyed by tool_use id, so a call is in it once and never counted against itself: in a background
+// session the bridge starts, the bridge's copy of this hook and the plugin's both run for each call,
+// and the second used to count the worker the first had just allowed (and save calls it refused).
+// A call the transcript shows answered without a launch (refused, or run in the foreground) drops out.
 //
 // The chat's own model comes in CUFF_CHAT_MODEL from the bridge, else from its transcript.
 // A worker Claude marks "[approved]" in its description (only when you asked for a stronger one in the
@@ -57,14 +61,45 @@ function running(session) {
 
 // How many workers the chat has running, and the hooks' list to keep. From the transcript when it
 // can be read: what it shows running, plus workers allowed within the last moments whose launch it
-// doesn't show yet. Else the hooks' own list.
-function count(session, file) {
-  const list = running(session);
+// doesn't show yet (not one it shows answered without a launch: refused, or run in the foreground).
+// Else the hooks' own list. [self] is the tool_use id of the call being decided: it is never counted
+// against itself. The hook can run twice for one call (the bridge's copy and the plugin's, in a
+// background session the plugin's copy can't tell apart), and the second must not count the worker
+// the first just allowed; an id is in the list once.
+function count(session, file, self) {
+  const seenIds = new Set();
+  const list = running(session).filter((x) => {
+    if (!x.id) return true;
+    if (seenIds.has(x.id)) return false;
+    seenIds.add(x.id);
+    return true;
+  });
+  const others = list.filter((x) => !self || x.id !== self);
   let seen = null;
   try { if (file) seen = helperState(file, Date.now()); } catch {}
-  if (!seen) return { n: list.length, list, fromTranscript: false };
-  const pending = list.filter((x) => x.id && Date.now() - x.t < INFLIGHT_MS && !seen.started.has(x.id));
+  if (!seen) return { n: others.length, list: others, fromTranscript: false };
+  const pending = others.filter((x) => x.id && Date.now() - x.t < INFLIGHT_MS && !seen.started.has(x.id) && !seen.settled.has(x.id));
   return { n: seen.running + pending.length, list: pending, fromTranscript: true };
+}
+
+// [fn] with the chat's list to itself: Agent calls sent in one message, and the two copies of the
+// hook for one call, run at the same time, and each reads the list, counts and writes it back. A
+// lock file, waited on briefly; one left by a hook that died is taken over after a few seconds.
+function locked(session, fn) {
+  const lock = path.join(RUNNING_DIR, session + '.lock');
+  let held = false;
+  try {
+    fs.mkdirSync(RUNNING_DIR, { recursive: true });
+    const until = Date.now() + 3000;
+    const nap = new Int32Array(new SharedArrayBuffer(4));
+    while (!held) {
+      try { fs.closeSync(fs.openSync(lock, 'wx')); held = true; break; } catch (e) { if (e.code !== 'EEXIST') break; }
+      try { if (Date.now() - fs.statSync(lock).mtimeMs > 5000) { fs.unlinkSync(lock); continue; } } catch {}
+      if (Date.now() > until) break; // go on without it rather than hold the call up
+      Atomics.wait(nap, 0, 0, 10);
+    }
+  } catch {}
+  try { return fn(); } finally { if (held) try { fs.unlinkSync(lock); } catch {} }
 }
 function save(session, list) {
   try {
@@ -76,10 +111,15 @@ function save(session, list) {
 function out(obj) { process.stdout.write(JSON.stringify(obj)); }
 
 function pre(hook, chatModel) {
-  const input = hook.tool_input || {};
   const session = String(hook.session_id || '').replace(/[^\w-]/g, '');
+  locked(session, () => decide(hook, chatModel, session));
+}
+
+function decide(hook, chatModel, session) {
+  const input = hook.tool_input || {};
   const lim = limits(session);
-  const { n, list } = count(session, hook.transcript_path);
+  const id = String(hook.tool_use_id || '') || undefined;
+  const { n, list } = count(session, hook.transcript_path, id);
   if (n >= lim.max) {
     out({ hookSpecificOutput: { hookEventName: 'PreToolUse', permissionDecision: 'deny',
       permissionDecisionReason: `The user allows at most ${lim.max} background workers at once, and ${n} are running. Wait for one to finish, or do this yourself.` } });
@@ -111,7 +151,7 @@ function pre(hook, chatModel) {
       }
     }
   }
-  list.push({ t: Date.now(), id: String(hook.tool_use_id || '') || undefined });
+  list.push({ t: Date.now(), id });
   save(session, list);
   const res = { hookEventName: 'PreToolUse', permissionDecision: 'allow', updatedInput: changed };
   if (notes.length) {
@@ -122,11 +162,13 @@ function pre(hook, chatModel) {
 
 function stop(hook) {
   const session = String(hook.session_id || '').replace(/[^\w-]/g, '');
-  // With the transcript to go by, a worker that ended is already out of the count.
-  const { list, fromTranscript } = count(session, hook.transcript_path);
-  if (fromTranscript) return;
-  list.shift();
-  save(session, list);
+  locked(session, () => {
+    // With the transcript to go by, a worker that ended is already out of the count.
+    const { list, fromTranscript } = count(session, hook.transcript_path);
+    if (fromTranscript) return;
+    list.shift();
+    save(session, list);
+  });
 }
 
 // The model of the chat's latest reply, from the end of its transcript.
