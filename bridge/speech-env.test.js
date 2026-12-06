@@ -27,7 +27,8 @@ test('the caller\'s environment is not changed', () => {
 
 test('the bridge starts the speech server through it, and server.py sets the same names', () => {
   const bridge = fs.readFileSync(path.join(__dirname, 'bridge.js'), 'utf8');
-  assert.match(bridge, /spawn\(STT_PY, \[[^\]]*server\.py'\)\], \{[^\n]*env: withTelemetryOff\(/);
+  assert.match(bridge, /const STT_SERVER = path\.join\(__dirname, 'stt', 'server\.py'\);/);
+  assert.match(bridge, /spawn\(STT_PY, \[STT_SERVER\], \{[^\n]*env: withTelemetryOff\(/);
   const py = fs.readFileSync(path.join(__dirname, 'stt', 'server.py'), 'utf8');
   for (const [k, v] of Object.entries(TELEMETRY_OFF)) assert.ok(py.includes(`"${k}": "${v}"`), k);
 });

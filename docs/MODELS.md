@@ -97,7 +97,8 @@ Not used unless you ask for it: set `CUFF_STT_MODEL` to `large-v3-turbo` (or `tu
   Alibaba's 3D-Speaker project (Apache-2.0).
 - **Downloaded:** by `bridge/stt/server.py`, the first time Voice match is used, from sherpa-onnx's
   ["speaker-recongition-models" release](https://github.com/k2-fsa/sherpa-onnx/releases/tag/speaker-recongition-models)
-  on GitHub (the file is about 29 MB), into `bridge\stt\models\`. The server checks the file's
+  on GitHub (the file is about 29 MB), into `bridge\stt\models\` (a release install:
+  `%LOCALAPPDATA%\cuff-code\stt\models\`, kept across updates). The server checks the file's
   SHA-256 before it uses it, and refuses a file that differs. The release was made by the sherpa-onnx
   project from WeSpeaker's model; this page has not checked that conversion beyond the file name and
   the release notes.
