@@ -993,8 +993,10 @@ when they next start.
 
 ## Releases (for maintainers)
 
-A release is a draft GitHub release made by the **Release** workflow (`.github/workflows/release.yml`)
-when you push a version tag. It runs the tests, builds both apps signed with your release key, checks
+Changes reach a release through the `staging` branch: pull requests are merged into `staging`, what is there is
+tested as **release candidates**, and merging `staging` into `main` is the release
+([Each release](#each-release) has the steps). A release is a draft GitHub release made by the **Release** workflow
+(`.github/workflows/release.yml`) from a version tag, which the **Staging** workflow makes for you. It runs the tests, builds both apps signed with your release key, checks
 the signatures, and attaches `watch-app-vX.Y.Z.apk`, `phone-app-vX.Y.Z.apk`, the bridge bundle
 `bridge-bundle-vX.Y.Z.tar.gz` (the bridge without its tests, the plugin and the installer scripts, with a `VERSION`
 file in it; `node bridge/bridge.js --update` installs it), `SHA256SUMS` (of those three), its signature
@@ -1072,36 +1074,54 @@ bundle they install carries both pairs of public keys. After that release, remov
 releases are signed with the new pair only, which every copy that took that release trusts. When no installed copy is older than
 that release, you may run `--replace` so the file lists the new pair alone.
 
-**Each release.**
+### Each release
 
-1. Merge what you want released into `main`; the tests there should pass. **The version is written once, and
-   bumped once per release:** the `VERSION` file at the root (`1.2.0`, numbers only). In the pull request that prepares
-   the release, change it, and the `"version"` in `.claude-plugin/plugin.json` to the same number (the Bridge
-   workflow's `node scripts/check-version.js` fails a pull request where they differ, and `bridge/version.test.js`
-   does too). Pull requests in between, hook changes included, need no bump: the plugin's users only get what a
-   published release has. The apps read `VERSION` when they are built, the bridge reads it when it runs, and the
-   Release workflow refuses a tag whose version is not newer than the last release's.
-2. Tag and push (the tag must be `v` and the version in `VERSION`, `v1.2.0` for `1.2.0`; the release workflow
-   refuses it otherwise, and a tag whose commit is not on `main`. `versionCode` is `major×10000 + minor×100 + patch`,
-   so each release must be a higher number than the last):
+1. **Merge pull requests into `staging`.** The **Pull request** workflow (`.github/workflows/pull-request.yml`) fails
+   one aimed at `main` (unless it is `staging` itself, or labelled `hotfix`), and one whose branch or labels do not
+   say what it is. After each merge the **Staging** workflow (`.github/workflows/staging.yml`) works out the next
+   release's version and says it in the run's summary: the last release, raised by the highest change merged since
+   (`node scripts/next-version.js`):
 
-   ```bash
-   git tag v1.2.0
-   git push origin v1.2.0
-   ```
+   | The pull request is | The next release is |
+   | --- | --- |
+   | a `feature` (its branch is `<user>/feature/...`) | a minor release, `2.1.3` to `2.2.0` |
+   | a `fix` or a `refactor` | a patch release, `2.1.3` to `2.1.4` |
+   | `docs`, `test` or `chore` | nothing of its own: it goes out with the next release |
+   | labelled `breaking` | a major release, `2.1.3` to `3.0.0`, whatever its type |
 
-3. Open the run under **Actions → Release** and approve the `release` environment when it asks.
+   A label named as a type (`feature`, `fix`, ...) says the type when the branch's name does not. Nobody bumps the
+   version in a pull request; a `VERSION` on `staging` that you wrote by hand and that is already higher is kept.
+2. **Cut a release candidate** when you want to test what is on `staging` as a whole: **Actions → Staging → Run
+   workflow**, on the `staging` branch. It writes the version to `VERSION` and `.claude-plugin/plugin.json` on
+   `staging` if they do not say it yet (one commit, "Version 2.2.0"), tags `staging` `v2.2.0-rc.1` (then `-rc.2`, and
+   so on; the count starts again if a later merge raises the version) and starts the Release workflow on the tag.
+   The candidate is built, signed and checked exactly as a release is, with the version it is a candidate for (the
+   apps and the bridge say `2.2.0`; only the file names say `-rc.1`), and is left as a draft **pre-release**. The
+   updater and the plugin never take a pre-release, published or not. Install it by hand, test, fix with more pull
+   requests into `staging`, and cut another.
+3. **Release: merge `staging` into `main`** with a pull request, as a **merge commit** (not squashed or rebased, so
+   that `main` contains `staging` and the next release starts from it). The Staging workflow then tags `main`
+   `v2.2.0`, starts the Release workflow on the tag and moves `staging` up to `main`. A tag by hand still works
+   (`git tag v2.2.0 && git push origin v2.2.0`): it must be `v` and the version in `VERSION`, on a commit of `main`,
+   and newer than the last release (`versionCode` is `major×10000 + minor×100 + patch`, so each release must be a
+   higher number than the last).
+
+   A **hotfix** for what is released, when `staging` already holds other things: a pull request into `main` labelled
+   `hotfix` that raises `VERSION` and the plugin's version itself (a patch). Afterwards merge `main` into `staging`
+   with a pull request, since `staging` can then no longer be moved up by itself.
+
+4. Open the run under **Actions → Release** and approve the `release` environment when it asks.
    When it ends, the release is waiting under **Releases** as a draft, with the generated release notes and
    `SHA256SUMS.sig`; its notes start with the signing keys' fingerprints and the commands to check the files by hand.
    Read it, download one APK and [verify it](#verifying-a-download) if you like, then publish
    (`bridge.js --update` sees only published releases).
-4. Publishing starts the **Publish** workflow (`.github/workflows/publish.yml`), which moves the `release` branch to the
+5. Publishing starts the **Publish** workflow (`.github/workflows/publish.yml`), which moves the `release` branch to the
    tag (a fast-forward, never forced, only to a newer version on `main`). The plugin's marketplace takes the plugin from
    that branch, so this is the moment plugin users can update to it. The first publish makes the branch; until then,
    installing the plugin from the marketplace fails, so publish the first release soon after this is merged (or push
    `release` once by hand to a commit of `main` you trust). Protect the branch (Settings → Branches: no deletion, no force
    push) and let only the workflow and you push to it.
-5. If a run fails, the message names the reason (missing secret, wrong password, tag not on `main`, a version not newer
+6. If a run fails, the message names the reason (missing secret, wrong password, tag not on `main`, a version not newer
    than the last release, fingerprints not published,
    two different certificates, a debug certificate, no update signing keys or a placeholder public key file). Fix it and run the workflow again on the same tag:
    **Actions → Release → Run workflow**, choosing the tag (not a branch) under "Use workflow from". Delete

@@ -18,8 +18,11 @@ set up: [README.md](README.md), [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md),
   release, not on merge. A pull request that changes one needs **no** version bump of its own.
 - `VERSION`: the one version of the whole product (apps, bridge, plugin, release tag), equal to the
   `"version"` in `.claude-plugin/plugin.json` (`node scripts/check-version.js` checks that on every pull
-  request). Bump both together once per release, in the pull request that prepares it; the Release workflow
-  refuses a tag that is not newer than the release before. A release is a tag `vX.Y.Z` equal to it
+  request). Do not bump them in a pull request: the Staging workflow writes both when a release candidate is cut,
+  from the pull requests merged into `staging` since the last release (`scripts/next-version.js`: a `feature`
+  branch is a minor release, `fix` or `refactor` a patch, the label `breaking` a major one); the Release workflow
+  refuses a tag that is not newer than the release before. A release is a tag `vX.Y.Z` equal to it, made when
+  `staging` is merged into `main`; a release candidate is a tag `vX.Y.Z-rc.N` on `staging`
   ([Releases](docs/SETUP.md#releases-for-maintainers)); `node bridge/bridge.js --update` installs a release after
   checking the hybrid (Ed25519 + ML-DSA-65) signatures of its SHA256SUMS against `bridge/release-key.pub` (made once
   with `scripts/make-release-key.js`, fingerprints published in README.md and SECURITY.md; the private keys are only
@@ -78,4 +81,6 @@ the bridge noted in `~/.cuffcode/node-path`.
   slowness.
 - **Keep latency in mind:** the watch waits on the bridge for every screen and every reply read
   aloud. A fix must not add waiting to those paths.
-- Work in a branch or worktree. Merge to `main` only when asked, after the tests pass.
+- Work in a branch or worktree named `<user>/<type>/<what it does>` (CONTRIBUTING.md), and open pull requests into
+  `staging`, never `main`. Merge only when asked, after the tests pass. `main` takes only `staging` itself (the
+  release) or a pull request labelled `hotfix`.

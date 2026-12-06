@@ -1,0 +1,40 @@
+name: Pull request
+# Where a pull request may go, and what it asks of the next version ("Releases" in docs/SETUP.md).
+#   Into staging: its branch, <user>/<type>/<what it does>, or a label, has to say what it is, so that the next
+#                 release's version can be worked out (scripts/next-version.js).
+#   Into main:    only staging itself (the release), or a pull request labelled `hotfix`.
+# It uses no secrets and its token can only read the repository.
+on:
+  pull_request:
+    types: [opened, reopened, synchronize, edited, labeled, unlabeled]
+permissions:
+  contents: read
+jobs:
+  target:
+    runs-on: ubuntu-latest
+    env:
+      BASE: ${{ github.base_ref }}
+      HEAD: ${{ github.head_ref }}
+      LABELS: ${{ join(github.event.pull_request.labels.*.name, ',') }}
+      OWN: ${{ github.event.pull_request.head.repo.full_name == github.repository }}
+    steps:
+      # Actions are pinned to a full commit SHA (the tag is in the comment); update both together.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 26
+      - name: Check where it goes and what it is
+        run: |
+          set -eu
+          case ",$LABELS," in *,hotfix,*) hotfix=true ;; *) hotfix=false ;; esac
+          if [ "$BASE" = "main" ]; then
+            if [ "$HEAD" = "staging" ] && [ "$OWN" = "true" ]; then echo "The release: staging into main."; exit 0; fi
+            if [ "$hotfix" = "true" ]; then echo "A hotfix, straight into main."; exit 0; fi
+            echo "::error::Pull requests go into staging, not main: change this one's base branch to staging. main takes only staging itself (the release), or a pull request labelled 'hotfix'."
+            exit 1
+          fi
+          if [ "$BASE" = "staging" ] && ! { [ "$HEAD" = "main" ] && [ "$OWN" = "true" ]; }; then
+            node scripts/next-version.js --check-pr --branch "$HEAD" --labels "$LABELS"
+          fi
