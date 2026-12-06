@@ -139,20 +139,22 @@ and it needs no adb:
    key, in every code whatever the address.
 2. The phone app scans the code (Google's code scanner), or takes the link pasted or opened. It
    asks the bridge for `/api/settings` with the token, held to the pin (a different key stops the
-   pairing before the token is sent), to say whether it can reach it, then sends `{url, token, pin}`
-   to the watch as a Wear OS request on `/cuff-code/pair`.
-3. The watch app's listener (`DoneListener`) checks the shape (an https address, a token and a pin,
-   all three), saves them in its settings and
+   pairing before the token is sent), to say whether it can reach it, then sends the link itself,
+   `{"link": "cuffcode://pair?..."}`, to the watch as a Wear OS request on `/cuff-code/pair`.
+3. The watch app's listener (`DoneListener`) parses the link with the same parser the phone used
+   (`BridgeUrl.Link.parse`: an https address, a token and a pin, all three), saves them in its
+   settings (`Settings.pair` takes nothing but a parsed link) and
    answers `{"ok": true}`, which the phone shows as "Paired". From then on every message the watch
    sends the phone with the address and token carries the pin too, and the phone keeps it with the
    address (`Bridge.kt`); every connection either app opens to the bridge goes through
    `BridgeTls.kt`, which accepts that key and nothing else.
 
 Only the watch app and the phone app built with the same key can use that path, and the token
-travels only over the Wear OS link. Without the phone, `adb shell am start ... --es url ... --es token ... --es pin ...`
-carries the same three ([SETUP.md](SETUP.md#pair-with-adb-instead)), but the watch app is exported, so any app
-on the watch could send the same command: nothing is saved until a screen on the watch has shown the
-address it names (never the token) and you tapped Pair. Getting the watch app onto the watch is a
+travels only over the Wear OS link. Without the phone, `adb shell am start ... --es link "'cuffcode://pair?...'"`
+carries the same pairing link ([SETUP.md](SETUP.md#pair-with-adb-instead)), parsed by the same code
+(`BridgeUrl.Link.parse`); no address, token or pin is taken on its own, on any path. The watch app is
+exported, so any app on the watch could send the same command: nothing is saved until a screen on
+the watch has shown the address it names and the start of the pin (never the token) and you tapped Pair. Getting the watch app onto the watch is a
 separate matter that does need developer options ([SETUP.md](SETUP.md#install-on-the-watch)).
 
 Addresses are checked by one small parser in each app (`BridgeUrl.kt`; the apps share no code, so

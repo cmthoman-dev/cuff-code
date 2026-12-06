@@ -868,8 +868,10 @@ updates by itself when the bridge has new figures; it asks for nothing on a time
 
 If you pair with an adb command instead of the phone app
 ([SETUP.md](SETUP.md#pair-with-adb-instead)), the watch first asks **Pair?** with the address it
-would use (never the token); tap **Pair** to save it, or **Cancel**. The command needs the bridge's
-https address, token and pin together, as the setup page and `pair.ps1` give them.
+would use and **Key** with the first 12 characters of the pin of the bridge's key (never the token).
+Check that the key matches the one under **Checks** on the bridge's setup page, then tap **Pair** to
+save it, or **Cancel**. The command carries the bridge's pairing link, as the setup page and
+`pair.ps1` give it.
 
 ### About
 

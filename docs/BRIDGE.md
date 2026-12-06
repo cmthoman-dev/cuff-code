@@ -146,7 +146,9 @@ as the apps check the bridge's key on every route. A plain `http://` address is 
 computer's, as the apps would refuse such a code. The code is fetched from `GET /setup/pairing`
 only when you press the button, is hidden again after two minutes, and, like the rest of the page,
 is never served to another computer or to a program that doesn't hold the page's cookie. Under **With adb instead** the page shows the command
-that starts the watch app with the address, token and pin. That command has the token in it (as an adb argument, visible to programs that list processes and to any command log); the bridge never logs it, and the page only puts it on the clipboard when you press Copy command.
+that starts the watch app with that same pairing link (`--es link`), which the watch parses as the
+phone app does; the watch takes no address, token or pin on their own, and asks before saving,
+showing the address and the start of the pin. That command has the token in it (as an adb argument, visible to programs that list processes and to any command log); the bridge never logs it, and the page only puts it on the clipboard when you press Copy command.
 
 On Windows the bridge also puts an icon in the notification area while it runs: double-click it
 for the setup page, or right-click to open the log, restart or stop the bridge. `CUFF_TRAY=0`
@@ -161,7 +163,13 @@ its key whatever the route; plain http is for the computer's own tools, on the c
   the first byte of a new connection: a TLS handshake starts with `0x16`, an http request with a
   letter. TLS goes to Node's https server, plain http to its http server, both with the same request
   handler and token check. The byte is put back for whichever takes the connection, so this costs no
-  round trip, and `CUFF_PORT` and the firewall rule stay as they were.
+  round trip, and `CUFF_PORT` and the firewall rule stay as they were. Limits keep connections that
+  do nothing from piling up, none of which the apps come near: a new connection must send its first
+  byte within 10 seconds (the apps send theirs at once), a TLS handshake must finish within 10
+  seconds (Node's default is 120), a refused plain-http connection is closed 5 seconds after its
+  answer however much it keeps sending, and each listener holds at most 256 connections at once
+  (the watch and phone use a few: a kept connection and the held sync and push requests, which
+  are not timed out once their request has started).
 - **Plain http only for the computer's own tools, only from loopback.** A plain-http connection from
   anywhere but `127.0.0.1`/`::1` gets `426 Upgrade Required` with `{"error": "The bridge uses https
   now: pair the watch again ...", "https": true}`, which the watch shows, and is closed; the request
@@ -174,7 +182,19 @@ its key whatever the route; plain http is for the computer's own tools, on the c
   pointed at `http://localhost:8477` does not get around https. The split is by endpoint, not by
   listener, because the tools and a route of your own both arrive on loopback; the tools stay on
   plain http so the hook (which runs in every session, with no pin to check) needs no change. The
-  bridge logs a refusal (once per address every ten minutes) and the setup page names the address.
+  bridge logs a refusal (once per address every ten minutes; the list of addresses it has logged is
+  pruned as it goes) and the setup page names the address. When one came from another machine (an
+  app from before https, which sent its token in plain http with it), the setup page also says to
+  change the token ([SETUP.md](SETUP.md#updating-to-https-on-the-home-network)).
+- **A route that forwards to `localhost` looks local.** The bridge tells this computer from others by
+  the address a connection comes from. A tunnel, proxy or port forward that runs on this computer
+  and connects onward to `127.0.0.1:8477` (or `localhost`) makes every client that comes through it
+  look like this computer. The app API still needs https and the token there, but the computer's own
+  plain-http endpoints (the setup page is also held to its cookie and `Host`, the hook's question to
+  the token) are then reachable from wherever the route reaches, and the refusals in the log name
+  `127.0.0.1` rather than the real client. Where your route allows it, point its passthrough at the
+  computer's network address (for example `192.168.1.20:8477`, with `CUFF_HOST` set to it) rather
+  than at `localhost`, so the bridge sees those connections as coming from outside.
   There is no setting to serve the phone and watch in plain http (`CUFF_LAN_HTTP` is gone: the apps
   refuse plain http anyway).
 - **Its own certificate** (`bridge/tls-cert.js`). Node can make keys and sign but cannot write an
@@ -183,9 +203,19 @@ its key whatever the route; plain http is for the computer's own tools, on the c
   `crypto.sign`: an ECDSA P-256 key (every Android version the apps support accepts it; Ed25519
   certificates are not accepted by Android's TLS stack everywhere), `O=Cuff Code, CN=Cuff Code
   bridge`, not a CA, for server authentication, valid 825 days. It is made the first time the bridge
-  starts (`tls-key.pem`, `tls-cert.pem` in the state folder, `CUFF_STATE_DIR` respected) and made
-  again **for the same key** when it has fewer than 30 days left, is unreadable, or does not match
-  the key. Node's own `X509Certificate` reads it back in the tests, and so does openssl.
+  starts (`tls-key.pem`, `tls-cert.pem` in the state folder, `CUFF_STATE_DIR` respected). The
+  certificate is made again **for the same key** when it has fewer than 30 days left, is unreadable,
+  or does not match the key: checked at each start, and once a day while the bridge runs (a renewal
+  then takes effect for new connections at once). Node's own `X509Certificate` reads it back in the
+  tests, and so does openssl.
+- **The key is never replaced by accident.** A new key is made only when there is no key file at all
+  (`ENOENT`). It is written with exclusive create and read back, so two bridges starting at once
+  settle on one key. A key file that is there but can't be read (`EBUSY` or `EPERM` from a virus scan
+  or backup, access denied, a folder in its place) is left untouched: the bridge runs without https,
+  and says why in its log and under **Checks** on the setup page, until a restart can read it. One that
+  reads but holds no usable key, still after a short wait (another bridge may be writing it), is
+  renamed to `tls-key.pem.bad-<time>` (never deleted) and a new key made, with a warning in the log
+  and on the setup page that every phone and watch has to pair again.
 - **Pinned, not trusted.** No certificate authority vouches for the certificate, and its name and
   dates do not matter: the pairing code carries the **pin**, base64url (no padding) of the SHA-256 of
   the key's SubjectPublicKeyInfo, and the apps (`BridgeTls.kt`, the same file in both) accept a server
@@ -602,7 +632,7 @@ All under `%USERPROFILE%\.cuffcode\` (`~/.cuffcode/`):
 | File | What |
 | --- | --- |
 | `token` | The access token. Anyone on your network with it can run Claude on this computer. |
-| `tls-key.pem`, `tls-cert.pem` | The bridge's https key (PKCS#8, only you can read it where the system allows) and its self-signed certificate, made on the first start; the certificate is renewed for the same key ([https on the home network](#https-on-the-home-network)). Deleting the key makes a new one, and every phone has to pair again. Treat the key like `token`. |
+| `tls-key.pem`, `tls-cert.pem` | The bridge's https key (PKCS#8, only you can read it where the system allows) and its self-signed certificate, made on the first start; the certificate is renewed for the same key, at start and once a day while the bridge runs ([https on the home network](#https-on-the-home-network)). Deleting the key makes a new one, and every phone has to pair again; a key file that can't be read is left alone (no https until it can), and a damaged one is kept as `tls-key.pem.bad-<time>`. Treat the key like `token`. |
 | `config.json` | Your settings (optional; you write it, or the setup page does). |
 | `tts-cpus` | The `CUFF_TTS_CPUS` list the read-aloud voice server was last started with. |
 | `accounts/` | One login folder per extra claude.ai account added on the setup page. A removed account's folder is set aside in `removed-accounts/`, not deleted. |

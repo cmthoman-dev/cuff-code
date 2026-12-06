@@ -227,11 +227,15 @@ on the network can reach it. To let the phone in you set it to listen on your ne
   https only, from the network and from the computer alike, so a route of your own has to pass
   https through to the bridge. A phone or watch paired before the bridge used https still sends its
   first request in plain http, token included; the bridge refuses it without reading it, and the
-  phone shows that it has to be paired again. There is no setting to let it in.
+  phone shows that it has to be paired again. There is no setting to let it in. As that token has
+  crossed the network unencrypted, change it once the apps are updated (the setup page reminds you
+  when it has seen such a request from another machine;
+  [SETUP.md](SETUP.md#updating-to-https-on-the-home-network)).
 - Anyone on the network who has the token can still run Claude on your computer: keep the token
   private, and on a shared or public network do not set the bridge to `0.0.0.0`.
-- The apps take the bridge's address, token and pin only from a pairing code (or the adb command
-  that carries the same three), refuse plain http addresses and codes without a pin, and hold every
+- The apps take the bridge's address, token and pin only from a pairing code (scanned or pasted on
+  the phone, or the adb command that carries the same link), refuse plain http addresses and codes
+  without a pin, and hold every
   connection to the pin, whatever the route: a certificate a public authority signed does not stand
   in for it. They never switch from https to http.
 - The setup page's Checks warn you when the bridge listens on every network interface. Ways to
