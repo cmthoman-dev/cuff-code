@@ -63,6 +63,7 @@ function machine(o = {}) {
     },
     tcp: async (host, port) => !!ports[port] && !(o.loopbackDown && host === '127.0.0.1'),
     http: async (host, port, p) => {
+      if (o.asked) o.asked.push(host);
       if (ports[port] === 'other') return { status: 404, body: 'nope' };
       if (ports[port] === 'old') return { status: 401, body: '{"error":"Bad token"}' };
       const challenge = new URL(p, 'http://x').searchParams.get('challenge');
@@ -168,7 +169,7 @@ test('a bridge from before the identity check is a warning, not a failure', asyn
 test('0.0.0.0 with no firewall rule: both warn, and the fix names the scoped rule', async () => {
   const r = await run({ files: config({ CUFF_HOST: '0.0.0.0' }), ports: bridgeUp });
   assert.strictEqual(r.bind.status, 'WARN');
-  assert.match(r.bind.text, /plain HTTP/);
+  assert.match(r.bind.text, /https only/);
   assert.strictEqual(r.firewall.status, 'WARN');
   assert.match(r.firewall.fix, /-Profile Private/);
   assert.match(r.firewall.fix, /-RemoteAddress LocalSubnet/);
@@ -178,7 +179,16 @@ test('0.0.0.0 behind a Private, LocalSubnet, program-and-port rule is fine', asy
   const r = await run({ files: config({ CUFF_HOST: '0.0.0.0' }), ports: bridgeUp, firewallRules: [OUR_RULE] });
   assert.strictEqual(r.firewall.status, 'OK');
   assert.strictEqual(r.bind.status, 'OK');
-  assert.match(r.bind.text, /plain HTTP/);
+  assert.match(r.bind.text, /https only/);
+});
+
+test('the network gets https only, whatever an old config.json says (CUFF_LAN_HTTP is gone)', async () => {
+  for (const host of ['0.0.0.0', '192.168.1.20']) {
+    const r = await run({ files: config({ CUFF_HOST: host, CUFF_LAN_HTTP: '1' }), ports: bridgeUp, firewallRules: [OUR_RULE] });
+    assert.strictEqual(r.bind.status, 'OK', host);
+    assert.match(r.bind.text, /https only/);
+    assert.doesNotMatch(r.bind.text, /plain HTTP/i);
+  }
 });
 
 test('a rule that is too broad is called out, field by field', async () => {
@@ -212,9 +222,16 @@ test('a disabled rule does not count', async () => {
   assert.match(r.firewall.text, /no firewall rule/);
 });
 
-test('a home-network address is fine, a public one warns; the identity check goes to that address', async () => {
-  const home = await run({ files: config({ CUFF_HOST: '192.168.1.20' }), ports: bridgeUp, firewallRules: [OUR_RULE] });
+test('a home-network address is fine, a public one warns; the identity check goes to 127.0.0.1 (plain http is not served to the network)', async () => {
+  const asked = [];
+  const home = await run({ files: config({ CUFF_HOST: '192.168.1.20' }), ports: bridgeUp, firewallRules: [OUR_RULE], asked });
   assert.strictEqual(home.bind.status, 'OK');
+  assert.strictEqual(home.identity.status, 'OK');
+  assert.deepStrictEqual(asked, ['127.0.0.1']);
+  // A bridge from before it listened on 127.0.0.1 too is asked at its address.
+  const older = [];
+  await run({ files: config({ CUFF_HOST: '192.168.1.20' }), ports: bridgeUp, firewallRules: [OUR_RULE], loopbackDown: true, asked: older });
+  assert.deepStrictEqual(older, ['192.168.1.20']);
   const pub = await run({ files: config({ CUFF_HOST: '8.8.4.4' }), ports: bridgeUp, firewallRules: [OUR_RULE] });
   assert.strictEqual(pub.bind.status, 'WARN');
 });

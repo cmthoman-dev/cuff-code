@@ -19,7 +19,7 @@ const os = require('os');
 const net = require('net');
 const path = require('path');
 const crypto = require('crypto');
-const http = require('http');
+const testHttps = require('./test-https.js'); // the app API is https only, held to the bridge's key
 const { spawn } = require('child_process');
 
 const BRIDGE = path.join(__dirname, 'bridge.js');
@@ -40,7 +40,7 @@ const freePort = () => new Promise((resolve) => {
 
 function get(url) {
   return new Promise((resolve, reject) => {
-    http.get({ host: '127.0.0.1', port, path: url, headers: { Authorization: 'Bearer ' + TOKEN } }, (res) => {
+    testHttps.get(path.join(root, 'state'), { host: '127.0.0.1', port, path: url, headers: { Authorization: 'Bearer ' + TOKEN } }, (res) => {
       let b = '';
       res.on('data', (d) => { b += d; });
       res.on('end', () => { try { resolve(JSON.parse(b)); } catch (e) { reject(e); } });

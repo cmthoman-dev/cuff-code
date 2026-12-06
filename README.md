@@ -67,8 +67,8 @@ them. Every screen is covered in the [user guide](docs/GUIDE.md).
    ```
 
    `-Lan` lets your phone reach the bridge over your home network. Without it the bridge listens on
-   this computer only, and the phone cannot pair. The bridge speaks plain HTTP, so use `-Lan` only on a
-   network you trust. `-Dictation` and `-Tts` add the speech servers. `node bridge/start.js --doctor`
+   this computer only, and the phone cannot pair. The network gets https only, with the bridge's own
+   certificate, whose key the pairing code pins. `-Dictation` and `-Tts` add the speech servers. `node bridge/start.js --doctor`
    checks the result, and `.\uninstall.ps1` removes it.
 3. Open the phone APK on the phone. Install the watch app over wireless debugging, because Wear OS
    cannot open an APK ([steps](docs/SETUP.md#4-install-and-pair)).
@@ -86,7 +86,7 @@ Watch app → phone relay → bridge → claude CLI
 ```
 
 The watch talks to the phone over the usual Wear OS link (Bluetooth). The phone forwards requests to
-the bridge over HTTP, on your home Wi-Fi or through a tunnel home, and the bridge runs the `claude` command and reads Claude Code's own session files.
+the bridge over HTTPS held to the bridge's own key (pinned when you pair), however the phone reaches home, and the bridge runs the `claude` command and reads Claude Code's own session files.
 [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) has the details.
 
 ## Privacy
@@ -105,8 +105,9 @@ figures. Those endpoints are not documented public APIs and may change. Read Ant
 This is a beta from one developer, built and tested on one setup: Windows 11, a Pixel 9 Pro XL and a
 Pixel Watch 4. Much of it was developed through the app itself: each version was used from the watch to
 work with Claude Code on the next. The install and pairing steps have not been tried on many devices. The apps are not in the Play Store. Wear OS 2
-watches, macOS and Linux are untested. Between the phone and the bridge the traffic is plain HTTP, so
-keep it on a network you trust or go through a TLS tunnel.
+watches, macOS and Linux are untested. Between the phone (or watch) and the bridge the traffic is https,
+held to the bridge's own key by the pairing code; a phone paired before that has to be paired again
+([what changes](docs/SETUP.md#updating-to-https-on-the-home-network)).
 
 ## More
 

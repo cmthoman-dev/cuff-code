@@ -856,19 +856,22 @@ updates by itself when the bridge has new figures; it asks for nothing on a time
 
 <img src="guide/annotated/bridge-setup.png" width="340" alt="Bridge setup">
 
-1. **Bridge URL**: your computer's address. Pairing ([SETUP.md](SETUP.md#pair-the-watch-no-adb):
-   scan the code on the bridge's setup page with the phone app) fills it in; tap to change it.
-2. **Token**: the bridge's password, shown only as *Set*. Pairing fills it in too. Before the
-   watch is paired, this screen also says so at the top and leaves by itself once the phone has
-   sent the address and token.
-3. **Connection**: *Through phone* (the phone makes the watch's requests, on its home Wi-Fi or its
-   tunnel home) or *Watch Wi-Fi / LTE* (the watch reaches the computer itself). Tap **Done**
-   below when finished.
+1. **Paired with**: the bridge the watch uses. Nothing here is typed: the address, the token and
+   the pin of the bridge's https key come only from pairing. Before the watch is paired this reads
+   *Not paired*; a watch paired before the bridge used https reads so too, and says to pair again.
+2. How to pair, or pair again: scan the code on the bridge's setup page with the phone app
+   ([SETUP.md](SETUP.md#pair-the-watch-no-adb)). Before the watch is paired, this screen leaves by
+   itself once the phone has sent the address, token and pin.
+3. **Connection**: *Through phone* (the phone makes the watch's requests, however it reaches the
+   computer) or *Watch Wi-Fi / LTE* (the watch reaches the computer itself). Tap **Done** below
+   when finished.
 
 If you pair with an adb command instead of the phone app
 ([SETUP.md](SETUP.md#pair-with-adb-instead)), the watch first asks **Pair?** with the address it
-would use (never the token), with a warning when that is a plain-http address away from your home
-network; tap **Pair** to save it, or **Cancel**.
+would use and **Key** with the first 12 characters of the pin of the bridge's key (never the token).
+Check that the key matches the one under **Checks** on the bridge's setup page, then tap **Pair** to
+save it, or **Cancel**. The command carries the bridge's pairing link, as the setup page and
+`pair.ps1` give it.
 
 ### About
 
