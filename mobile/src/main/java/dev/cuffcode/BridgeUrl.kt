@@ -56,6 +56,94 @@ object BridgeUrl {
         return address
     }
 
+    /** The scheme of a pairing link. */
+    const val SCHEME = "cuffcode"
+
+    /**
+     * A pairing link, `cuffcode://pair?url=<https address>&token=<token>&pin=<pin>`, as the bridge's
+     * setup page (and pair.ps1) make it, taken apart and checked ([pairing]). It is the one way the
+     * phone and watch learn a bridge's address, token and pin: only [parse] makes a [Link], so whatever
+     * holds one came from a pairing code.
+     */
+    class Link private constructor(val address: Address, val token: String, val pin: String) {
+        /** The bridge's origin, "https://host[:port]". */
+        val url: String get() = address.origin
+
+        /** The link again, as the bridge writes it: what the phone hands on to the watch. */
+        val text: String get() = "$SCHEME://pair?url=${encode(url)}&token=${encode(token)}&pin=${encode(pin)}"
+
+        /** The start of the pin, as the setup page shows it under Checks: to compare before saying yes. */
+        val pinStart: String get() = pin.take(12)
+
+        companion object {
+            /**
+             * The pairing in [text], or null if it is not a pairing link of an https bridge with a token
+             * and a pin. The parts are percent-decoded; a part named twice, or anything a parser could
+             * read two ways (spaces, control characters, a bad escape), makes it no pairing.
+             */
+            fun parse(text: String?): Link? {
+                val query = pairQuery(text) ?: return null
+                val fields = HashMap<String, String>()
+                for (part in query.split('&')) {
+                    if (part.isEmpty()) continue
+                    val eq = part.indexOf('=')
+                    val key = decode(if (eq < 0) part else part.substring(0, eq)) ?: return null
+                    val value = decode(if (eq < 0) "" else part.substring(eq + 1)) ?: return null
+                    if (key in FIELDS && fields.put(key, value) != null) return null
+                }
+                val token = fields["token"].orEmpty().trim()
+                val pin = fields["pin"].orEmpty().trim()
+                val address = pairing(fields["url"], token, pin) ?: return null
+                return Link(address, token, pin)
+            }
+
+            private val FIELDS = setOf("url", "token", "pin")
+        }
+    }
+
+    /** Whether [text] is a cuffcode://pair link at all, whether or not [Link.parse] takes it (an old bridge's has no pin). */
+    fun isPairingLink(text: String?): Boolean = pairQuery(text) != null
+
+    /** The query of a cuffcode://pair link (without a fragment), or null when [text] is not one. */
+    private fun pairQuery(text: String?): String? {
+        val s = text?.trim() ?: return null
+        if (s.any { it.isWhitespace() || it.isISOControl() || it.code > 126 }) return null
+        val start = listOf("$SCHEME://pair?", "$SCHEME://pair/?").firstOrNull { s.startsWith(it, ignoreCase = true) } ?: return null
+        return s.substring(start.length).substringBefore('#')
+    }
+
+    private const val HEX = "0123456789ABCDEF"
+
+    /** Percent-decodes [s] as UTF-8; null for a bad escape or bytes that are not UTF-8. A '+' stays a '+'. */
+    private fun decode(s: String): String? {
+        if ('%' !in s) return s
+        val bytes = java.io.ByteArrayOutputStream()
+        var i = 0
+        while (i < s.length) {
+            if (s[i] == '%') {
+                if (i + 2 >= s.length) return null
+                val hi = HEX.indexOf(s[i + 1].uppercaseChar())
+                val lo = HEX.indexOf(s[i + 2].uppercaseChar())
+                if (hi < 0 || lo < 0) return null
+                bytes.write(hi * 16 + lo)
+                i += 3
+            } else {
+                bytes.write(s[i].code)
+                i++
+            }
+        }
+        return runCatching { Charsets.UTF_8.newDecoder().decode(java.nio.ByteBuffer.wrap(bytes.toByteArray())).toString() }.getOrNull()
+    }
+
+    /** Percent-encodes [s] as encodeURIComponent does for the characters a pairing link holds. */
+    private fun encode(s: String): String = buildString {
+        for (b in s.toByteArray(Charsets.UTF_8)) {
+            val c = b.toInt() and 0xff
+            if (c in 'A'.code..'Z'.code || c in 'a'.code..'z'.code || c in '0'.code..'9'.code || c == '-'.code || c == '_'.code || c == '.'.code || c == '~'.code) append(c.toChar())
+            else append('%').append(HEX[c shr 4]).append(HEX[c and 15])
+        }
+    }
+
     private fun parseWith(text: String?, anyPath: Boolean): Address? {
         val s = text?.trim() ?: return null
         // Nothing a parser could read two ways: no spaces, control characters or backslashes anywhere.

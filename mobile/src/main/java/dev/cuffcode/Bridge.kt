@@ -74,6 +74,9 @@ object Bridge {
      */
     fun open(context: Context, url: String): HttpURLConnection = BridgeTls.open(url, pinFor(context, url))
 
+    /** Forgets what is kept in memory, so the next call reads the preferences again (for tests). */
+    internal fun reload() = synchronized(lock) { known = null; knownPin = null }
+
     /** The "pin" a message from the watch carries; null when it carries none (an older watch app). */
     fun pinIn(message: org.json.JSONObject): String? = if (message.has("pin")) message.optString("pin") else null
 

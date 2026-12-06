@@ -1,7 +1,6 @@
 package dev.cuffcode
 
 import android.content.Context
-import android.net.Uri
 import com.google.android.gms.tasks.Tasks
 import com.google.android.gms.wearable.Wearable
 import org.json.JSONObject
@@ -11,8 +10,9 @@ import javax.net.ssl.SSLException
 /**
  * Pairs the watch with the bridge, the one way it is set: the bridge's setup page (on the computer)
  * shows a link, `cuffcode://pair?url=<bridge's https address>&token=<token>&pin=<pin>`, as a QR code
- * and as text. This takes that link (scanned, pasted or opened) and sends the address, token and pin
- * to the watch app over the Wear OS link, as a request the watch answers once it has saved them.
+ * and as text. This takes that link (scanned, pasted or opened), parses it ([BridgeUrl.Link], the same
+ * parser the watch uses) and sends the watch the link itself over the Wear OS link, as a request the
+ * watch answers once it has parsed it the same way and saved it.
  *
  * The pin is the SHA-256 of the bridge's https key ([BridgeTls]): with it, the phone and watch talk to
  * that bridge and nothing else, whatever way they reach it. A link without one, or to a plain http
@@ -22,36 +22,19 @@ import javax.net.ssl.SSLException
  */
 object Pairing {
     const val PATH = "/cuff-code/pair"
-    const val SCHEME = "cuffcode"
-
-    /** The bridge's https [address] (see [BridgeUrl.parse]: no user name, no path), the token, and the [pin] of its key. */
-    class Link(val address: BridgeUrl.Address, val token: String, val pin: String) {
-        val url: String get() = address.origin
-    }
 
     /**
      * The bridge's https address, token and pin in [text], or null if it is not a pairing link (see
-     * [BridgeUrl.pairing]). The address is taken apart and checked, not matched against a pattern:
+     * [BridgeUrl.Link.parse]). The address is taken apart and checked, not matched against a pattern:
      * `https://192.168.1.5@evil.com` is a link to evil.com, whatever its start looks like.
      */
-    fun parse(text: String?): Link? {
-        val uri = link(text) ?: return null
-        val token = uri.getQueryParameter("token").orEmpty().trim()
-        val pin = uri.getQueryParameter("pin").orEmpty().trim()
-        val address = BridgeUrl.pairing(uri.getQueryParameter("url"), token, pin) ?: return null
-        return Link(address, token, pin)
-    }
+    fun parse(text: String?): BridgeUrl.Link? = BridgeUrl.Link.parse(text)
 
     /** A cuffcode://pair link that [parse] does not take: from a bridge that did not use https yet (plain http, no pin). */
-    fun isOld(text: String?): Boolean = link(text) != null && parse(text) == null
+    fun isOld(text: String?): Boolean = BridgeUrl.isPairingLink(text) && parse(text) == null
 
-    private fun link(text: String?): Uri? {
-        val uri = runCatching { Uri.parse(text.orEmpty().trim()) }.getOrNull() ?: return null
-        return if (uri.scheme == SCHEME && uri.host == "pair") uri else null
-    }
-
-    /** Checks the bridge from the phone, then hands the watch the address and token. Blocks: run it off the main thread. Returns what to tell the user. */
-    fun run(context: Context, link: Link): String {
+    /** Checks the bridge from the phone, then hands the watch the pairing link. Blocks: run it off the main thread. Returns what to tell the user. */
+    fun run(context: Context, link: BridgeUrl.Link): String {
         val lines = mutableListOf<String>()
         when (val code = check(link)) {
             200 -> lines += "The phone reaches the bridge, and it accepts the token."
@@ -71,7 +54,7 @@ object Pairing {
     private const val WRONG_KEY = -1
 
     /** The HTTP status of a cheap, authorised request to the bridge; 0 if it could not be reached, [WRONG_KEY] if it was not the bridge. */
-    private fun check(link: Link): Int = try {
+    private fun check(link: BridgeUrl.Link): Int = try {
         val conn = BridgeTls.open(link.url + "/api/settings", link.pin)
         try {
             conn.connectTimeout = 5_000
@@ -90,14 +73,15 @@ object Pairing {
         0
     }
 
-    private fun tell(context: Context, link: Link): String {
+    private fun tell(context: Context, link: BridgeUrl.Link): String {
         val nodes = try {
             Tasks.await(Wearable.getNodeClient(context).connectedNodes, 10, TimeUnit.SECONDS)
         } catch (e: Exception) {
             return "Could not look for the watch: ${e.message ?: e.javaClass.simpleName}"
         }
         if (nodes.isEmpty()) return "No watch is connected to this phone. Check that it is paired and its Bluetooth is on, then try again."
-        val request = JSONObject().put("url", link.url).put("token", link.token).put("pin", link.pin).toString().toByteArray()
+        // The link itself, which the watch parses as this app did: nothing but a pairing link sets its bridge.
+        val request = JSONObject().put("link", link.text).toString().toByteArray()
         var failure = ""
         for (node in nodes) {
             try {

@@ -39,8 +39,21 @@ const started = new WeakSet();
 
 /** A TLS record carrying a handshake: how every TLS connection opens. */
 const TLS_HANDSHAKE = 0x16;
-/** How long a new connection may take to send its first byte before it is dropped. */
-const FIRST_BYTE_MS = 30_000;
+/**
+ * How long a new connection may take to send its first byte before it is dropped. The apps send
+ * theirs (the TLS hello, or the request) as soon as they connect: this only ends connections that
+ * stay silent.
+ */
+const FIRST_BYTE_MS = 10_000;
+/** How long a TLS handshake may take (Node's default is 120 s); for the https server's handshakeTimeout. */
+const HANDSHAKE_MS = 10_000;
+/** How long a refused plain-http connection is kept, whatever it sends, before it is closed. */
+const REFUSE_MS = 5_000;
+/**
+ * Connections each listener holds at once, beyond which new ones are closed. The watch and phone hold
+ * a few (a kept connection, the held sync and push requests) and each session's hook one for a moment.
+ */
+const MAX_CONNECTIONS = 256;
 
 /**
  * A net.Server that hands each connection to [secure] (an https.Server, or null for none) when it opens
@@ -67,6 +80,7 @@ function sniffing({ plain, secure, plainAllowed, refusePlain }) {
     };
     socket.once('readable', first);
   });
+  server.maxConnections = MAX_CONNECTIONS;
   // The http and https servers never listen themselves, but their timeouts for a slow or stalled
   // request (headersTimeout, requestTimeout) are only checked once they are "listening": tell them
   // when this one is, and close them with it.
@@ -85,4 +99,37 @@ function tlsGroups(canUse) {
   return canUse(hybrid) ? hybrid : 'X25519:P-256:P-384';
 }
 
-module.exports = { isLoopbackHost, isAllInterfaces, needsLoopbackListener, listenHosts, isLoopbackAddress, sniffing, tlsGroups, TLS_HANDSHAKE };
+/**
+ * Answers a refused plain-http connection with [response] (the whole http response, as text) and
+ * closes it. What the client sends is read and dropped (unread, the close could reset the connection
+ * before the answer arrives), never parsed. The connection is destroyed [deadline] ms after this
+ * whatever it sends meanwhile: a fixed deadline, not an idle one that each byte would push back.
+ */
+function refuse(socket, response, deadline = REFUSE_MS) {
+  const timer = setTimeout(() => socket.destroy(), deadline);
+  timer.unref();
+  socket.once('close', () => clearTimeout(timer));
+  socket.resume();
+  socket.end(response);
+}
+
+/**
+ * When each address was last logged as refused, to log it at most once per [every] ms. Entries older
+ * than that are dropped as new ones come in, and at most [max] are kept (the oldest go first), so
+ * many addresses can't make it grow without end. [shouldLog](from, now) says whether to log now.
+ */
+function refusalLog({ every = 10 * 60_000, max = 1024 } = {}) {
+  const logged = new Map(); // address -> when it was last logged, oldest first
+  return {
+    shouldLog(from, now = Date.now()) {
+      for (const [k, t] of logged) { if (now - t > every) logged.delete(k); else break; }
+      if (logged.has(from)) return false;
+      logged.set(from, now);
+      while (logged.size > max) logged.delete(logged.keys().next().value);
+      return true;
+    },
+    get size() { return logged.size; },
+  };
+}
+
+module.exports = { isLoopbackHost, isAllInterfaces, needsLoopbackListener, listenHosts, isLoopbackAddress, sniffing, tlsGroups, refuse, refusalLog, TLS_HANDSHAKE, FIRST_BYTE_MS, HANDSHAKE_MS, REFUSE_MS, MAX_CONNECTIONS };

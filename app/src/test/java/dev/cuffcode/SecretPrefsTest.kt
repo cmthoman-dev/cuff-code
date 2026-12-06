@@ -122,7 +122,7 @@ class SecretPrefsTest {
         prefs.edit().clear().commit()
         val settings = Settings(context)
         assertFalse(settings.configured)
-        settings.pair("https://192.168.1.5:8477", "  abcdef123456 ", TestBridgeKey.PIN_A)
+        settings.pair(TestBridgeKey.link("https://192.168.1.5:8477", "%20%20abcdef123456%20"))
         assertEquals("abcdef123456", settings.token)
         assertTrue(settings.configured)
         assertEquals("abcdef123456", Settings(context).token)

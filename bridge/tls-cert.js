@@ -8,8 +8,9 @@
 //
 // Nothing trusts the certificate because of who signed it. The pairing link carries the SHA-256 of
 // its public key (the "pin"), and the phone and watch accept this bridge's key and no other. The key
-// is kept; when the certificate nears its end a new one is made for the same key, so the pin, and
-// every paired phone, stay as they are.
+// is kept; when the certificate nears its end (checked at each start and once a day while the bridge
+// runs) a new one is made for the same key, so the pin, and every paired phone, stay as they are. A
+// key is only made when there is no key file at all: one that can't be read is left alone.
 
 const crypto = require('crypto');
 const fs = require('fs');
@@ -153,49 +154,113 @@ function pinOf(key) {
 }
 
 /** Writes [text] to [file], readable by its owner only where the system allows that (not on Windows, whose user folder already is). */
-function writePrivate(file, text) {
+function writePrivate(file, text, fsx = fs) {
   const tmp = file + '.' + process.pid + '.tmp';
-  fs.writeFileSync(tmp, text, { mode: 0o600 });
-  fs.renameSync(tmp, file);
+  fsx.writeFileSync(tmp, text, { mode: 0o600 });
+  fsx.renameSync(tmp, file);
+}
+
+/** The key in PEM [text] when it is an EC P-256 private key; null for anything else. */
+function parseKey(text) {
+  try {
+    const key = crypto.createPrivateKey(text);
+    if (key.asymmetricKeyType === 'ec' && key.asymmetricKeyDetails.namedCurve === 'prime256v1') return key;
+  } catch {}
+  return null;
+}
+
+/** Blocks for [ms]: only at start, while another bridge may be writing the key. */
+const pause = (ms) => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
+
+/**
+ * The key file's text, or null when there is no key file (ENOENT). Any other failure (busy or locked
+ * by a virus scan or a backup, access denied, a folder in its place) throws with code KEY_UNREADABLE:
+ * the key is there, so it is never replaced for that, and https stays off until it can be read.
+ */
+function readKeyFile(file, fsx) {
+  try {
+    return fsx.readFileSync(file, 'utf8');
+  } catch (e) {
+    if (e.code === 'ENOENT') return null;
+    const err = new Error(`could not read the https key ${file} (${e.code || e.message}). It is left as it is, and https stays off (the phone and watch can't reach the bridge) until the bridge can read it: let whatever holds the file (a virus scan, a backup) finish, then restart the bridge. Paired phones and watches work again then, with no new pairing`);
+    err.code = 'KEY_UNREADABLE';
+    err.cause = e;
+    throw err;
+  }
+}
+
+/** How long to wait, each time, for a key file that does not hold a key yet (another bridge writing it). */
+const KEY_WAITS = [50, 100, 200, 400, 800];
+
+/**
+ * The bridge's key from [keyFile], made only when there is no key file at all. A new key is written
+ * with exclusive create and then read back, so two bridges starting together settle on one key. A
+ * key file that can't be read is left alone ([readKeyFile] throws). One that reads but holds no usable
+ * key, still after a short wait (another bridge may be writing it), is renamed aside to
+ * tls-key.pem.bad-<time> and a new key made: [replaced] names that file, and every paired phone has to
+ * pair again.
+ */
+function loadKey(keyFile, { fsx = fs, waits = KEY_WAITS } = {}) {
+  let created = false;
+  let replaced = '';
+  let tries = 0;
+  for (;;) {
+    const text = readKeyFile(keyFile, fsx);
+    if (text === null) {
+      const fresh = crypto.generateKeyPairSync('ec', { namedCurve: 'prime256v1' }).privateKey;
+      try {
+        fsx.writeFileSync(keyFile, fresh.export({ type: 'pkcs8', format: 'pem' }), { mode: 0o600, flag: 'wx' });
+        created = true;
+      } catch (e) {
+        if (e.code !== 'EEXIST') throw e; // another bridge made one first: read theirs
+      }
+      continue;
+    }
+    const key = parseKey(text);
+    if (key) return { key, created, replaced };
+    if (tries < waits.length) { pause(waits[tries++]); continue; }
+    if (replaced) throw new Error(`the https key ${keyFile}, made just now, does not read back as a key`);
+    const bad = keyFile + '.bad-' + new Date().toISOString().replace(/[-:]/g, '').replace(/\.\d+Z$/, 'Z');
+    fsx.renameSync(keyFile, bad); // if this fails nothing is overwritten, and https stays off
+    replaced = path.basename(bad);
+    tries = 0;
+  }
 }
 
 /**
- * The key and certificate in [dir], made the first time, and the certificate made again for the
- * same key when it is missing, unreadable, not for that key, or within [RENEW_DAYS] of its end.
- * Returns { key, cert (PEM text), pin, notAfter, created, renewed }. [now] is for tests.
+ * The certificate for [key] (a KeyObject or PEM) from [dir], made again for the same key when it is
+ * missing, unreadable, not for that key, or within [RENEW_DAYS] of its end. Never touches the key. A
+ * certificate that can't be saved is still used (it is made from the key: the pin is the same).
+ * Returns { cert (PEM text), notAfter, renewed }.
  */
-function ensure(dir, { now = new Date() } = {}) {
-  const keyFile = path.join(dir, KEY_FILE);
+function renewCert(dir, key, { now = new Date(), fsx = fs } = {}) {
   const certFile = path.join(dir, CERT_FILE);
-  let key = null;
-  let created = false;
+  const k = key instanceof crypto.KeyObject ? key : crypto.createPrivateKey(key);
   try {
-    key = crypto.createPrivateKey(fs.readFileSync(keyFile, 'utf8'));
-    if (key.asymmetricKeyType !== 'ec' || key.asymmetricKeyDetails.namedCurve !== 'prime256v1') key = null;
-  } catch { key = null; }
-  if (!key) {
-    key = crypto.generateKeyPairSync('ec', { namedCurve: 'prime256v1' }).privateKey;
-    writePrivate(keyFile, key.export({ type: 'pkcs8', format: 'pem' }));
-    created = true;
-  }
-  let cert = null;
-  try {
-    const text = fs.readFileSync(certFile, 'utf8');
+    const text = fsx.readFileSync(certFile, 'utf8');
     const x = new crypto.X509Certificate(text);
-    const fits = x.checkPrivateKey(key) && new Date(x.validTo).getTime() - now.getTime() > RENEW_DAYS * DAY;
-    if (fits) cert = text;
-  } catch { cert = null; }
-  let renewed = false;
-  if (!cert) {
-    cert = toPem(makeCertificate(key, { notBefore: new Date(now.getTime() - DAY) }), 'CERTIFICATE');
-    writePrivate(certFile, cert);
-    renewed = !created;
-  }
-  const x = new crypto.X509Certificate(cert);
-  return { key: key.export({ type: 'pkcs8', format: 'pem' }), cert, pin: pinOf(x), notAfter: x.validTo, created, renewed };
+    if (x.checkPrivateKey(k) && new Date(x.validTo).getTime() - now.getTime() > RENEW_DAYS * DAY) return { cert: text, notAfter: x.validTo, renewed: false };
+  } catch {}
+  const cert = toPem(makeCertificate(k, { notBefore: new Date(now.getTime() - DAY) }), 'CERTIFICATE');
+  try { writePrivate(certFile, cert, fsx); } catch {}
+  return { cert, notAfter: new crypto.X509Certificate(cert).validTo, renewed: true };
 }
 
-module.exports = { ensure, makeCertificate, pinOf, toPem, KEY_FILE, CERT_FILE, VALID_DAYS, RENEW_DAYS, _der: { len, tlv, int, oid, time } };
+/**
+ * The key and certificate in [dir]: the key made only when there is no key file ([loadKey]), the
+ * certificate made again for the same key when needed ([renewCert]; the bridge also checks it once a
+ * day while it runs). Returns { key (PEM), cert (PEM text), pin, notAfter, created, renewed, replaced }.
+ * Throws, and changes nothing, when the key file is there but can't be read (code KEY_UNREADABLE).
+ * [now], [fs] and [waits] are for tests.
+ */
+function ensure(dir, { now = new Date(), fs: fsx = fs, waits } = {}) {
+  const { key, created, replaced } = loadKey(path.join(dir, KEY_FILE), { fsx, waits });
+  const c = renewCert(dir, key, { now, fsx });
+  const x = new crypto.X509Certificate(c.cert);
+  return { key: key.export({ type: 'pkcs8', format: 'pem' }), cert: c.cert, pin: pinOf(x), notAfter: x.validTo, created, renewed: c.renewed && !created && !replaced, replaced };
+}
+
+module.exports = { ensure, renewCert, makeCertificate, pinOf, toPem, KEY_FILE, CERT_FILE, VALID_DAYS, RENEW_DAYS, _der: { len, tlv, int, oid, time } };
 
 // `node tls-cert.js --pin <state folder>`: the pin of the bridge's key, which every pairing carries
 // whatever the address (bridge/pair.ps1); nothing when the bridge has no certificate yet.

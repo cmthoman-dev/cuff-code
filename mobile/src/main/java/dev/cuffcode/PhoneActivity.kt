@@ -172,7 +172,7 @@ class PhoneActivity : Activity() {
         if (confirm) {
             AlertDialog.Builder(this)
                 .setTitle("Pair the watch?")
-                .setMessage("The watch will use the bridge at $where. Only continue if you opened this link from your own bridge's setup page.")
+                .setMessage("The watch will use the bridge at $where, with the key whose pin starts ${link.pinStart}… (the bridge's setup page shows it under Checks). Only continue if you opened this link from your own bridge's setup page.")
                 .setPositiveButton("Pair") { _, _ -> send(link) }
                 .setNegativeButton("Cancel") { _, _ -> paste.setText("") } // the link holds the token
                 .setOnCancelListener { paste.setText("") }
@@ -182,7 +182,7 @@ class PhoneActivity : Activity() {
         }
     }
 
-    private fun send(link: Pairing.Link) {
+    private fun send(link: BridgeUrl.Link) {
         pairStatus.text = "\nPairing with ${link.address.hostPort}…"
         Thread {
             val result = try { Pairing.run(this, link) } catch (e: Exception) { "Pairing failed: ${e.message ?: e.javaClass.simpleName}" }

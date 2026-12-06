@@ -113,13 +113,21 @@ const TOKEN = loadToken();
 // of the key, which the phone and watch accept and nothing else. Without them (the folder can't be
 // written) the phone and watch can't reach the bridge at all: plain http is only for this computer's
 // own tools (localTool, below).
+// A key file that is there but can't be read (busy, locked, access denied) is never replaced: https
+// stays off, and TLS_ERROR says why (the log, and the setup page's Checks).
 let TLS = null;
+let TLS_ERROR = '';
+let TLS_REPLACED = '';
 try {
   TLS = tlsCert.ensure(STATE_DIR);
-  if (TLS.created) console.log(`[${new Date().toISOString()}] Made this bridge's https key and certificate (${tlsCert.KEY_FILE}, ${tlsCert.CERT_FILE} in the state folder). The pairing code on the setup page carries its pin: a phone paired before this has to scan it again.`);
+  if (TLS.replaced) {
+    TLS_REPLACED = TLS.replaced;
+    console.error(`[${new Date().toISOString()}] WARNING: ${tlsCert.KEY_FILE} in the state folder held no usable key, so it was renamed to ${TLS.replaced} and a NEW https key was made. EVERY paired phone and watch must pair again: show the pairing code on the setup page and scan it with the phone app.`);
+  } else if (TLS.created) console.log(`[${new Date().toISOString()}] Made this bridge's https key and certificate (${tlsCert.KEY_FILE}, ${tlsCert.CERT_FILE} in the state folder). The pairing code on the setup page carries its pin: a phone paired before this has to scan it again.`);
   else if (TLS.renewed) console.log(`[${new Date().toISOString()}] Made a new https certificate for the same key: the pin, and paired phones, are unchanged.`);
 } catch (e) {
-  console.error(`[${new Date().toISOString()}] No https: could not make or read the key and certificate in ${STATE_DIR} (${e.message}). The phone and watch cannot reach the bridge until it can.`);
+  TLS_ERROR = e.code === 'KEY_UNREADABLE' ? 'No https: ' + e.message + '.' : `No https: could not make or read the key and certificate in ${STATE_DIR} (${e.message}). The phone and watch cannot reach the bridge until it can.`;
+  console.error(`[${new Date().toISOString()}] ${TLS_ERROR}`);
 }
 
 function defaultDesktopDir() {
@@ -4697,8 +4705,9 @@ async function setupState() {
   for (const list of Object.values(os.networkInterfaces())) for (const n of list || []) if (n.family === 'IPv4' && !n.internal) ips.push(n.address);
   return {
     host: HOST, port: PORT, ips, platform: process.platform, node: process.version,
-    tls: TLS ? { pin: TLS.pin, until: TLS.notAfter, groups: TLS_GROUPS } : null,
-    plainRefused: plainRefused.at ? { at: plainRefused.at, from: plainRefused.from, what: plainRefused.what } : null,
+    tls: TLS ? { pin: TLS.pin, until: TLS.notAfter, groups: TLS_GROUPS, replaced: TLS_REPLACED } : null,
+    tlsError: TLS_ERROR,
+    plainRefused: plainRefused.at ? { at: plainRefused.at, from: plainRefused.from, what: plainRefused.what, remoteAt: plainRefused.remoteAt } : null,
     cpus: { host: cpuInfo('host'), wsl: cpuInfo('wsl') },
     settings: SETUP_KEYS.map(([key, def, help, extra]) => ({ key, def, help, label: (extra || {}).label || '', cpus: (extra || {}).cpus || '', value: cfg[key] === undefined ? '' : String(cfg[key]), env: key !== 'node' && process.env[key] !== undefined && cfg[key] === undefined })),
     accounts: rows,
@@ -4728,7 +4737,10 @@ function setupPairing(req) {
   const link = pairingLink(url, pin);
   return {
     url, link, pin, svg: qrSvg(link),
-    adb: 'adb shell am start -n dev.cuffcode/.MainActivity --es url "' + url + '" --es token "' + TOKEN + '" --es pin "' + pin + '"',
+    // The watch takes the same pairing link, parsed as the phone app parses it; nothing else sets its
+    // bridge. adb hands the command to the watch's shell, where the link's & signs need the single
+    // quotes; the double quotes around them keep those through the computer's own shell.
+    adb: 'adb shell am start -n dev.cuffcode/.MainActivity --es link "\'' + link + '\'"',
   };
 }
 async function setupRoute(req, key) {
@@ -5276,32 +5288,48 @@ const requestHandler = async (req, res) => {
 const TLS_GROUPS = listen.tlsGroups((groups) => { try { tls.createSecureContext({ ecdhCurve: groups }); return true; } catch { return false; } });
 const plainServer = http.createServer(requestHandler);
 // Session tickets (Node's default) let a phone that comes back resume without the full handshake.
-const secureServer = TLS ? https.createServer({ key: TLS.key, cert: TLS.cert, minVersion: 'TLSv1.2', ecdhCurve: TLS_GROUPS }, requestHandler) : null;
+// A handshake gets HANDSHAKE_MS (10 s, not Node's 120): a phone on a slow network completes it in well under that.
+const tlsOptions = () => ({ key: TLS.key, cert: TLS.cert, minVersion: 'TLSv1.2', ecdhCurve: TLS_GROUPS });
+const secureServer = TLS ? https.createServer({ ...tlsOptions(), handshakeTimeout: listen.HANDSHAKE_MS }, requestHandler) : null;
+// The certificate is renewed (same key, same pin) at each start, and checked once a day while the
+// bridge runs: a bridge that runs for years keeps a certificate in date.
+if (secureServer) {
+  setInterval(() => {
+    try {
+      const r = tlsCert.renewCert(STATE_DIR, TLS.key);
+      if (!r.renewed) return;
+      TLS.cert = r.cert;
+      TLS.notAfter = r.notAfter;
+      secureServer.setSecureContext(tlsOptions());
+      console.log(`[${new Date().toISOString()}] Made a new https certificate for the same key: the pin, and paired phones, are unchanged.`);
+    } catch (e) { console.error(`[${new Date().toISOString()}] Could not renew the https certificate: ${e.message}`); }
+  }, 24 * 60 * 60 * 1000).unref();
+}
 // The phone and watch ask every few seconds while Claude works. A connection kept open between those
 // requests saves a TCP and TLS handshake each time (Node's default closes it after 5 seconds idle).
 if (secureServer) secureServer.keepAliveTimeout = 65_000;
 const PLAIN_REFUSED = 'The bridge uses https now: pair the watch again (scan the code on the bridge\'s setup page with the phone app).';
-const plainRefused = { at: 0, from: '', what: '', logged: new Map() };
+// The last refusal, for the setup page; [remoteAt] is when one last came from another machine (an
+// app from before https, which sent its token in plain http with it: the setup page says to change
+// the token). Each address is logged at most once every ten minutes, and the log of that is pruned.
+const plainRefused = { at: 0, from: '', what: '', remoteAt: 0, log: listen.refusalLog() };
 function noteRefused(address, what) {
   const from = String(address || '').replace(/^::ffff:/, '');
   const now = Date.now();
   plainRefused.at = now;
   plainRefused.from = from;
   plainRefused.what = what;
-  if (now - (plainRefused.logged.get(from) || 0) > 10 * 60_000) {
-    plainRefused.logged.set(from, now);
-    console.log(`[${new Date(now).toISOString()}] Refused ${what} from ${from}: the phone and watch use https, held to this bridge's key. Pair the watch again (setup page, Pair the watch)` + (listen.isLoopbackAddress(address) ? '; a tunnel or proxy on this computer must pass https through to the bridge, not send it plain http.' : '.'));
+  if (!listen.isLoopbackAddress(address)) plainRefused.remoteAt = now;
+  if (plainRefused.log.shouldLog(from, now)) {
+    console.log(`[${new Date(now).toISOString()}] Refused ${what} from ${from}: the phone and watch use https, held to this bridge's key. Pair the watch again (setup page, Pair the watch)` + (listen.isLoopbackAddress(address) ? '; a tunnel or proxy on this computer must pass https through to the bridge, not send it plain http.' : '. An app from before https sends its token in plain http with that request: once the apps are updated, change the token (delete the token file in the state folder, restart the bridge) and pair again.'));
   }
 }
 // Plain http from another machine: answered without reading a byte of the request.
 function refusePlain(socket) {
   noteRefused(socket.remoteAddress, 'plain http');
   const body = JSON.stringify({ error: PLAIN_REFUSED, https: true });
-  // What the client sends is read and dropped (unread, the close could reset the connection before
-  // the answer arrives); it is never parsed.
-  socket.resume();
-  socket.setTimeout(5_000, () => socket.destroy());
-  socket.end('HTTP/1.1 426 Upgrade Required\r\nUpgrade: TLS/1.2, HTTP/1.1\r\nConnection: close\r\nContent-Type: application/json; charset=utf-8\r\nContent-Length: ' + Buffer.byteLength(body) + '\r\n\r\n' + body);
+  // Answered and closed within a fixed time, whatever the client keeps sending (listen.refuse).
+  listen.refuse(socket, 'HTTP/1.1 426 Upgrade Required\r\nUpgrade: TLS/1.2, HTTP/1.1\r\nConnection: close\r\nContent-Type: application/json; charset=utf-8\r\nContent-Length: ' + Buffer.byteLength(body) + '\r\n\r\n' + body);
 }
 const plainAllowed = (socket) => listen.isLoopbackAddress(socket.remoteAddress);
 const listener = () => listen.sniffing({ plain: plainServer, secure: secureServer, plainAllowed, refusePlain });

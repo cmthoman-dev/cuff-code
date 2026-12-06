@@ -198,8 +198,9 @@ class Settings(context: Context) {
 
     /*
      * Where the bridge is: its https address, its token and the pin of its key ([BridgeTls]), set
-     * together by pairing and in no other way (a pairing code scanned by the phone app, or the adb
-     * command the bridge's setup page and pair.ps1 give). Nothing is typed on the watch.
+     * together by pairing and in no other way: a pairing link, parsed ([BridgeUrl.Link]), that the
+     * phone app sends after scanning the code, or that the adb command the bridge's setup page and
+     * pair.ps1 give carries. Nothing is typed on the watch.
      */
 
     /** The bridge's address, "https://host[:port]"; empty before pairing. */
@@ -217,14 +218,12 @@ class Settings(context: Context) {
         get() = secrets.get("token").orEmpty()
 
     /**
-     * Pairing: the bridge's https address, token and pin, together. Anything else (plain http, no pin,
-     * no token) is refused, and what was saved stays.
+     * Pairing: the bridge's https address, token and pin, together, from a parsed pairing link (only
+     * [BridgeUrl.Link.parse] makes one, and it takes nothing but an https address, a token and a pin).
      */
-    fun pair(address: String, token: String, pin: String) {
-        val origin = BridgeUrl.parse(address.trim())?.takeIf { it.scheme == "https" }?.origin
-        require(origin != null && BridgeTls.isPin(pin.trim()) && token.trim().isNotEmpty()) { "Not a pairing: an https address, a token and a pin go together" }
-        prefs.edit().putString("url", origin).putString("pin", pin.trim()).apply()
-        secrets.put("token", token.trim())
+    fun pair(link: BridgeUrl.Link) {
+        prefs.edit().putString("url", link.url).putString("pin", link.pin).apply()
+        secrets.put("token", link.token)
     }
 
     /** Whether a token is set, without opening it: nothing waits for the keystore to find that out. */

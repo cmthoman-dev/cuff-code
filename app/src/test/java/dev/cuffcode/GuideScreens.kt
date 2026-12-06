@@ -43,7 +43,7 @@ class GuideScreens {
     fun pointAtPretendBridge() {
         // Paired as the phone app pairs it: the pretend bridge's https address, a token and the pin of its key.
         Settings(context).apply {
-            pair("https://127.0.0.1:${server.localPort}", "guide-token", TestBridgeKey.PIN_A)
+            pair(TestBridgeKey.link("https://127.0.0.1:${server.localPort}", "guide-token"))
             viaPhone = false
         }
         CuffThemes.current = CuffThemes.default
@@ -619,7 +619,7 @@ class GuideScreens {
     @Test fun modelCompact() = shot("model-compact", Screen.Home, chat, Screen.Model(PROJECT, "s-rc", "Fix the sync test"), ready = "Opus 5.5 · high", scroll = 20, tap = "Max", after = 2)
     @Test fun archive() = shot("archive", Screen.Home, Screen.Archive(PROJECT, "s-icons", "Swap the app icons for the new set"), ready = "Archive chat?")
     @Test fun setup() {
-        Settings(context).pair("https://192.168.1.20:8477", "guide-token", TestBridgeKey.PIN_A) // an address as it would be at home (this screen asks nothing of it)
+        Settings(context).pair(TestBridgeKey.link("https://192.168.1.20:8477", "guide-token")) // an address as it would be at home (this screen asks nothing of it)
         shot("bridge-setup", Screen.Home, Screen.Display, Screen.Setup, ready = "Bridge setup", nudge = 0.25f)
         // Nothing to type: the address, token and pin come from pairing only.
         compose.onNode(hasText("Paired with 192.168.1.20:8477")).assertExists()

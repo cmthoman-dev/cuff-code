@@ -106,12 +106,88 @@ test('ensure: made once and kept; renewed for the same key near its end; a bad k
     const d = tlsCert.ensure(dir);
     assert.ok(d.renewed);
     assert.strictEqual(d.pin, a.pin);
-    // A key that can't be read: a new key, so a new pin (pairing again is needed then, and only then).
+    // A key file that reads but holds no key, still after the wait for another bridge writing it: set
+    // aside (never deleted), and a new key, so a new pin (pairing again is needed then, and only then).
     fs.writeFileSync(path.join(dir, tlsCert.KEY_FILE), 'not a key');
-    const e = tlsCert.ensure(dir);
-    assert.ok(e.created);
+    const e = tlsCert.ensure(dir, { waits: [1, 1] });
+    assert.ok(e.created && !e.renewed);
+    assert.match(e.replaced, /^tls-key\.pem\.bad-\d{8}T\d{6}Z$/);
+    assert.strictEqual(fs.readFileSync(path.join(dir, e.replaced), 'utf8'), 'not a key', 'the unusable key is kept aside');
     assert.notStrictEqual(e.pin, a.pin);
     assert.ok(new crypto.X509Certificate(e.cert).checkPrivateKey(crypto.createPrivateKey(e.key)));
+    // A key that comes in while it waits (another bridge finishing writing it) is the one taken.
+    const keyText = fs.readFileSync(path.join(dir, tlsCert.KEY_FILE), 'utf8');
+    let reads = 0;
+    const slow = { ...fs, readFileSync: (f, ...rest) => (f.endsWith(tlsCert.KEY_FILE) && reads++ === 0 ? '' : fs.readFileSync(f, ...rest)), writeFileSync: () => assert.fail('nothing is written'), renameSync: () => assert.fail('nothing is renamed') };
+    const f = tlsCert.ensure(dir, { fs: slow, waits: [1] });
+    assert.strictEqual(f.pin, e.pin);
+    assert.strictEqual(fs.readFileSync(path.join(dir, tlsCert.KEY_FILE), 'utf8'), keyText);
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+});
+
+test('ensure: a key file that is there but cannot be read is left untouched, and no key is made', () => {
+  const dir = tmp('cw-tls-');
+  try {
+    const a = tlsCert.ensure(dir);
+    const keyFile = path.join(dir, tlsCert.KEY_FILE);
+    const before = fs.readFileSync(keyFile);
+    const written = [];
+    for (const code of ['EBUSY', 'EPERM', 'EACCES', 'EIO']) {
+      // A virus scan or backup holding the file, access denied, a failing disk.
+      const busy = {
+        ...fs,
+        readFileSync: (f, ...rest) => { if (f === keyFile) throw Object.assign(new Error(code + ': in use'), { code }); return fs.readFileSync(f, ...rest); },
+        writeFileSync: (f) => { written.push(f); },
+        renameSync: (f) => { written.push(f); },
+      };
+      assert.throws(() => tlsCert.ensure(dir, { fs: busy }), (e) => e.code === 'KEY_UNREADABLE' && e.message.includes(code) && /left as it is/.test(e.message), code);
+    }
+    assert.deepStrictEqual(written, [], 'nothing written or renamed');
+    assert.deepStrictEqual(fs.readFileSync(keyFile), before);
+    // Really there and not a file to read (a folder in its place): the same, on any system.
+    const other = tmp('cw-tls-');
+    try {
+      fs.mkdirSync(path.join(other, tlsCert.KEY_FILE));
+      assert.throws(() => tlsCert.ensure(other), (e) => e.code === 'KEY_UNREADABLE');
+      assert.ok(fs.statSync(path.join(other, tlsCert.KEY_FILE)).isDirectory());
+      assert.deepStrictEqual(fs.readdirSync(other), [tlsCert.KEY_FILE], 'no key or certificate made beside it');
+    } finally { fs.rmSync(other, { recursive: true, force: true }); }
+    // Once it can be read again, the same key and pin: paired phones never notice.
+    assert.strictEqual(tlsCert.ensure(dir).pin, a.pin);
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+});
+
+test('ensure: bridges starting together settle on one key', async () => {
+  const dir = tmp('cw-tls-');
+  try {
+    const script = 'const c = require(process.argv[1]).ensure(process.argv[2]); process.stdout.write(c.pin)';
+    const runs = Array.from({ length: 6 }, () => new Promise((resolve, reject) => {
+      const p = spawn(process.execPath, ['-e', script, path.join(__dirname, 'tls-cert.js'), dir], { stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true });
+      let out = ''; let err = '';
+      p.stdout.on('data', (d) => { out += d; });
+      p.stderr.on('data', (d) => { err += d; });
+      p.on('exit', (code) => (code === 0 ? resolve(out) : reject(new Error(err))));
+    }));
+    const pins = await Promise.all(runs);
+    assert.strictEqual(new Set(pins).size, 1, pins.join(' '));
+    assert.strictEqual(pins[0], tlsCert.pinOf(fs.readFileSync(path.join(dir, tlsCert.KEY_FILE), 'utf8')));
+    assert.ok(!fs.readdirSync(dir).some((f) => f.includes('.bad-')), 'no key was set aside');
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+});
+
+test('renewCert: a new certificate for the same key, the key file never touched', () => {
+  const dir = tmp('cw-tls-');
+  try {
+    const a = tlsCert.ensure(dir);
+    const keyFile = path.join(dir, tlsCert.KEY_FILE);
+    const key = fs.readFileSync(keyFile);
+    assert.ok(!tlsCert.renewCert(dir, a.key).renewed);
+    const late = new Date(Date.now() + (tlsCert.VALID_DAYS - tlsCert.RENEW_DAYS + 1) * DAY);
+    const r = tlsCert.renewCert(dir, a.key, { now: late });
+    assert.ok(r.renewed);
+    assert.strictEqual(tlsCert.pinOf(new crypto.X509Certificate(r.cert)), a.pin);
+    assert.strictEqual(fs.readFileSync(path.join(dir, tlsCert.CERT_FILE), 'utf8'), r.cert);
+    assert.deepStrictEqual(fs.readFileSync(keyFile), key);
   } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 });
 
@@ -163,9 +239,10 @@ const freePort = () => new Promise((resolve) => {
   s.listen(0, '127.0.0.1', () => { const p = s.address().port; s.close(() => resolve(p)); });
 });
 
-async function startBridge(env = {}) {
+async function startBridge(env = {}, { before } = {}) {
   const root = tmp('cw-tlsb-');
   for (const d of ['state', 'cfg/projects', 'desktop']) fs.mkdirSync(path.join(root, d), { recursive: true });
+  if (before) before(path.join(root, 'state'));
   const port = await freePort();
   const own = Object.fromEntries(Object.entries(process.env).filter(([k]) => !/^CUFF_/.test(k)));
   const full = {
@@ -192,8 +269,10 @@ async function startBridge(env = {}) {
     proc.stdout.on('data', check);
     proc.on('exit', () => { clearTimeout(t); reject(new Error('the bridge ended: ' + out)); });
   });
-  b.cert = fs.readFileSync(path.join(b.state, tlsCert.CERT_FILE), 'utf8');
-  b.pin = tlsCert.pinOf(new crypto.X509Certificate(b.cert));
+  if (fs.existsSync(path.join(b.state, tlsCert.CERT_FILE))) {
+    b.cert = fs.readFileSync(path.join(b.state, tlsCert.CERT_FILE), 'utf8');
+    b.pin = tlsCert.pinOf(new crypto.X509Certificate(b.cert));
+  }
   return b;
 }
 
@@ -252,8 +331,12 @@ test('loopback: the app API over https only (plain http gets 426, token or not);
     // its token check), and the setup page trades its key for a cookie and serves its routes.
     assert.strictEqual((await request(b, '127.0.0.1', 'POST', '/api/permission/ask', { headers: { 'Content-Type': 'application/json' }, body: {} })).status, 401);
     const cookie = await setupCookie(b);
-    assert.strictEqual((await request(b, '127.0.0.1', 'GET', '/setup/state', { headers: { Host: 'localhost:' + b.port, Cookie: cookie } })).status, 200);
-    assert.strictEqual((await request(b, '127.0.0.1', 'GET', '/setup', { headers: { Host: 'localhost:' + b.port, Cookie: cookie } })).status, 200);
+    const state = await request(b, '127.0.0.1', 'GET', '/setup/state', { headers: { Host: 'localhost:' + b.port, Cookie: cookie } });
+    assert.strictEqual(state.status, 200);
+    assert.strictEqual(state.json.plainRefused.from, '127.0.0.1');
+    assert.strictEqual(state.json.plainRefused.remoteAt, 0, 'only this computer asked: no word about changing the token');
+    assert.strictEqual(state.json.tlsError, '');
+    assert.strictEqual((await request(b, '127.0.0.1', 'GET', '/setup',{ headers: { Host: 'localhost:' + b.port, Cookie: cookie } })).status, 200);
     // A client holding a different pin does not get through.
     await assert.rejects(request(b, '127.0.0.1', 'GET', '/api/permissions', { secure: true, pin: 'A'.repeat(43), headers: authed }), /pinned key/);
     // Nor does one that trusts only the usual certificate authorities.
@@ -331,7 +414,10 @@ test('the pairing link: https only, and the pin of the key whatever the address'
     assert.strictEqual(link.searchParams.get('url'), 'https://192.168.1.20:' + b.port);
     assert.strictEqual(link.searchParams.get('token'), TOKEN);
     assert.strictEqual(link.searchParams.get('pin'), b.pin);
-    assert.match(lan.json.adb, new RegExp('--es pin "' + b.pin + '"'));
+    // The adb command sends the watch that same link (which it parses as the phone app does), never
+    // the address, token or pin on their own.
+    assert.ok(lan.json.adb.endsWith(' --es link "\'' + lan.json.link + '\'"'), lan.json.adb);
+    assert.doesNotMatch(lan.json.adb, /--es (url|token|pin) /);
     for (const direct of ['https://[fd00::5]:8477', 'https://mypc:8477', 'https://mypc.local:8477', 'https://' + os.hostname() + ':8477']) {
       assert.strictEqual((await pairing(b, cookie, direct)).json.pin, b.pin, direct);
     }
@@ -368,6 +454,8 @@ test('the network: https with the pinned key; plain http is refused unread and l
     const cookie = await setupCookie(b);
     const state = await request(b, '127.0.0.1', 'GET', '/setup/state', { headers: { Host: 'localhost:' + b.port, Cookie: cookie } });
     assert.strictEqual(state.json.plainRefused.from, LAN);
+    assert.ok(state.json.plainRefused.remoteAt > 0, 'another machine sent its token in plain http: the setup page says to change it');
+    assert.match(b.output(), /change the token/);
     // The app API is not served plain on loopback either; the setup page (above) is.
     assert.strictEqual((await request(b, '127.0.0.1', 'GET', '/api/permissions', { headers: authed })).status, 426);
     // The setup page stays loopback-only over https too.
@@ -406,4 +494,89 @@ test('one port: a stalled request still times out (the inner servers keep their 
     });
     assert.match(answer, /^HTTP\/1\.1 408/);
   } finally { server.close(); }
+});
+
+test('one port: a refused plain connection is closed by a fixed deadline, however it keeps sending', async () => {
+  const server = listen.sniffing({ plain: http.createServer(), secure: null, plainAllowed: () => false, refusePlain: (s) => listen.refuse(s, 'HTTP/1.1 426 Upgrade Required\r\nConnection: close\r\nContent-Length: 2\r\n\r\nno', 600) });
+  await new Promise((r) => server.listen(0, '127.0.0.1', r));
+  try {
+    const started = Date.now();
+    const closedAfter = await new Promise((resolve) => {
+      // allowHalfOpen: the client never closes its side, and keeps sending a byte every 100 ms (an idle
+      // timeout would never fire).
+      const c = net.connect({ port: server.address().port, host: '127.0.0.1', allowHalfOpen: true }, () => c.write('G'));
+      c.on('error', () => {});
+      c.resume();
+      const drip = setInterval(() => { if (!c.destroyed) c.write('x'); }, 100);
+      c.on('close', () => { clearInterval(drip); resolve(Date.now() - started); });
+      setTimeout(() => { clearInterval(drip); c.destroy(); resolve(Infinity); }, 4000);
+    });
+    assert.ok(closedAfter < 2500, 'closed after ' + closedAfter + ' ms');
+  } finally { server.close(); }
+});
+
+test('one port: limits that end idle or slow connections, and how many are held, without touching the apps\' requests', () => {
+  assert.ok(listen.FIRST_BYTE_MS <= 10_000, 'a silent connection goes within 10 s');
+  assert.ok(listen.HANDSHAKE_MS <= 10_000, 'a stalled TLS handshake goes within 10 s');
+  assert.ok(listen.REFUSE_MS <= 5_000);
+  const s = listen.sniffing({ plain: http.createServer(), secure: null, plainAllowed: () => true, refusePlain: () => {} });
+  assert.strictEqual(s.maxConnections, listen.MAX_CONNECTIONS);
+  assert.ok(listen.MAX_CONNECTIONS >= 64 && listen.MAX_CONNECTIONS <= 1024);
+  // The bridge gives its https server that handshake limit.
+  assert.match(fs.readFileSync(BRIDGE, 'utf8'), /handshakeTimeout: listen\.HANDSHAKE_MS/);
+});
+
+test('the bridge closes a TLS connection whose handshake stalls', async () => {
+  const b = await startBridge();
+  try {
+    const started = Date.now();
+    const after = await new Promise((resolve) => {
+      const c = net.connect(b.port, '127.0.0.1', () => c.write(Buffer.from([0x16, 0x03, 0x01]))); // a handshake that never goes on
+      c.on('error', () => {});
+      c.on('close', () => resolve(Date.now() - started));
+      setTimeout(() => { c.destroy(); resolve(Infinity); }, listen.HANDSHAKE_MS + 5000);
+    });
+    assert.ok(after < listen.HANDSHAKE_MS + 3000, 'closed after ' + after + ' ms');
+  } finally { b.stop(); }
+});
+
+test('the refusal log: each address once per ten minutes, old entries pruned, and never more than its cap', () => {
+  const log = listen.refusalLog({ every: 1000, max: 3 });
+  assert.ok(log.shouldLog('a', 0));
+  assert.ok(!log.shouldLog('a', 500));
+  assert.ok(log.shouldLog('b', 600));
+  assert.ok(log.shouldLog('a', 1100), 'a again once its time is up');
+  assert.strictEqual(log.size, 2);
+  for (let i = 0; i < 50; i++) log.shouldLog('x' + i, 1200);
+  assert.strictEqual(log.size, 3, 'capped');
+  assert.ok(log.shouldLog('y', 5000));
+  assert.strictEqual(log.size, 1, 'the old ones went');
+});
+
+test('the bridge: a key file it cannot read is left alone; no https, and the setup page says why', async () => {
+  const b = await startBridge({}, { before: (state) => fs.mkdirSync(path.join(state, tlsCert.KEY_FILE)) });
+  try {
+    assert.ok(fs.statSync(path.join(b.state, tlsCert.KEY_FILE)).isDirectory(), 'untouched');
+    assert.ok(!fs.existsSync(path.join(b.state, tlsCert.CERT_FILE)));
+    assert.match(b.output(), /No https: could not read the https key/);
+    const cookie = await setupCookie(b);
+    const state = await request(b, '127.0.0.1', 'GET', '/setup/state', { headers: { Host: 'localhost:' + b.port, Cookie: cookie } });
+    assert.strictEqual(state.json.tls, null);
+    assert.match(state.json.tlsError, /could not read the https key .*left as it is/);
+    assert.match(fs.readFileSync(path.join(__dirname, 'setup.html'), 'utf8'), /s\.tlsError/);
+  } finally { b.stop(); }
+});
+
+test('the bridge: an unusable key is set aside, a new one made, and the log and setup page say every device must pair again', async () => {
+  const b = await startBridge({}, { before: (state) => fs.writeFileSync(path.join(state, tlsCert.KEY_FILE), 'not a key') });
+  try {
+    const aside = fs.readdirSync(b.state).find((f) => f.startsWith(tlsCert.KEY_FILE + '.bad-'));
+    assert.ok(aside, fs.readdirSync(b.state).join(' '));
+    assert.strictEqual(fs.readFileSync(path.join(b.state, aside), 'utf8'), 'not a key');
+    assert.match(b.output(), /WARNING: .*EVERY paired phone and watch must pair again/);
+    const cookie = await setupCookie(b);
+    const state = await request(b, '127.0.0.1', 'GET', '/setup/state', { headers: { Host: 'localhost:' + b.port, Cookie: cookie } });
+    assert.strictEqual(state.json.tls.replaced, aside);
+    assert.strictEqual(state.json.tls.pin, b.pin);
+  } finally { b.stop(); }
 });

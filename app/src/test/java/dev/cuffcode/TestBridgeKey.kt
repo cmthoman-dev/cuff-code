@@ -22,6 +22,11 @@ object TestBridgeKey {
     const val PIN_B = "9qQDPJG4tIUgkfXkTlrxvirnVt0X8ZglRbVZCgtTEV8"
     const val CERT_B = "MIIBsTCCAVagAwIBAgIQRYk9v0J0fhSItlfV7m9KzTAKBggqhkjOPQQDAjAvMRIwEAYDVQQKDAlDdWZmIENvZGUxGTAXBgNVBAMMEEN1ZmYgQ29kZSBicmlkZ2UwHhcNMjYwMTAxMDAwMDAwWhcNMzUxMjMwMDAwMDAwWjAvMRIwEAYDVQQKDAlDdWZmIENvZGUxGTAXBgNVBAMMEEN1ZmYgQ29kZSBicmlkZ2UwWTATBgcqhkjOPQIBBggqhkjOPQMBBwNCAARiqJxK0poSAx9t5D2H/PvKghcmGvw6Jo+SIZOyPNlMgDzNnbP3poJQD8hRF60XBBPJtdJ43i8N7tE1xl+Z3fdvo1QwUjAMBgNVHRMBAf8EAjAAMA4GA1UdDwEB/wQEAwIHgDATBgNVHSUEDDAKBggrBgEFBQcDATAdBgNVHQ4EFgQU/sDo2yWq7GrAvSyf2+sTISnn/L4wCgYIKoZIzj0EAwIDSQAwRgIhALTKHUludffnB95cZBHOJisy+BwciPniywAfNWJwGhhiAiEAziZpf1JNgLjiKyYozx6l1/esoNCr8PES9hHGbmmCbKw="
 
+    /** A pairing link to [url] with [token] and [pin], as the bridge's setup page writes it, parsed as the apps parse it. */
+    fun link(url: String, token: String, pin: String = PIN_A): BridgeUrl.Link =
+        BridgeUrl.Link.parse("cuffcode://pair?url=" + java.net.URLEncoder.encode(url, "UTF-8") + "&token=" + token + "&pin=" + pin)
+            ?: throw IllegalArgumentException("not a pairing link: $url")
+
     fun cert(b64: String): X509Certificate =
         CertificateFactory.getInstance("X.509").generateCertificate(Base64.getDecoder().decode(b64).inputStream()) as X509Certificate
 

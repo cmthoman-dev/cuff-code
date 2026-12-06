@@ -71,7 +71,7 @@ class DictationScreens {
         // on the test's clock. Pictures are stills anyway.
         android.provider.Settings.Global.putFloat(context.contentResolver, android.provider.Settings.Global.ANIMATOR_DURATION_SCALE, 0f)
         Settings(context).apply {
-            pair("https://127.0.0.1:1", "guide-token", TestBridgeKey.PIN_A)
+            pair(TestBridgeKey.link("https://127.0.0.1:1", "guide-token"))
             voiceAutoSend = 5
         }
         // The microphone, at the pace of a real one: 100 ms a read.

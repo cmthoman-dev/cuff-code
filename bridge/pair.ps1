@@ -7,12 +7,14 @@
 #   .\bridge\pair.ps1                      installs both apps and pairs the watch
 #   .\bridge\pair.ps1 -Url https://10.0.0.5:8477  uses this bridge address instead of the guessed one
 #                                          (https only; any route that passes https through to the bridge)
-#   .\bridge\pair.ps1 -PairOnly            only sends the address, token and pin to the watch
+#   .\bridge\pair.ps1 -PairOnly            only sends the pairing link to the watch
 #
-# The token is read from %USERPROFILE%\.cuffcode\token (the bridge writes it on its first start; the
+# The watch gets the same pairing link the setup page shows (cuffcode://pair?url=...&token=...&pin=...),
+# which it parses as the phone app does: nothing else sets its bridge. The token is read from
+# %USERPROFILE%\.cuffcode\token (the bridge writes it on its first start; the
 # folder and the port follow CUFF_STATE_DIR and CUFF_PORT, as for the bridge), and the pin of the
 # bridge's https key from tls-cert.pem there (by bridge\tls-cert.js, with Node)
-# and is not printed or logged here. It is an argument of the last adb command, though, so a program
+# and is not printed or logged here. It is in an argument of the last adb command, though, so a program
 # that lists processes can read it while that runs, and a PowerShell transcript or command log
 # (if you have one on) would record it: see docs/SETUP.md, "Pair with adb instead".
 
@@ -78,5 +80,8 @@ if (-not $PairOnly) {
     & $adb -s $Watch install -r $watchApk
     & $adb -s $Watch shell cmd package compile -m speed -f dev.cuffcode | Out-Null
 }
-& $adb -s $Watch shell am start -n dev.cuffcode/.MainActivity --es url $Url.TrimEnd('/') --es token $token --es pin $pin | Out-Null
-"The watch now uses the bridge at $Url."
+# The pairing link, as the setup page makes it. adb hands the command to the watch's shell, so the
+# link is in single quotes there (it has & in it).
+$link = 'cuffcode://pair?url=' + [Uri]::EscapeDataString($Url.TrimEnd('/')) + '&token=' + [Uri]::EscapeDataString($token) + '&pin=' + [Uri]::EscapeDataString($pin)
+& $adb -s $Watch shell am start -n dev.cuffcode/.MainActivity --es link "'$link'" | Out-Null
+"Look at the watch: it asks to pair with $Url and shows the start of the key's pin ($($pin.Substring(0, 12))...). Tap Pair if that is your bridge."

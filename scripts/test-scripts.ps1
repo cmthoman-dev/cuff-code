@@ -331,9 +331,11 @@ Test-Case 'the token and the port come from the bridge folder it is told about; 
     & $node.Path -e "require(process.argv[1]).ensure(process.argv[2])" (Join-Path $root 'bridge\tls-cert.js') $st
     $pin = ((& $node.Path (Join-Path $root 'bridge\tls-cert.js') --pin $st) -join '').Trim()
     Assert-That ($pin -match '^[A-Za-z0-9_-]{43}$') ('no pin: ' + $pin)
-    # A stand-in for adb: one watch, and every other call is written to a file.
+    # A stand-in for adb: one watch, and every other call is written to a file, its arguments as adb
+    # gets them. (A PowerShell script, not a .cmd: cmd.exe would split the link at its & signs, which
+    # the real adb.exe never sees.)
     $nl = [Environment]::NewLine
-    [IO.File]::WriteAllText((Join-Path $bin 'adb.cmd'), ('@echo off' + $nl + 'if "%1"=="devices" (echo List of devices attached& echo W1' + "`t" + 'device& exit /b 0)' + $nl + 'if "%4"=="getprop" (echo watch& exit /b 0)' + $nl + 'echo %*>>"%CUFF_ADB_LOG%"' + $nl))
+    [IO.File]::WriteAllText((Join-Path $bin 'adb.ps1'), ('if ($args[0] -eq ''devices'') { ''List of devices attached''; "W1`tdevice"; exit 0 }' + $nl + 'if ($args[3] -eq ''getprop'') { ''watch''; exit 0 }' + $nl + 'Add-Content -LiteralPath $env:CUFF_ADB_LOG -Value ($args -join '' '')' + $nl))
     $log = Join-Path $d 'adb.log'
     $savedPath = $env:PATH
     try {
@@ -348,17 +350,18 @@ Test-Case 'the token and the port come from the bridge folder it is told about; 
     } finally { $env:PATH = $savedPath; Remove-Item Env:CUFF_ADB_LOG -ErrorAction SilentlyContinue }
     $said = if (Test-Path $log) { Get-Content -Raw $log } else { '' }
     Assert-That ($said.Contains('pair-test-token-0123456789abcdef')) ('the token of the named folder was not sent: ' + $r.Text + $said)
-    Assert-That ($said.Contains('url https://192.0.2.7:9999 ')) ('-Url was not used: ' + $url.Text)
-    Assert-That ($said.Contains('https://192.0.2.7:9999 --es token pair-test-token-0123456789abcdef --es pin ' + $pin)) ('the pin of the key was not sent: ' + $said)
+    # One extra, the pairing link the setup page shows, quoted for the watch's shell; never the parts on their own.
+    Assert-That ($said.Contains("--es link 'cuffcode://pair?url=https%3A%2F%2F192.0.2.7%3A9999&token=pair-test-token-0123456789abcdef&pin=$pin'")) ('the pairing link was not sent: ' + $url.Text + $said)
+    Assert-That (-not ($said -match '--es (url|token|pin) ')) ('the address, token or pin was sent outside a pairing link: ' + $said)
     $lines = $said -split "`r?`n"
     # Any route the user picked is held to the same key: an address that is not this computer's gets the pin too.
     $otherLine = $lines | Where-Object { $_.Contains('bridge.example.net') }
-    Assert-That ($otherLine -and $otherLine.Contains('--es pin ' + $pin)) ('another address got no pin: ' + $other.Text + $said)
+    Assert-That ($otherLine -and $otherLine.Contains('&pin=' + $pin + "'")) ('another address got no pin: ' + $other.Text + $said)
     # Plain http is refused before adb is asked anything.
     Assert-That ($plain.Code -ne 0 -and $plain.Text.Contains('https only')) ('http was not refused: ' + $plain.Text)
     Assert-That (-not $said.Contains('192.0.2.8')) ('an http address was sent to the watch: ' + $said)
     # The guessed address needs a default route, which a build machine may not have.
-    if ($r.Code -eq 0) { Assert-That ($said -match 'url https://[0-9.]+:9123 ') ('the port in config.json was not used: ' + $said) }
+    if ($r.Code -eq 0) { Assert-That ($said -match 'url=https%3A%2F%2F[0-9.]+%3A9123&') ('the port in config.json was not used: ' + $said) }
 }
 
 Start-Group 'install.ps1'
