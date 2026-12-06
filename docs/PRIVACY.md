@@ -123,7 +123,7 @@ The ones that matter for privacy:
 Elsewhere on your computer:
 
 - `bridge\stt\models\` holds the speaker model; `bridge\stt\.venv` holds the speech server's Python
-  packages; `%USERPROFILE%\.cache\huggingface` holds the downloaded speech and punctuation models
+  packages (in a release install both are in `%LOCALAPPDATA%\cuff-code\stt\` instead, shared by every version); `%USERPROFILE%\.cache\huggingface` holds the downloaded speech and punctuation models
   ([MODELS.md](MODELS.md)).
 - The `tontaube` WSL distro, if you set up the computer voice, holds the voice server, its models
   and any voice recordings you put in its voices folder. Text the bridge sends it to speak goes to
@@ -278,7 +278,8 @@ Linux (where there is no script).
    the token, voiceprint, logs and every other file in the table above. It also removes the sign-in
    of any extra claude.ai account you added on the setup page (`accounts\`), which signs that account
    out of the bridge. To delete only your voiceprint, delete `voiceprint.npy` and `voicematch.json`.
-3. **Delete the speech models and packages:** `bridge\stt\.venv` and `bridge\stt\models`, and the
+3. **Delete the speech models and packages:** `bridge\stt\.venv` and `bridge\stt\models` (a release install:
+   `%LOCALAPPDATA%\cuff-code\stt`, and the whole `%LOCALAPPDATA%\cuff-code` folder with the versions), and the
    models (two, three if you used `large-v3-turbo`) in `%USERPROFILE%\.cache\huggingface\hub`
    ([MODELS.md](MODELS.md#where-the-files-are-and-removing-them)).
 4. **Delete the computer voice:** `wsl --unregister tontaube` removes the distro, with the server,

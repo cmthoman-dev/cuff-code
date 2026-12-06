@@ -130,7 +130,7 @@ function render() {
     ...(everywhere ? [[false, 'The bridge listens on every network interface. Set CUFF_HOST to this computer\'s one home-network address (the bridge then also listens on 127.0.0.1, so this page keeps working), or allow only the phone through the firewall.']] : []),
     ...(s.plainRefused ? [[false, 'Refused ' + (s.plainRefused.what || 'plain http') + ' from ' + s.plainRefused.from + ' (' + new Date(s.plainRefused.at).toLocaleString() + '). A phone or watch paired before the bridge used https has to pair again: show the pairing code below and scan it with the phone app. A route of yours that sends plain http to the bridge must pass https through to it instead.']] : []),
     ...(s.plainRefused && s.plainRefused.remoteAt ? [[false, 'Another machine (' + new Date(s.plainRefused.remoteAt).toLocaleString() + ') asked in plain http: an app from before https sends the token unencrypted with that request. Once the phone and watch apps are updated, change the token: delete the token file in the bridge\'s folder, restart the bridge, then pair again with the new code.']] : []),
-    [true, 'Node.js ' + s.node],
+    [true, 'Cuff Code ' + s.version + ' (the apps should be the same version) · Node.js ' + s.node],
   ].map(([ok, t]) => '<div class="' + (ok ? 'ok' : 'warn') + '">' + (ok ? '✓ ' : '! ') + esc(t) + '</div>').join('');
 
   $('accounts').innerHTML = s.accounts.map((a) =>

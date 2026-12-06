@@ -17,6 +17,7 @@ const net = require('net');
 const os = require('os');
 const path = require('path');
 const { execFile } = require('child_process');
+const { speechHome } = require('./releases.js');
 
 const FIREWALL_RULE = 'Cuff Code bridge (LAN)'; // the name install.ps1 gives its rule (uninstall.ps1 removes only that name)
 const MIN_NODE = 18;
@@ -243,10 +244,13 @@ async function runChecks(d) {
 
   // The speech server (dictation), if installed
   const sttPort = Number(setting(d, config, 'CUFF_STT_PORT', '8791')) || 8791;
-  const venvPython = path.join(bridgeDir, 'stt', '.venv', d.platform === 'win32' ? 'Scripts' : 'bin', d.platform === 'win32' ? 'python.exe' : 'python');
+  // The speech setup (.venv, models/) is in the speech home: bridge/stt in a checkout, <install folder>/stt in a
+  // release install (so every version finds it; releases.js).
+  const sttHome = speechHome(bridgeDir, d.env || {});
+  const venvPython = path.join(sttHome, '.venv', d.platform === 'win32' ? 'Scripts' : 'bin', d.platform === 'win32' ? 'python.exe' : 'python');
   const dictation = d.exists(venvPython);
   if (d.platform !== 'win32') add(ok('speech', 'dictation on this computer is Windows-only: not used here'));
-  else if (!dictation) add(ok('speech', 'dictation is not installed (optional: install.ps1 -Dictation)'));
+  else if (!dictation) add(ok('speech', 'dictation is not installed (no ' + path.join(sttHome, '.venv') + '; optional: install.ps1 -Dictation)'));
   else if (!(await d.tcp('127.0.0.1', sttPort))) add(ok('speech', 'the speech server is not running (the bridge starts it the first time you dictate)'));
   else {
     const key = (d.readFile(path.join(state, 'stt-secret')) || '').trim();
@@ -265,14 +269,14 @@ async function runChecks(d) {
   }
 
   // Model files against their SHA-256
-  for (const r of await checkModels(d, config, { bridgeDir, dictation })) add(r);
+  for (const r of await checkModels(d, config, { bridgeDir, sttHome, dictation })) add(r);
 
   const order = ['node', 'claude', 'config', 'token-env', 'state-perms', 'token-perms', 'bind', 'firewall', 'port', 'loopback', 'identity', 'speech', 'speaker-model'];
   const rest = Object.keys(out).filter((k) => !order.includes(k));
   return [...order, ...rest].filter((k) => out[k]).map((k) => out[k]);
 }
 
-async function checkModels(d, config, { bridgeDir, dictation }) {
+async function checkModels(d, config, { bridgeDir, sttHome = path.join(bridgeDir, 'stt'), dictation }) {
   const results = [];
   let pins = null;
   try { pins = JSON.parse(d.readFile(path.join(bridgeDir, 'stt', 'models.json'))); } catch { /* below */ }
@@ -281,7 +285,7 @@ async function checkModels(d, config, { bridgeDir, dictation }) {
   const sha = async (file) => d.sha256File(file);
 
   // Voice match's speaker model
-  const spk = path.join(bridgeDir, 'stt', ...pins.speaker.file.split('/'));
+  const spk = path.join(sttHome, ...pins.speaker.file.split('/'));
   const st = d.stat(spk);
   if (!st) results.push(ok('speaker-model', dictation ? 'speaker model (Voice match) not downloaded yet: it downloads when you first set up Voice match' : 'speaker model not downloaded (needs dictation)'));
   else if (st.size !== pins.speaker.size) results.push(fail('speaker-model', 'speaker model has the wrong size (' + st.size + ', expected ' + pins.speaker.size + ')', 'delete ' + spk + ' so the speech server downloads it again'));

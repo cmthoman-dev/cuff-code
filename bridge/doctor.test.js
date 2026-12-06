@@ -32,7 +32,7 @@ function machine(o = {}) {
     [path.join(STATE, 'token')]: TOKEN + '\n',
     [path.join(STATE, 'setup-key')]: SETUP_KEY + '\n',
     [path.join(STATE, 'stt-secret')]: STT_KEY + '\n',
-    [path.join(ROOT, 'bridge', 'stt', 'models.json')]: JSON.stringify(PINS),
+    [path.join(o.repoDir || ROOT, 'bridge', 'stt', 'models.json')]: JSON.stringify(PINS),
     ...(o.files || {}),
   }));
   const dirs = new Set([STATE, ...(o.dirs || [])]);
@@ -45,7 +45,7 @@ function machine(o = {}) {
     env: o.env || {},
     quick: !!o.quick,
     stateDir: STATE,
-    repoDir: ROOT,
+    repoDir: o.repoDir || ROOT,
     hfCacheDir: HUB,
     now: () => Date.UTC(2030, 0, 1),
     randomHex: (n) => 'ab'.repeat(n),
@@ -294,6 +294,23 @@ test('speech server: not installed, not running, running with the key, running w
   assert.strictEqual(foreign.speech.status, 'WARN');
   const noKey = await run({ ports: { 8477: 'bridge', 8791: 'stt' }, files: { ...venv, [path.join(STATE, 'stt-secret')]: '' } });
   assert.strictEqual(noKey.speech.status, 'WARN');
+});
+
+test('a release install finds the dictation setup beside its versions, in every version, after an update too', async () => {
+  // <install folder>/versions/<v> is the copy; the speech environment and models are in <install folder>/stt.
+  const inst = path.join(path.sep, 'fake', 'local', 'cuff-code');
+  const shared = {
+    [path.join(inst, 'stt', '.venv', 'Scripts', 'python.exe')]: 'x',
+    [path.join(inst, 'stt', 'models', 'wespeaker_en_voxceleb_CAM++.onnx')]: { size: PINS.speaker.size, sha: PINS.speaker.sha256 },
+  };
+  for (const v of ['2.1.0', '2.2.0']) {
+    const r = await run({ ports: bridgeUp, repoDir: path.join(inst, 'versions', v), files: shared });
+    assert.match(r.speech.text, /not running/, v + ': ' + r.speech.text);
+    assert.strictEqual(r['speaker-model'].status, 'OK', v + ': ' + r['speaker-model'].text);
+  }
+  // Nothing inside the version folder counts: that is what an update replaces.
+  const inside = await run({ ports: bridgeUp, repoDir: path.join(inst, 'versions', '2.2.0'), files: { [path.join(inst, 'versions', '2.2.0', 'bridge', 'stt', '.venv', 'Scripts', 'python.exe')]: 'x' } });
+  assert.match(inside.speech.text, /not installed/);
 });
 
 // ---- models ----

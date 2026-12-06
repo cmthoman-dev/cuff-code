@@ -359,6 +359,21 @@ function Test-PinnedPackages {
     return $true
 }
 
+# Where the dictation setup (the speech server's .venv and its downloaded models\) lives for the copy in $Root, the
+# same rule as speechHome in bridge\releases.js: $env:CUFF_STT_HOME when set; for a release install
+# (<install folder>\versions\<x.y.z>) <install folder>\stt, beside the versions, so every update finds it and pruning
+# an old version never deletes it; for a git checkout or any other copy, its own bridge\stt.
+function Get-SpeechHome {
+    param([Parameter(Mandatory)][string]$Root)
+    if ($env:CUFF_STT_HOME) { return [IO.Path]::GetFullPath($env:CUFF_STT_HOME) }
+    $full = [IO.Path]::GetFullPath($Root).TrimEnd('\', '/')
+    $versions = Split-Path $full -Parent
+    if ((Split-Path $full -Leaf) -match '^\d+\.\d+\.\d+$' -and (Split-Path $versions -Leaf) -eq 'versions') {
+        return (Join-Path (Split-Path $versions -Parent) 'stt')
+    }
+    return (Join-Path $full 'bridge\stt')
+}
+
 # The requirements file to install from: a hash-locked one if the repository has one, otherwise requirements.txt.
 # { File; Hashes }
 function Get-RequirementsFile {

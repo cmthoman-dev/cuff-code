@@ -3,6 +3,15 @@
 // Claude Code projects and sessions to the Wear OS app, and runs prompts
 // through the local `claude` CLI. Run it on the machine where Claude Code lives.
 'use strict';
+// `node bridge/bridge.js --update | --check-update | --rollback` (with --version X.Y.Z, --no-restart,
+// --force, --root DIR) updates the bridge from a release (update.js) and exits. It starts no server, makes
+// no token and touches no state: it never meets the bridge that is running, which update.js restarts through
+// start.js --restart when it has switched versions. --switch-to-releases moves a git checkout over to releases.
+if (require.main === module && ['--update', '--check-update', '--rollback', '--switch-to-releases'].some((a) => process.argv.includes(a))) {
+  const rest = process.argv.slice(2).map((a) => (a === '--update' ? null : a === '--check-update' ? '--check' : a)).filter((a) => a !== null);
+  require('./update.js').main(rest).then((code) => process.exit(code));
+  return;
+}
 const http = require('http');
 const https = require('https');
 const tls = require('tls');
@@ -14,8 +23,8 @@ const { spawn, spawnSync } = require('child_process');
 const { StringDecoder } = require('string_decoder');
 const net = require('net');
 const { qrSvg } = require('./qr.js');
-const { tasksOf, helpersRunning } = require('./tasks.js');
-const { staleBusy } = require('./background.js');
+const { tasksOf } = require('./tasks.js');
+const { staleBusy, turnMarks, noTurn } = require('./background.js');
 const { WATCH_MARK, WATCH_ACK, CARD_NOTE, unmark, chatLine, directLines } = require('./chat-lines.js');
 const { DecisionBook, answerText } = require('./decisions.js');
 const { pickRecent, needsOf, permissionRows, WINDOW_MS } = require('./recent.js');
@@ -31,6 +40,14 @@ const tlsCert = require('./tls-cert.js');
 const pictureRules = require('./pictures.js');
 const { validEmail, noteText, noteId, cutSummary, installCrashGuard, inside } = require('./safe.js');
 const answerTools = require('./answers.js');
+const { bridgeVersion, isGitCheckout } = require('./version.js');
+const { speechHome, releaseRootOf } = require('./releases.js');
+
+// The version of Cuff Code this bridge belongs to (the VERSION file; the apps' and the plugin's are the same number).
+const BRIDGE_VERSION = bridgeVersion(__dirname);
+// How this copy is updated: 'git' (a checkout, the developer setup: git pull) or 'release' (a release's bundle,
+// installed and updated with bridge.js --update). The phone app words its version notice by it.
+const BRIDGE_CHANNEL = isGitCheckout(path.dirname(__dirname)) ? 'git' : 'release';
 
 // A stray error in one request or background job is logged and the bridge keeps serving (the watch
 // would lose it until a restart otherwise); see installCrashGuard for when it still ends.
@@ -1651,7 +1668,9 @@ const OTHER = 'other';
 
 // When the transcript last had a message (yours, Claude's, a tool's). The file itself changes
 // long after a thread goes quiet: the app keeps appending its own bookkeeping (data-flow records,
-// queue entries) to it, which would date an idle thread, and its project, "just now".
+// queue entries) to it, which would date an idle thread, and its project, "just now". A notice that
+// starts no turn (one only recorded, or a helper's "waiting on its own background work") is not a
+// message either: nothing answers it.
 const saidCache = new Map(); // transcript -> { size, at }
 function lastSaid(file, st) {
   const hit = saidCache.get(file);
@@ -1672,7 +1691,7 @@ function lastSaid(file, st) {
         if (!line.includes('"type":"user"') && !line.includes('"type":"assistant"')) continue;
         try {
           const o = JSON.parse(line);
-          if ((o.type === 'user' || o.type === 'assistant') && o.timestamp) at = Date.parse(o.timestamp) || 0;
+          if ((o.type === 'user' || o.type === 'assistant') && o.timestamp && !noTurn(o)) at = Date.parse(o.timestamp) || 0;
         } catch {}
       }
       if (start === 0) break;
@@ -3269,6 +3288,9 @@ function modelInfo(project, session) {
     }
   }
   let problem = waiting || !asked ? '' : asked.problem || '';
+  // A background session at work (its turn, or a helper agent it started) is started over with the
+  // new model or effort once it is idle: not yet in effect.
+  if (!live && !problem && rcSigPending(session)) problem = 'Takes effect once Claude and its helpers are done: the chat restarts with it then.';
   if (asked && !waiting && !asked.problem) modelSwitched.set(session, Date.now());
   if (asked && !waiting && (!asked.problem || Date.now() - asked.at > 10 * 60_000)) modelRequests.delete(session);
   // What the app shows can be wrong (it has shown one model while replies came from another): the
@@ -3799,6 +3821,7 @@ const rcLive = new Map(); // session id -> its entry of `claude agents --json`: 
 const rcStale = new Map(); // session id -> a stopped one the service still lists
 const rcOpen = new Set(); // session ids an interactive session (a terminal, the app) has open
 const rcRuns = new Map(); // session id -> { turn, sawBusy, sentAt, stopped, … }: working or not
+const rcSigWaiting = new Set(); // sessions with a change of model or effort still to make
 let rcAt = 0;
 let rcPending = null;
 let rcSentAt = 0;
@@ -3903,30 +3926,50 @@ function rcTurnEnd(run, failed) {
   run.since = Date.now();
 }
 
-// Busy by the service's word, but nothing at work: the turn is over (closed in the transcript, quiet
-// for a while, nothing just sent), and no helper agent the session started is running. The service
-// keeps saying busy while one of the session's helper tasks is open, which includes a helper that
-// has handed in its report but stopped with background work of its own still going (a leftover
-// Monitor can hold it open for minutes, or for good), so the report was in and the chat read as
-// working. The transcript says which helpers have reported (hand-back, task notice, stop); a helper
-// still at work keeps the chat working, whatever else is quiet. A new turn (your message, a
-// hand-back, a notice, a helper resuming) writes to a transcript and starts one again.
+// Busy by the service's word, but nothing at work: the chat's turn is over (closed in the transcript,
+// nothing just sent, and either Claude Code wrote the entry that ends a turn or it has been quiet for
+// a while). The service keeps saying busy while one of the session's helper agents is open as a
+// task, from its start until it ends (and longer, for one that reported but left background work of
+// its own going), though the turn that started it answered long ago. The chat's reply is not held
+// back for it: the watch reads a reply aloud once the chat stops working, and a message sent
+// meanwhile goes in as a new turn, not as one queued mid-turn. A new turn (your message, a
+// hand-back, a notice) writes to the transcript and starts one again.
+// A turn Claude Code starts by itself (a notice, a hand-back) is open until it ends (its own
+// turn_duration entry, a stop or an API error) in a transcript that has had turn_duration entries:
+// the command line's sessions, which background sessions are. In one that never has (an older
+// Claude Code) such a turn is judged as before: over once answered and quiet for a while.
 const RC_STALE_QUIET = 45_000;
+const marksCache = new Map(); // transcript -> { size, marks }
+const durationSeen = new Set(); // transcripts that have had a turn_duration entry
+function rcTurnMarks(file, st) {
+  const hit = marksCache.get(file);
+  if (hit && hit.size === st.size) return hit.marks;
+  let marks = { closed: false, opened: false, seen: false };
+  try {
+    const start = Math.max(0, st.size - CHUNK);
+    const lines = readChunk(file, start, st.size - start).split('\n');
+    if (start > 0) lines.shift(); // cut mid-line
+    marks = turnMarks(lines);
+  } catch {}
+  if (marks.seen) durationSeen.add(file);
+  marksCache.set(file, { size: st.size, marks });
+  return marks;
+}
+// Open by the transcript: the turn it ends on (turnOpen), or one Claude Code started by itself that
+// has not ended (taken as abandoned after a long quiet, as inTurn does).
+function rcTurnOpen(file, st, said, now) {
+  if (turnOpen(file, st.mtimeMs)) return true;
+  const marks = rcTurnMarks(file, st);
+  return marks.opened && durationSeen.has(file) && now - said < TURN_QUIET_MAX;
+}
 function rcStaleBusy(id, run, now) {
   const file = rcFile(id);
   let st;
   try { st = fs.statSync(file); } catch { return false; }
-  let helperWrote = Infinity; // how long since a helper's own transcript last changed
-  try {
-    const dir = file.replace(/\.jsonl$/, '') + path.sep + 'subagents';
-    for (const n of fs.readdirSync(dir)) {
-      if (!n.endsWith('.jsonl')) continue;
-      try { helperWrote = Math.min(helperWrote, now - fs.statSync(path.join(dir, n)).mtimeMs); } catch {}
-    }
-  } catch {}
+  const said = lastSaid(file, st);
   return staleBusy({
-    open: turnOpen(file, st.mtimeMs), said: lastSaid(file, st), sentAt: run.sentAt, now,
-    settleMs: RC_STALE_QUIET, graceMs: RC_GRACE, helpers: helpersRunning(file, now), helperWrote, helperActiveMs: RC_STALE_QUIET,
+    open: rcTurnOpen(file, st, said, now), ended: rcTurnMarks(file, st).closed, said, sentAt: run.sentAt, now,
+    settleMs: RC_STALE_QUIET, graceMs: RC_GRACE,
   });
 }
 
@@ -3961,6 +4004,16 @@ function rcSync() {
     if (run.turn) { cutOff.set(id, now); rcTurnEnd(run, run.stopped ? '' : 'The background session ended'); }
     rcRuns.delete(id);
   }
+  // A change of model or effort asked for while the session was at work: made now that it is idle.
+  for (const id of rcSigWaiting) {
+    const a = rcLive.get(id);
+    const run = rcRuns.get(id);
+    if (!a || !rcSaved[id]) { rcSigWaiting.delete(id); continue; }
+    if (a.status === 'busy' || (run && run.turn)) continue;
+    rcSigWaiting.delete(id);
+    const project = rcSaved[id].project;
+    setImmediate(() => rcApply(project, id).catch((e) => console.log(`[${new Date().toISOString()}] ${id} model change: ${e.message}`)));
+  }
   // A session left idle for a long time is stopped, so they don't pile up; the next message starts it again.
   if (RC_IDLE > 0) {
     for (const [id, a] of rcLive) {
@@ -3990,7 +4043,34 @@ setInterval(() => {
     for (const r of rcRuns.values()) if (r.turn) only.add(rcDirOf(r.id));
   }
   if (hot ? Date.now() - rcAt > 1200 : Date.now() - rcAt > idle) rcRefresh(only);
+  else if (!hot && Date.now() - rcAt > 1200) {
+    // A turn Claude Code started by itself (a notice, a hand-back) can be over before the next look:
+    // its transcript says it has begun, so the service is asked at once and the turn is followed.
+    const begun = rcBegun();
+    if (begun.size) rcRefresh(begun);
+  }
 }, 500).unref();
+// The login folders of background sessions not in a turn (idle, or busy only with helpers) whose
+// transcript has grown since the last look and now has a turn open. Only the file's size is looked
+// at until it changes.
+const rcSizes = new Map(); // session id -> transcript size at the last look
+function rcBegun() {
+  const dirs = new Set();
+  const now = Date.now();
+  for (const [id, a] of rcLive) {
+    const run = rcRuns.get(id);
+    if (!rcSaved[id] || (run && run.turn)) continue;
+    const file = rcFile(id);
+    let st;
+    try { st = fs.statSync(file); } catch { continue; }
+    const was = rcSizes.get(id);
+    rcSizes.set(id, st.size);
+    if (was === undefined || was === st.size) continue;
+    if (rcTurnOpen(file, st, lastSaid(file, st), now)) dirs.add(a.dir || rcDirOf(id));
+  }
+  for (const id of rcSizes.keys()) if (!rcLive.has(id)) rcSizes.delete(id);
+  return dirs;
+}
 if (RC_ON && Object.keys(rcSaved).length) rcRefresh(); // a restarted bridge finds them again, and what they are doing
 
 // Runs a `claude` command and resolves with { out, err, code }.
@@ -4139,12 +4219,16 @@ async function sendRc(projectId, sessionId, text, accountOrg, command = false) {
     if (!title) { try { title = sessionMeta(rcFile2(projectId, id), fs.statSync(rcFile2(projectId, id))).title || ''; } catch {} }
   } else title = oneLine(text).slice(0, 40);
   rcSentAt = Date.now();
-  // A change of model or effort is made by starting the session over; not while it is at work.
+  // A change of model or effort is made by starting the session over; not while it is at work (its
+  // turn, or a helper agent of it, which would be cut off). Then it is made once the session is idle.
   if (agent && rcSaved[id] && rcSaved[id].sig && rcSaved[id].sig !== sig) {
     const run = rcRuns.get(id);
     if (agent.status !== 'busy' && !(run && run.turn)) { await rcStopSession(id); agent = null; }
+    else rcSigWaiting.add(id);
   }
   let withStart = false;
+  // The options it runs with: the new ones only if it is started now.
+  const runsSig = agent && rcSaved[id] && rcSaved[id].sig ? rcSaved[id].sig : sig;
   if (!agent) {
     // The first message goes in with the start when it is short enough for a command line.
     const prompt = text.length < 4000 && !/^[/!#]/.test(text) && !/[\x00-\x08\x0b-\x1f\x7f]/.test(text) ? text.trim() : '';
@@ -4157,7 +4241,7 @@ async function sendRc(projectId, sessionId, text, accountOrg, command = false) {
     if (accountOf(accountOrg)) modelPrefs[id].account = accountOrg;
     try { fs.writeFileSync(MODEL_FILE, JSON.stringify(modelPrefs)); } catch {}
   }
-  rcSaved[id] = { short: agent.id, project: projectId, cwd, sig, title, at: Date.now(), dir: agent.dir || dir };
+  rcSaved[id] = { short: agent.id, project: projectId, cwd, sig: runsSig, title, at: Date.now(), dir: agent.dir || dir };
   rcSaveFile();
   const run = rcRunFor(id);
   run.project = projectId;
@@ -4204,14 +4288,26 @@ async function rcRelease(id) {
 }
 
 // A model or effort change for a chat with an idle session: start it over now, so the apps show it.
+// One at work (its turn, or a helper agent it started, which a restart would cut off) is started over
+// once the service says it is idle (rcSync), or by its next message after that.
+const rcWantedSig = (session) => { const own = modelPrefs[session] || {}; return (own.model || MODEL) + '|' + (own.effort || ''); };
+// Whether a change of model or effort waits for the chat's session to be idle.
+function rcSigPending(session) {
+  const saved = rcSaved[session];
+  const a = rcLive.get(session);
+  if (!saved || !saved.sig || !a || saved.sig === rcWantedSig(session)) return false;
+  const run = rcRuns.get(session);
+  return a.status === 'busy' || !!(run && run.turn) || rcSigWaiting.has(session);
+}
 async function rcApply(project, session) {
   const own = modelPrefs[session] || {};
   const saved = rcSaved[session];
   const a = rcLive.get(session);
   const run = rcRuns.get(session);
-  if (!saved || !a || a.status === 'busy' || (run && run.turn)) return; // applied with its next message
-  const sig = (own.model || MODEL) + '|' + (own.effort || '');
-  if (saved.sig === sig) return;
+  const sig = rcWantedSig(session);
+  if (!saved || !a || saved.sig === sig) { rcSigWaiting.delete(session); return; }
+  if (a.status === 'busy' || (run && run.turn)) { rcSigWaiting.add(session); return; }
+  rcSigWaiting.delete(session);
   console.log(`[${new Date().toISOString()}] ${session} model or effort changed: starting its background session over`);
   await rcStopSession(session);
   const dir = a.dir || rcDirOf(session);
@@ -4249,6 +4345,13 @@ function readBody(req, max = 64 * 1024) {
 function checkIds(project, session) {
   if (!ID_RE.test(project || '') || project.startsWith('.')) throw httpError(400, 'Bad project');
   if (session && !UUID_RE.test(session)) throw httpError(400, 'Bad session');
+}
+
+// The bridge's settings, the version it runs and how it is updated (channel: 'git' or 'release'). The apps
+// compare that version with their own and say so when they differ, in words that fit the channel.
+// Constants, so they add nothing to the time of a request.
+function settingsReply() {
+  return { ...bridgeSettings, version: BRIDGE_VERSION, channel: BRIDGE_CHANNEL };
 }
 
 async function route(req) {
@@ -4385,7 +4488,7 @@ async function route(req) {
   if (key === 'POST /api/permission/answer') return permissionAnswer(await readBody(req));
   if (key === 'POST /api/session/answer') return answerQuestion(await readBody(req));
   if (key === 'GET /api/push') return pushWait(req, q.get('boot') || '', Number(q.get('after')) || 0, Number(q.get('hold')) || 0);
-  if (key === 'GET /api/settings') return bridgeSettings;
+  if (key === 'GET /api/settings') return settingsReply();
   if (key === 'POST /api/settings') {
     const body = await readBody(req);
     if (typeof body.relayFallback === 'boolean') bridgeSettings.relayFallback = body.relayFallback;
@@ -4399,7 +4502,7 @@ async function route(req) {
     }
     try { fs.writeFileSync(SETTINGS_FILE, JSON.stringify(bridgeSettings)); } catch {}
     console.log(`[${new Date().toISOString()}] Haiku relay fallback ${bridgeSettings.relayFallback ? 'on' : 'off'}`);
-    return bridgeSettings;
+    return settingsReply();
   }
   if (key === 'GET /api/wait') {
     // Held until the turn that began after [since] (this clock) has ended, or has stopped to ask you
@@ -4704,7 +4807,7 @@ async function setupState() {
   const ips = [];
   for (const list of Object.values(os.networkInterfaces())) for (const n of list || []) if (n.family === 'IPv4' && !n.internal) ips.push(n.address);
   return {
-    host: HOST, port: PORT, ips, platform: process.platform, node: process.version,
+    version: BRIDGE_VERSION, host: HOST, port: PORT, ips, platform: process.platform, node: process.version,
     tls: TLS ? { pin: TLS.pin, until: TLS.notAfter, groups: TLS_GROUPS, replaced: TLS_REPLACED } : null,
     tlsError: TLS_ERROR,
     plainRefused: plainRefused.at ? { at: plainRefused.at, from: plainRefused.from, what: plainRefused.what, remoteAt: plainRefused.remoteAt } : null,
@@ -4819,7 +4922,12 @@ async function setupRoute(req, key) {
 // {text} or {error}. The phone app relays it to and from the watch.
 const STT_PORT = Number(process.env.CUFF_STT_PORT || 8791);
 const stt = { state: 'off', proc: null, error: '', foreignUntil: 0 }; // off | starting | ready
-const STT_PY = path.join(__dirname, 'stt', '.venv', 'Scripts', 'python.exe');
+// The speech server's code is this version's (stt/server.py); its Python environment and downloaded models are
+// in the speech home, which a release install keeps outside the version folders so that every update finds
+// them (releases.js, speechHome). The server is told where it is (CUFF_STT_HOME) for its models.
+const STT_HOME = speechHome(__dirname);
+const STT_PY = path.join(STT_HOME, '.venv', 'Scripts', 'python.exe');
+const STT_SERVER = path.join(__dirname, 'stt', 'server.py');
 
 function sttUp() {
   return new Promise((resolve) => {
@@ -4903,7 +5011,11 @@ function sttIsOurs(pid) {
   try {
     const r = spawnSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', `(Get-CimInstance Win32_Process -Filter 'ProcessId=${pid}').CommandLine`], { encoding: 'utf8', windowsHide: true, timeout: 20_000 });
     const plain = (s) => String(s).toLowerCase().replace(/\//g, '\\');
-    return plain(r.stdout || '').includes(plain(path.join(__dirname, 'stt', 'server.py')));
+    const cmd = plain(r.stdout || '');
+    if (cmd.includes(plain(STT_SERVER))) return true;
+    // After an update the server left running is the previous version's: <root>\versions\<v>\bridge\stt\server.py.
+    const root = releaseRootOf(__dirname);
+    return !!root && cmd.includes(plain(path.join(root, 'versions') + path.sep)) && /\\versions\\\d+\.\d+\.\d+\\bridge\\stt\\server\.py/.test(cmd);
   } catch { return false; }
 }
 
@@ -4915,7 +5027,7 @@ function sttIsOurs(pid) {
 // left alone. Answers 'keep', 'replaced' or 'foreign' (not ours: not touched, not used).
 async function sttReplaceOld() {
   let stamp = 0;
-  try { stamp = fs.statSync(path.join(__dirname, 'stt', 'server.py')).mtimeMs; } catch {}
+  try { stamp = fs.statSync(STT_SERVER).mtimeMs; } catch {}
   const hello = await sttHello();
   const current = hello && stamp && Math.abs(hello.stamp * 1000 - stamp) < 2000 && (hello.cpus || '') === STT_PIN.text;
   if (hello && hello.verified && (current || !stamp)) return 'keep';
@@ -4946,12 +5058,12 @@ async function sttEnsure() {
       return false;
     }
   }
-  if (!fs.existsSync(STT_PY)) { stt.error = 'Speech to text is not set up (bridge/stt)'; return false; }
+  if (!fs.existsSync(STT_PY)) { stt.error = 'Speech to text is not set up (no ' + path.join(STT_HOME, '.venv') + ': install.ps1 -Dictation)'; return false; }
   stt.state = 'starting';
   stt.error = '';
   // Given the list as it fits this computer (empty: all), so the server needs no warning of its own,
   // and the key of this start.
-  const proc = spawn(STT_PY, [path.join(__dirname, 'stt', 'server.py')], { windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'], env: withTelemetryOff({ ...process.env, CUFF_STT_CPUS: STT_PIN.text, CUFF_STT_SECRET: sttSecretNew() }) });
+  const proc = spawn(STT_PY, [STT_SERVER], { windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'], env: withTelemetryOff({ ...process.env, CUFF_STT_HOME: STT_HOME, CUFF_STT_CPUS: STT_PIN.text, CUFF_STT_SECRET: sttSecretNew() }) });
   stt.proc = proc;
   proc.stdout.on('data', (d) => { if (String(d).includes('ready on')) stt.state = 'ready'; });
   proc.stderr.on('data', () => {});
@@ -5346,7 +5458,7 @@ if (listen.needsLoopbackListener(HOST)) {
 }
 
 server.listen(PORT, HOST, () => {
-  console.log(`Cuff Code bridge listening on ${HOST}:${PORT}: ` + (TLS ? 'https for the phone and watch' : 'no https (see above), so not for the phone and watch') + ', plain http for this computer\'s own tools');
+  console.log(`Cuff Code bridge ${BRIDGE_VERSION} listening on ${HOST}:${PORT}: ` + (TLS ? 'https for the phone and watch' : 'no https (see above), so not for the phone and watch') + ', plain http for this computer\'s own tools');
   console.log(`Setup page (on this computer): double-click the tray icon, or run: node bridge/start.js --setup`);
   // For the plugin's hooks (hooks/run-node.sh): the Node to run them with when a session's PATH has none.
   try { fs.writeFileSync(path.join(STATE_DIR, 'node-path'), process.execPath.replace(/\\/g, '/') + '\n'); } catch {}
@@ -5354,6 +5466,10 @@ server.listen(PORT, HOST, () => {
   const pidFile = path.join(STATE_DIR, 'bridge.pid');
   try { fs.writeFileSync(pidFile, String(process.pid)); } catch {}
   process.on('exit', () => { try { if (fs.readFileSync(pidFile, 'utf8').trim() === String(process.pid)) fs.unlinkSync(pidFile); } catch {} });
+  // For update.js: which copy runs (its health check after a restart, and so that it never deletes the running version).
+  const runningFile = path.join(STATE_DIR, 'running.json');
+  try { fs.writeFileSync(runningFile, JSON.stringify({ pid: process.pid, version: BRIDGE_VERSION, channel: BRIDGE_CHANNEL, dir: __dirname }) + '\n'); } catch {}
+  process.on('exit', () => { try { if (JSON.parse(fs.readFileSync(runningFile, 'utf8')).pid === process.pid) fs.unlinkSync(runningFile); } catch {} });
   // The icon in the notification area: shows the bridge runs, opens the setup page. CUFF_TRAY=0 turns it off.
   if (process.platform === "win32" && process.env.CUFF_TRAY !== "0") {
     try {

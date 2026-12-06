@@ -21,7 +21,7 @@ const path = require('path');
 const crypto = require('crypto');
 const testHttps = require('./test-https.js'); // the app API is https only, held to the bridge's key
 const { spawn } = require('child_process');
-const { staleBusy } = require('./background.js');
+const { staleBusy, turnMarks, noTurn } = require('./background.js');
 
 const BRIDGE = path.join(__dirname, 'bridge.js');
 const TOKEN = 'test-token-0123456789';
@@ -409,16 +409,107 @@ test('push: a reply written while a turn was open is still found by the next che
 
 test('staleBusy: busy by the service with nothing at work', () => {
   const now = 1_000_000;
-  const o = { open: false, said: now - 60_000, sentAt: 0, now, settleMs: 45_000, graceMs: 15_000, helpers: 0, helperWrote: Infinity, helperActiveMs: 45_000 };
-  assert.strictEqual(staleBusy(o), true, 'turn closed, quiet for a minute, no helper running: the service is holding a finished helper open');
+  const o = { open: false, ended: false, said: now - 60_000, sentAt: 0, now, settleMs: 45_000, graceMs: 15_000 };
+  assert.strictEqual(staleBusy(o), true, 'turn closed, quiet for a minute: the service is holding a helper open');
   assert.strictEqual(staleBusy({ ...o, open: true }), false, 'a turn is open (a hand-back, a tool call)');
-  assert.strictEqual(staleBusy({ ...o, said: now - 5_000 }), false, 'the reply was a moment ago');
+  assert.strictEqual(staleBusy({ ...o, said: now - 5_000 }), false, 'the reply was a moment ago, and its turn is not closed yet');
+  assert.strictEqual(staleBusy({ ...o, said: now - 2_000, ended: true }), true, 'the reply was a moment ago and Claude Code closed the turn: over at once');
+  assert.strictEqual(staleBusy({ ...o, open: true, ended: true }), false, 'an open turn is never over');
   assert.strictEqual(staleBusy({ ...o, sentAt: now - 3_000 }), false, 'a message was just typed in and is not in the transcript yet');
+  assert.strictEqual(staleBusy({ ...o, sentAt: now - 3_000, ended: true }), false, 'the same, after a closed turn');
   assert.strictEqual(staleBusy({ ...o, sentAt: now - 120_000 }), true, 'a message that left no trace for a long while');
   assert.strictEqual(staleBusy({ ...o, sentAt: o.said - 1000 }), true, 'a message already in the transcript, its turn over');
-  // A helper at work keeps the chat working, however quiet the chat itself is.
-  assert.strictEqual(staleBusy({ ...o, helpers: 1 }), false, 'a helper that has not reported');
-  assert.strictEqual(staleBusy({ ...o, helpers: 3 }), false, 'several of them');
-  assert.strictEqual(staleBusy({ ...o, helperWrote: 10_000 }), false, 'a helper that reported but is writing again (resumed on its own)');
-  assert.strictEqual(staleBusy({ ...o, helperWrote: 300_000 }), true, 'a helper that reported long ago and has been quiet since');
+});
+
+// Entries in the order Claude Code writes them, which is not time order: an entry is written when it
+// is done, so the queue entries of the next turn (a notice taken while the reply is being written)
+// come before this turn's reply and its turn_duration entry, and the notice's own user entry about
+// 25 ms after that.
+const lines = (...entries) => entries.map((e) => JSON.stringify(e));
+const enqueue = (content = '<task-notification>…</task-notification>') => ({ type: 'queue-operation', operation: 'enqueue', content });
+const dequeue = () => ({ type: 'queue-operation', operation: 'dequeue' });
+const removed = () => ({ type: 'queue-operation', operation: 'remove', content: '<task-notification>…</task-notification>' });
+const interrupted = (forTool) => ({ ...base(), type: 'user', message: { role: 'user', content: [{ type: 'text', text: forTool ? '[Request interrupted by user for tool use]' : '[Request interrupted by user]' }] } });
+const toolResult = () => ({ ...base(), type: 'user', message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: 'toolu_x' + seq, content: 'ok' }] } });
+const apiError = () => ({
+  ...base(), type: 'assistant', isApiErrorMessage: true,
+  message: { role: 'assistant', model: '<synthetic>', content: [{ type: 'text', text: 'API Error: 529 Overloaded' }], stop_reason: 'stop_sequence' },
+});
+// A helper's interim notice: it stopped with background work of its own still going. Claude Code
+// mostly only records it (no turn follows); now and then it gives it a turn (turnOrigin).
+const waitingNote = (turn) => ({
+  ...notice(), resultEndsInWaitingNote: true,
+  message: { role: 'user', content: '<task-notification>\n<task-id>a1b2c3d4e5f60718</task-id>\n<status>completed</status>\n<summary>Agent "Example job" is waiting on its own background work</summary>\n</task-notification>' },
+  ...(turn ? {} : { turnOrigin: undefined, queueTranscriptOnly: true, queueSkipAttachments: true }),
+});
+// The same notice, from a Claude Code that did not mark entries (no turnOrigin, no queueTranscriptOnly).
+const unmarked = (e) => { const { turnOrigin, queueTranscriptOnly, queueSkipAttachments, ...rest } = e; return rest; };
+// A notice Claude Code only records: it arrived with nothing for it to do (no turn follows).
+const recordedNotice = () => ({ ...notice(), turnOrigin: undefined, queueTranscriptOnly: true, queueSkipAttachments: true });
+
+test('turnMarks: a turn closes with its turn_duration entry, a stop or an API error', () => {
+  const closed = (...e) => turnMarks(lines(...e)).closed;
+  const bookkeeping = { type: 'data-flow-records' };
+  assert.strictEqual(closed(human('Hi.'), reply('Hello.'), turnEnded()), true);
+  assert.strictEqual(closed(human('Hi.'), reply('Hello.'), turnEnded(), bookkeeping, { type: 'pr-link' }), true, 'bookkeeping after it changes nothing');
+  assert.strictEqual(closed(human('Hi.'), reply('Hello.')), false, 'answered, not closed yet');
+  assert.strictEqual(closed(reply('Hello.'), turnEnded(), human('And?')), false, 'a new turn');
+  assert.strictEqual(closed(reply('Hello.'), turnEnded(), companion(), handBack()), false, 'a hand-back starts a turn');
+  assert.strictEqual(closed(reply('Hello.'), turnEnded(), { ...human('Side note.'), isSidechain: true }), true, "a helper's entries are not the chat's");
+  assert.strictEqual(closed(reply('Hello.'), turnEnded(), queuedHandBack()), false, 'a queued command');
+  assert.strictEqual(closed(), false);
+  // No turn_duration entry follows a stop or an error from the API: those end the turn themselves.
+  assert.strictEqual(closed(reply('Hello.'), turnEnded(), human('Build it.'), toolCall(), interrupted(true)), true, 'stopped during a tool call');
+  assert.strictEqual(closed(reply('Hello.'), turnEnded(), human('Build it.'), interrupted(false)), true, 'stopped while writing');
+  assert.strictEqual(closed(human('Build it.'), toolCall(), toolResult(), apiError()), true, 'an API error');
+  assert.strictEqual(closed(human('Build it.'), apiError(), human('Try again.')), false, 'and a new message after it');
+});
+
+test('turnMarks: a notice taken from the queue before turn_duration is written keeps the turn going', () => {
+  // A hand-back turn whose reply is being written when a notice arrives: the notice is taken first
+  // (dequeue), the reply and turn_duration are written after, and the notice's entry last.
+  const handBackTurn = [human('Start a helper.'), toolCall(), toolResult(), reply('Started.'), turnEnded(),
+    enqueue('<agent-message from="a1b2c3d4e5f60718">…'), dequeue(), companion(), handBack(), enqueue(), dequeue(), reply('It is done.'), reply('Here is what it found.'), turnEnded()];
+  assert.deepStrictEqual(turnMarks(lines(...handBackTurn)), { closed: false, opened: false, seen: true }, 'turn_duration written, the notice not yet');
+  assert.deepStrictEqual(turnMarks(lines(...handBackTurn, notice())), { closed: false, opened: true, seen: true }, 'the notice: a turn of its own');
+  assert.deepStrictEqual(turnMarks(lines(...handBackTurn, notice(), reply('Noted.'))), { closed: false, opened: true, seen: true }, 'answered, its turn_duration not written yet');
+  assert.deepStrictEqual(turnMarks(lines(...handBackTurn, notice(), reply('Noted.'), turnEnded())), { closed: true, opened: false, seen: true }, 'and closed');
+  // Two notices taken at once.
+  const two = [human('Go.'), reply('Gone.'), turnEnded(), enqueue(), enqueue(), dequeue(), dequeue(), turnEnded()];
+  assert.strictEqual(turnMarks(lines(...two)).closed, false);
+  assert.strictEqual(turnMarks(lines(...two, notice())).closed, false, 'one of two written');
+  assert.strictEqual(turnMarks(lines(...two, notice(), notice())).closed, false, 'both written: their turn is on');
+  // Queued and never taken (Claude Code removes it, or takes it into a running turn): no turn of its own.
+  assert.strictEqual(turnMarks(lines(human('Hi.'), reply('Hello.'), turnEnded(), enqueue())).closed, true, 'queued, not taken');
+  assert.strictEqual(turnMarks(lines(human('Hi.'), reply('Hello.'), turnEnded(), enqueue(), removed())).closed, true, 'and removed');
+  assert.strictEqual(turnMarks(lines(human('Go.'), toolCall(), enqueue(), toolCall(), removed(), toolResult(), queuedHandBack(), reply('Done.'), turnEnded())).closed, true, 'taken into the turn as a queued command');
+  // A message you send while it is idle: taken, and written at once.
+  assert.strictEqual(turnMarks(lines(reply('Hello.'), turnEnded(), enqueue('And?'), dequeue(), human('And?'))).closed, false);
+});
+
+test('turnMarks: a turn started by a notice or a hand-back is open until it ends', () => {
+  const before = [human('Start a helper.'), toolCall(), toolResult(), reply('Started.'), turnEnded()];
+  assert.strictEqual(turnMarks(lines(...before, enqueue(), dequeue(), notice())).opened, true, 'a notice');
+  assert.strictEqual(turnMarks(lines(...before, enqueue(), dequeue(), relayNote('Look at this.'))).opened, true, 'a relayed note');
+  assert.strictEqual(turnMarks(lines(...before, enqueue(), dequeue(), companion(), handBack())).opened, true, 'a hand-back');
+  assert.strictEqual(turnMarks(lines(...before, enqueue(), dequeue(), unmarked(notice()))).opened, true, 'a notice from a Claude Code that does not mark them');
+  assert.strictEqual(turnMarks(lines(...before, enqueue(), dequeue(), notice(), toolCall())).opened, true, 'at work on it');
+  assert.strictEqual(turnMarks(lines(...before, enqueue(), dequeue(), notice(), toolCall(), interrupted(true))).opened, false, 'stopped');
+  assert.strictEqual(turnMarks(lines(...before, enqueue(), dequeue(), notice(), apiError())).opened, false, 'an API error');
+  assert.strictEqual(turnMarks(lines(...before, human('Hi.'))).opened, false, 'your message: turnOpen says');
+  assert.strictEqual(turnMarks(lines(...before)).opened, false);
+  assert.strictEqual(turnMarks(lines(human('Hi.'), reply('Hello.'), notice())).seen, false, 'no turn_duration entry: an older Claude Code');
+});
+
+test("turnMarks: a notice that starts no turn changes nothing (a helper's interim notice, one only recorded)", () => {
+  const before = [human('Start a helper.'), toolCall(), toolResult(), reply('Started.'), turnEnded()];
+  for (const [e, what] of [[waitingNote(false), 'waiting on its own background work'], [unmarked(waitingNote(false)), 'the same, unmarked'], [recordedNotice(), 'only recorded']]) {
+    assert.deepStrictEqual(turnMarks(lines(...before, enqueue(), dequeue(), e)), { closed: true, opened: false, seen: true }, what);
+    assert.strictEqual(noTurn(e), true, what);
+  }
+  // Given a turn after all (turnOrigin), it is a turn like any other.
+  assert.deepStrictEqual(turnMarks(lines(...before, enqueue(), dequeue(), waitingNote(true))), { closed: false, opened: true, seen: true });
+  assert.strictEqual(noTurn(waitingNote(true)), false);
+  assert.strictEqual(noTurn(notice()), false);
+  assert.strictEqual(noTurn(human('Hi.')), false);
 });
