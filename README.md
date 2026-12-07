@@ -62,17 +62,17 @@ them. Every screen is covered in the [user guide](docs/GUIDE.md).
 2. Download the bridge bundle `bridge-bundle-vX.Y.Z.tar.gz` from the same release,
    [check its signatures](docs/SETUP.md#verifying-a-download), unpack it and install it with
    `node cuff-code-bridge-X.Y.Z\bridge\bridge.js --update` (it installs into `%LOCALAPPDATA%\cuff-code`).
-   Then run the installer from there. It asks before each step, and `-WhatIf` lists them without
-   changing anything:
+   Then run the installer from there. It asks its questions once at the start, shows the plan, and then
+   sets everything up without stopping (`-WhatIf` shows the plan and changes nothing):
 
    ```powershell
-   powershell -NoProfile -ExecutionPolicy Bypass -File "$env:LOCALAPPDATA\cuff-code\versions\X.Y.Z\install.ps1" -Lan
+   powershell -NoProfile -ExecutionPolicy Bypass -File "$env:LOCALAPPDATA\cuff-code\versions\X.Y.Z\install.ps1"
    ```
 
-   `-Lan` lets your phone reach the bridge over your home network. Without it the bridge listens on
-   this computer only, and the phone cannot pair. The network gets https only, with the bridge's own
-   certificate, whose key the pairing code pins. `-Dictation` and `-Tts` add the speech servers. `node bridge/start.js --doctor`
-   checks the result, and `.\uninstall.ps1` removes it.
+   To pair a phone, answer that your home network may reach the bridge; otherwise it listens on
+   this computer only. The network gets https only, with the bridge's own certificate, whose key the
+   pairing code pins. The same questions add the Claude Code plugin and the two speech servers.
+   `node bridge/start.js --doctor` checks the result, and `.\uninstall.ps1` removes it.
 3. Open the phone APK on the phone. Install the watch app over wireless debugging, because Wear OS
    cannot open an APK ([steps](docs/SETUP.md#4-install-and-pair)).
 4. Run `node "$env:LOCALAPPDATA\cuff-code\start.js" --setup` (from a clone: `node bridge/start.js --setup`), press
