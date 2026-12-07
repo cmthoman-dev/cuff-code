@@ -163,7 +163,7 @@ if (-not $Here -and $env:CUFF_HERE -notmatch '^(1|true|yes)$' -and $bridge -eq (
             if (Test-Path -LiteralPath $currentFile) {
                 $current = ((Get-Content -LiteralPath $currentFile -TotalCount 1) -join '').Trim()
                 $candidate = Join-Path $installRoot "versions\$current\bridge\bridge.js"
-                if ($current -match '^\d+\.\d+\.\d+$' -and (Test-Path -LiteralPath $candidate) -and ((Resolve-Path -LiteralPath $candidate).Path -ne (Resolve-Path -LiteralPath $bridge).Path)) {
+                if ($current -match '^\d+\.\d+\.\d+(-rc\.\d+)?$' -and (Test-Path -LiteralPath $candidate) -and ((Resolve-Path -LiteralPath $candidate).Path -ne (Resolve-Path -LiteralPath $bridge).Path)) {
                     $bridge = $candidate
                     "Starting the installed release $current ($installRoot). -Here starts this copy instead."
                 }

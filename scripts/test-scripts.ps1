@@ -258,6 +258,7 @@ Test-Case 'the dictation setup of a release install is beside the versions, so e
         $inst = Join-Path $tmp 'inst'
         Assert-Equal (Get-SpeechHome -Root (Join-Path $inst 'versions\2.1.0')) (Join-Path $inst 'stt')
         Assert-Equal (Get-SpeechHome -Root (Join-Path $inst 'versions\2.2.0\')) (Join-Path $inst 'stt') 'after an update'
+        Assert-Equal (Get-SpeechHome -Root (Join-Path $inst 'versions\2.2.0-rc.3')) (Join-Path $inst 'stt') 'a release candidate shares it too'
         Assert-Equal (Get-SpeechHome -Root (Join-Path $tmp 'clone')) (Join-Path $tmp 'clone\bridge\stt')
         Assert-Equal (Get-SpeechHome -Root (Join-Path $tmp 'versions\not-a-version')) (Join-Path $tmp 'versions\not-a-version\bridge\stt')
         $env:CUFF_STT_HOME = Join-Path $tmp 'elsewhere'
