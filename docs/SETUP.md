@@ -856,11 +856,13 @@ A session reads that file when it starts, so one already open needs restarting t
 
 ## 6. Optional: dictation on your computer
 
-Tapping **Reply** and speaking sends your voice through the phone to the bridge computer, where a
-speech server turns it into text as you talk. Without it (or when the computer, or the phone, cannot be
-reached) dictation falls back to the watch's own speech recogniser by itself, and to the keyboard if the
-watch has none; the "Starting speech on your computer" and failure screens also have a **Watch**
-button for the same thing. Three models do the work, all on this computer
+The watch dictates with its own speech recogniser to start with, which needs nothing from this step.
+With this step done and **Settings → Dictation** on the watch set to **Computer**, tapping **Reply** and
+speaking sends your voice through the phone to the bridge computer, where a speech server turns it into
+text as you talk. When the computer, or the phone, cannot be reached, dictation falls back to the watch's
+recogniser by itself, and to the keyboard if the watch has none; the "Starting speech on your computer"
+and failure screens also have a **Watch** button for the same thing. Three models do the work, all on
+this computer
 ([ARCHITECTURE.md](ARCHITECTURE.md#the-models) says what each does):
 
 - **Whisper** (distil-small.en, through faster-whisper): speech to words.
@@ -907,8 +909,11 @@ restrictions are in [MODELS.md](MODELS.md).
    `... -m pip install -r bridge\stt\requirements-gpu.txt -c bridge\stt\constraints.txt`. They
    are not hash-checked. Without them the server runs on the processor (it says so in its log).
 
-2. That is all: there is nothing to start. The bridge starts the server the first time you
-   dictate and keeps it running. The first start downloads Whisper and the punctuation model
+2. On the watch, open **Settings → Dictation** and choose **Computer** (it is **Watch** until you do). The
+   bridge starts the server then, so it is loading before you first dictate, and keeps it running; if it
+   was stopped since, a dictation starts it again. Chosen before step 1 is done, the watch says that the
+   dictation speech server is not installed, with an **Install guide** button that opens this section on
+   your phone, and stays on **Watch**. The first start downloads Whisper and the punctuation model
    (about 500 MB, from Hugging Face, into `%USERPROFILE%\.cache\huggingface`), so the first message may take a
    minute. They download at the exact versions (Hugging Face commits)
    listed in `bridge\stt\models.json`, which also holds each file's SHA-256 for the doctor.
@@ -923,8 +928,8 @@ restrictions are in [MODELS.md](MODELS.md).
    you record one or switch Voice match off.
    Voice match needs the dictation setup of step 1: the voiceprint is made by the computer's speech server. Without
    it, tapping Voice match says that the dictation speech server is not installed on the computer, with an
-   **Install guide** button that opens this section on your phone. (Dictation itself needs no such screen: it uses
-   the watch's dictation until the computer's is there.)
+   **Install guide** button that opens this section on your phone. Voice match works on dictation by the
+   computer (**Settings → Dictation → Computer**).
 
 Each pass is written to `%USERPROFILE%\.cuffcode\stt.log`, with each voice-match score, for
 looking into a bad transcript. The log keeps lengths, times, word counts and scores but not what
@@ -1336,7 +1341,7 @@ made; the bridge's log and the setup page then say that every phone and watch ha
 | A project can't be messaged ("other account") | The bridge's `claude` CLI is signed in to a different claude.ai account than the project. |
 | A model switch or Stop is declined | The relay thread has no rule, or predates it: see step 5. |
 | A permission prompt never reaches the watch | Is the `cuff-code` plugin installed and enabled (`claude plugin list`)? Is **Push new replies** on, and the phone connected? The session may have been started before the plugin was installed: sessions pick hooks up when they start. |
-| Dictation keeps falling back to the watch's own recogniser (it does that by itself when the computer is not ready or cannot be reached), or says the speech server did not start | `bridge\stt\.venv` (a release install: `%LOCALAPPDATA%\cuff-code\stt\.venv`) exists (step 6)? `--doctor` says where it looks. The first start downloads models and can take a minute. `%USERPROFILE%\.cuffcode\stt.log` shows each pass. |
+| Dictation keeps falling back to the watch's own recogniser (it does that by itself when the computer is not ready or cannot be reached), or says the speech server did not start | **Settings → Dictation** on the watch is **Computer**? (**Watch** always uses the watch's recogniser.) `bridge\stt\.venv` (a release install: `%LOCALAPPDATA%\cuff-code\stt\.venv`) exists (step 6)? `--doctor` says where it looks. The first start downloads models and can take a minute. `%USERPROFILE%\.cuffcode\stt.log` shows each pass. |
 | Voice match drops your words, or lets others in | **Settings → Match strictness**: looser or stricter. `stt.log` shows each score. |
 | "Not sent: Session … can't be opened from one of its own commands" | A bridge from before the fix was started from inside that chat. Update (`git pull`) and restart the bridge (`.\bridge\start.ps1 -Restart`). |
 | A chat vanished from the watch while Claude edits files | A bridge from before the worktree fix: update and restart it. The chat comes back when it leaves its worktree either way. |

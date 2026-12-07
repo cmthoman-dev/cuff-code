@@ -11,6 +11,9 @@ import androidx.wear.remote.interactions.RemoteActivityHelper
  * something else than what was picked.
  */
 enum class Missing(val text: String, val section: String) {
+    /** Dictation switched to the computer, with no speech server installed there. */
+    DICTATION("The dictation speech server isn't installed on your computer.", "#6-optional-dictation-on-your-computer"),
+
     /** Voice match, which the computer's speech server makes. */
     VOICE_MATCH("Voice match needs the dictation speech server. It isn't installed on your computer.", "#6-optional-dictation-on-your-computer"),
 

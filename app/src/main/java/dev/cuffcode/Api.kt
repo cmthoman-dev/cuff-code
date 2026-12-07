@@ -253,6 +253,15 @@ class Settings(context: Context) {
         set(value) = prefs.edit().putString("voice", value).apply()
 
     /** The computer's voice reads replies when the bridge has one; off, only the watch's own voice does. */
+    /**
+     * Where dictation is turned into text: the watch's own dictation (the default: it needs nothing set up), or the
+     * speech server on the computer, chosen in Settings. Chosen with the server not running, a dictation still
+     * starts it and waits, and uses the watch's if it cannot.
+     */
+    var computerDictation: Boolean
+        get() = prefs.getBoolean("computerDictation", false)
+        set(value) = prefs.edit().putBoolean("computerDictation", value).apply()
+
     var computerVoice: Boolean
         get() = prefs.getBoolean("computerVoice", true)
         set(value) = prefs.edit().putBoolean("computerVoice", value).apply()

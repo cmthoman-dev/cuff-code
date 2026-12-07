@@ -115,6 +115,20 @@ import org.json.JSONObject
 
 sealed interface Screen {
     data object Home : Screen
+    /**
+     * A setting with two answers, each on a row of its own with a line saying what it does; the one in use is
+     * marked. A row in Settings opens this instead of flipping on a tap, so it is plain what a tap chose.
+     * [pick] makes the change: it returns a screen to show instead of going back (what is not installed), or null.
+     * [permission]: the Android permission an answer needs, asked for before [pick].
+     */
+    class Choice(
+        val title: String,
+        val options: List<Pair<String, String>>,
+        val current: Int,
+        val permission: (Int) -> String? = { null },
+        val pick: suspend (Int) -> Screen?,
+    ) : Screen
+
     /** Something picked on the watch is not set up on the computer: says so, and offers the guide on the phone. */
     data class NotSetUp(val what: Missing) : Screen
     data object Setup : Screen
@@ -665,6 +679,7 @@ fun Render(screen: Screen, api: Api, settings: Settings, homePager: PagerState, 
         Screen.Licences -> LicencesScreen()
         Screen.Voices -> VoicesScreen(api)
         is Screen.NotSetUp -> NotSetUpScreen(screen.what, back)
+        is Screen.Choice -> ChoiceScreen(screen, go, back)
         is Screen.Archive -> ArchiveScreen(api, screen, back)
         Screen.Archived -> ArchivedScreen(api)
         Screen.Accounts -> AccountsScreen(api, go)
@@ -729,7 +744,13 @@ fun rememberVoiceInput(onText: (String) -> Unit, fallback: () -> Unit, onClose: 
     }
     // [auto]: opened by itself after a reply was read; closes if nothing is said (VoiceActivity.EXTRA_AUTO).
     // In conversation mode the screen is left dim for it (VoiceActivity.EXTRA_DIM).
-    return { auto -> whisper.launch(Intent(context, VoiceActivity::class.java).putExtra(VoiceActivity.EXTRA_AUTO, auto).putExtra(VoiceActivity.EXTRA_DIM, Voice.on)) }
+    // Where it is turned into text is a setting (Settings, Dictation): the watch's own dictation unless the computer
+    // was chosen. Chosen, the screen still checks and starts the speech server, and comes back here for the watch's
+    // (RESULT_FALLBACK) when the computer cannot do it.
+    return { auto ->
+        if (!Settings(context).computerDictation) openSystem()
+        else whisper.launch(Intent(context, VoiceActivity::class.java).putExtra(VoiceActivity.EXTRA_AUTO, auto).putExtra(VoiceActivity.EXTRA_DIM, Voice.on))
+    }
 }
 
 @Composable
@@ -1102,6 +1123,79 @@ fun VoicesScreen(api: Api) {
     }
 }
 
+/** Work a setting starts that must not end with the screen it was started from (telling the bridge, loading a server). */
+object Background : CoroutineScope by CoroutineScope(SupervisorJob() + Dispatchers.Main)
+
+/**
+ * The computer's speech server being started because dictation was just switched to it, so the first dictation
+ * does not wait for it. Settings shows [starting] on the Dictation row.
+ */
+object SpeechWarm {
+    var starting by mutableStateOf(false)
+    private var job: Job? = null
+
+    fun start(api: Api) {
+        job?.cancel()
+        starting = true
+        job = Background.launch {
+            try {
+                val until = System.currentTimeMillis() + 90_000
+                while (System.currentTimeMillis() < until) {
+                    val server = api.speechServer()
+                    if (server.optBoolean("ready") || server.optString("state") != "starting") break
+                    delay(2_000)
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                // Not reachable now: a dictation checks again, and uses the watch's if it must.
+            } finally {
+                starting = false
+            }
+        }
+    }
+
+    fun stop() {
+        job?.cancel()
+        starting = false
+    }
+}
+
+/** [choice]'s answers, one a row; the one in use stands out. A tap makes the change and goes back to Settings. */
+@Composable
+fun ChoiceScreen(choice: Screen.Choice, go: (Screen) -> Unit, back: () -> Unit) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var busy by remember { mutableIntStateOf(-1) }
+    var asked by remember { mutableIntStateOf(-1) }
+    val choose: (Int) -> Unit = { i ->
+        if (busy < 0) {
+            busy = i
+            scope.launch {
+                val next = try { choice.pick(i) } finally { busy = -1 }
+                if (next != null) go(next) else back()
+            }
+        }
+    }
+    val ask = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        val i = asked
+        asked = -1
+        if (granted && i >= 0) choose(i)
+    }
+    ListScreen {
+        item { Header(choice.title) }
+        choice.options.forEachIndexed { i, (name, about) ->
+            item {
+                val line = if (busy == i) "Checking…" else if (i == choice.current) "✓ $about" else about
+                RowChip(name, line, primary = i == choice.current) {
+                    val need = choice.permission(i)
+                    if (need != null && context.checkSelfPermission(need) != android.content.pm.PackageManager.PERMISSION_GRANTED) { asked = i; ask.launch(need) } else choose(i)
+                }
+            }
+        }
+    }
+}
+
 /**
  * [what] is not set up on the computer: a line saying so, the setup guide on the phone, and OK. Shown only when
  * a setting is switched to something that cannot work without it, so nothing closes or changes unexplained. Conversation mode itself never
@@ -1165,15 +1259,21 @@ fun DisplayScreen(settings: Settings, api: Api, go: (Screen) -> Unit) {
         }
         item {
             RowChip("Weekly usage ring", if (Rings.showWeekly) "On, app and tile" else "Off") {
-                settings.weeklyRing = !Rings.showWeekly
-                Rings.showWeekly = settings.weeklyRing
-                TileService.getUpdater(context).requestUpdate(SessionsTileService::class.java)
+                go(Screen.Choice("Weekly usage ring", listOf("On" to "App and tile", "Off" to "No ring"), if (Rings.showWeekly) 0 else 1) { i ->
+                    settings.weeklyRing = i == 0
+                    Rings.showWeekly = settings.weeklyRing
+                    TileService.getUpdater(context).requestUpdate(SessionsTileService::class.java)
+                    null
+                })
             }
         }
         item {
             RowChip("Context ring", if (Rings.showContext) "On, in chats" else "Off") {
-                settings.contextRing = !Rings.showContext
-                Rings.showContext = settings.contextRing
+                go(Screen.Choice("Context ring", listOf("On" to "In chats", "Off" to "No ring"), if (Rings.showContext) 0 else 1) { i ->
+                    settings.contextRing = i == 0
+                    Rings.showContext = settings.contextRing
+                    null
+                })
             }
         }
         item {
@@ -1195,6 +1295,27 @@ fun DisplayScreen(settings: Settings, api: Api, go: (Screen) -> Unit) {
             }
         }
         item { Header("Dictation") }
+        item {
+            // Watch (the default) or Computer, chosen on a screen of its own. Choosing the computer asks the bridge first:
+            // with no speech server installed there, it says so and stays on Watch. With one, the server is started
+            // now, so the first dictation does not wait for it to load.
+            val onComputer = settings.computerDictation
+            RowChip("Dictation", if (!onComputer) "Watch" else if (SpeechWarm.starting) "Computer · starting…" else "Computer") {
+                go(Screen.Choice("Dictation", listOf("Watch" to "No setup needed", "Computer" to "Your speech server"), if (onComputer) 1 else 0) { i ->
+                    if (i == 0) {
+                        settings.computerDictation = false
+                        SpeechWarm.stop()
+                        null
+                    } else if (api.setup()?.dictation == false) {
+                        Screen.NotSetUp(Missing.DICTATION)
+                    } else {
+                        settings.computerDictation = true
+                        SpeechWarm.start(api)
+                        null
+                    }
+                })
+            }
+        }
         item {
             // How long you can stop to think before the transcript starts a new sentence (a part the
             // PC has finished reading). Used by the next voice message.
@@ -1235,10 +1356,10 @@ fun DisplayScreen(settings: Settings, api: Api, go: (Screen) -> Unit) {
                 if (setup?.dictation == false) { go(Screen.NotSetUp(Missing.VOICE_MATCH)); return@RowChip }
                 val now = match ?: return@RowChip
                 if (!now.enrolled) startRecording()
-                else scope.launch {
-                    try { match = api.setVoiceMatch(!now.on).also { note = if (it.on) "On · only your voice" else "Off" } }
-                    catch (e: CancellationException) { throw e } catch (e: Exception) { note = e.message ?: "Not reachable" }
-                }
+                else go(Screen.Choice("Voice match", listOf("On" to "Only your voice", "Off" to "Every voice"), if (now.on) 0 else 1) { i ->
+                    try { api.setVoiceMatch(i == 0) } catch (e: CancellationException) { throw e } catch (e: Exception) { }
+                    null
+                })
             }
             // Strictness: how alike to your voiceprint speech must be to be kept. Tap for the next one;
             // looser keeps more of what you say, and more of other people.
@@ -1257,16 +1378,18 @@ fun DisplayScreen(settings: Settings, api: Api, go: (Screen) -> Unit) {
         } }
         item { Header("Conversation mode") }
         item {
-            // Off: the watch's own voice reads, and the bridge unloads its voice model and leaves it so.
-            val scope = rememberCoroutineScope()
+            // Off: the watch voice reads, and the bridge unloads its voice model and leaves it so. On, with no voice
+            // server installed on the computer, says so and stays off.
             RowChip("Use computer voice", if (Voice.computer) "On" else "Off · model stays unloaded") {
-                Voice.computer = !Voice.computer
-                settings.computerVoice = Voice.computer
-                Voice.reader(context, api).stop()
-                // Off unloads the voice model; on only loads it when conversation mode is on.
-                scope.launch { runCatching { if (!Voice.computer) api.voice(false) else if (Voice.on) api.voice(true) } }
-                // Switched on with no computer voice to use: say so, rather than read on in the watch's voice unexplained.
-                if (Voice.computer && setup?.voice == false) go(Screen.NotSetUp(Missing.VOICE))
+                go(Screen.Choice("Use computer voice", listOf("On" to "Computer reads replies", "Off" to "Watch voice reads"), if (Voice.computer) 0 else 1) { i ->
+                    if (i == 0 && api.setup()?.voice == false) return@Choice Screen.NotSetUp(Missing.VOICE)
+                    Voice.computer = i == 0
+                    settings.computerVoice = Voice.computer
+                    Voice.reader(context, api).stop()
+                    // Off unloads the voice model; on only loads it when conversation mode is on.
+                    Background.launch { runCatching { if (!Voice.computer) api.voice(false) else if (Voice.on) api.voice(true) } }
+                    null
+                })
             }
         }
         item {
@@ -1303,35 +1426,27 @@ fun DisplayScreen(settings: Settings, api: Api, go: (Screen) -> Unit) {
         item { Header("Notifications") }
         item {
             // A notification when Claude has answered and the chat is no longer open; the phone does the waiting.
-            var on by remember { mutableStateOf(settings.notify) }
-            val scope = rememberCoroutineScope()
-            val ask = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
-                settings.notify = granted
-                on = granted
-            }
+            val on = settings.notify
             RowChip("Reply notifications", if (!on) "Off" else if (settings.viaPhone) "On, through the phone" else "Needs the phone connection") {
-                if (on) {
-                    settings.notify = false
-                    on = false
-                } else if (android.os.Build.VERSION.SDK_INT >= 33 &&
-                    context.checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS) != android.content.pm.PackageManager.PERMISSION_GRANTED
-                ) {
-                    ask.launch(android.Manifest.permission.POST_NOTIFICATIONS)
-                } else {
-                    settings.notify = true
-                    on = true
-                }
-                scope.launch { api.syncPoll() }
+                go(Screen.Choice(
+                    "Reply notifications", listOf("On" to "When Claude has answered", "Off" to "None"), if (on) 0 else 1,
+                    permission = { i -> if (i == 0 && android.os.Build.VERSION.SDK_INT >= 33) android.Manifest.permission.POST_NOTIFICATIONS else null },
+                ) { i ->
+                    settings.notify = i == 0
+                    Background.launch { runCatching { api.syncPoll() } }
+                    null
+                })
             }
         }
         item {
             // The computer checks every minute and pushes new replies in any chat over a request the phone keeps open.
-            var push by remember { mutableStateOf(settings.push) }
-            val scope = rememberCoroutineScope()
+            val push = settings.push
             RowChip("Push new replies", if (push) "On · within a minute or so" else "Off") {
-                push = !push
-                settings.push = push
-                scope.launch { api.syncPoll() }
+                go(Screen.Choice("Push new replies", listOf("On" to "Within about a minute", "Off" to "Backup check only"), if (push) 0 else 1) { i ->
+                    settings.push = i == 0
+                    Background.launch { runCatching { api.syncPoll() } }
+                    null
+                })
             }
         }
         item {
@@ -1349,12 +1464,13 @@ fun DisplayScreen(settings: Settings, api: Api, go: (Screen) -> Unit) {
         item { RowChip("Archived chats", "Tap one to bring it back") { go(Screen.Archived) } }
         item {
             // Off: project chats are read with the computer's own login only, which costs nothing.
-            var fallback by remember { mutableStateOf(settings.relayFallback) }
-            val scope = rememberCoroutineScope()
+            val fallback = settings.relayFallback
             RowChip("Haiku relay fallback", if (fallback) "On · uses Haiku turns" else "Off") {
-                fallback = !fallback
-                settings.relayFallback = fallback
-                scope.launch { runCatching { api.relayFallback(fallback) } }
+                go(Screen.Choice("Haiku relay fallback", listOf("On" to "May use Haiku turns", "Off" to "Computer login only"), if (fallback) 0 else 1) { i ->
+                    settings.relayFallback = i == 0
+                    Background.launch { runCatching { api.relayFallback(i == 0) } }
+                    null
+                })
             }
         }
         item { Header("Background workers") }
