@@ -3,6 +3,7 @@
 // `node bridge/bridge.js --update` (and for people who would rather unpack than clone).
 //
 //   node scripts/build-bridge-bundle.js [--out dist] [--tag v2.1.0]
+//   node scripts/build-bridge-bundle.js --tag v2.1.0-rc.3     a release candidate's bundle (see build below)
 //
 // Writes <out>/bridge-bundle-v<version>.tar.gz. The tag defaults to v + the VERSION file and has to equal
 // it. The same files always give the same bytes (sorted, fixed times and owners), so a build can be
@@ -61,11 +62,19 @@ function bytesOf(root, rel) {
 function build({ root = ROOT, tag = '' } = {}) {
   const version = fs.readFileSync(path.join(root, 'VERSION'), 'utf8').trim();
   if (!/^\d+\.\d+\.\d+$/.test(version)) throw new Error('VERSION holds "' + version + '", not a version');
-  if (tag && tag !== 'v' + version) throw new Error('The tag ' + tag + ' is not v' + version + ' (the VERSION file)');
-  const top = 'cuff-code-bridge-' + version;
-  const entries = collect(root).map((rel) => ({
+  // A release candidate's tag, v2.1.0-rc.3, makes the candidate's bundle: the same files, and a CANDIDATE file
+  // ("rc.3") that tells the copy, and the updater, which candidate it is. VERSION still says 2.1.0.
+  const m = /^v(\d+\.\d+\.\d+)(?:-(rc\.\d+))?$/.exec(tag);
+  if (tag && (!m || m[1] !== version)) throw new Error('The tag ' + tag + ' is not v' + version + ' (the VERSION file), nor a candidate of it (v' + version + '-rc.N)');
+  const candidate = (m && m[2]) || '';
+  const full = version + (candidate ? '-' + candidate : '');
+  const top = 'cuff-code-bridge-' + full;
+  const files = collect(root).map((rel) => ({ rel, data: bytesOf(root, rel) }));
+  if (candidate) files.push({ rel: 'CANDIDATE', data: Buffer.from(candidate + '\n') });
+  files.sort((a, b) => (a.rel < b.rel ? -1 : a.rel > b.rel ? 1 : 0));
+  const entries = files.map(({ rel, data }) => ({
     path: top + '/' + rel,
-    data: bytesOf(root, rel),
+    data,
     mode: /\.sh$/.test(rel) ? 0o755 : 0o644,
   }));
   const gz = zlib.gzipSync(pack(entries, { mtime: 0 }), { level: 9 });
@@ -74,7 +83,7 @@ function build({ root = ROOT, tag = '' } = {}) {
   // header. The modification time in the header is 0 already. (The compressed bytes themselves come from the zlib
   // in Node.js, so a rebuild to compare with a release uses the release's Node.js major version: 26.)
   gz[9] = GZIP_OS_UNIX;
-  return { name: 'bridge-bundle-v' + version + '.tar.gz', bytes: gz, files: entries.length };
+  return { name: 'bridge-bundle-v' + full + '.tar.gz', bytes: gz, files: entries.length };
 }
 
 module.exports = { collect, build, GZIP_OS_UNIX };

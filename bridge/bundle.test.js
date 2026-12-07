@@ -85,3 +85,19 @@ test('tar: writeEntries stays inside its folder and does not overwrite', () => {
     assert.throws(() => tar.writeEntries(path.join(dir, 'out'), [{ path: '../x', data: Buffer.from('2'), mode: 0o644 }]), /outside/);
   } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 });
+
+test('a release candidate\'s bundle is the release\'s files and a CANDIDATE file, under the candidate\'s name', () => {
+  const tar = require('./tar.js');
+  const plain = build({ root: ROOT, tag: 'v' + VERSION });
+  const rc = build({ root: ROOT, tag: 'v' + VERSION + '-rc.3' });
+  assert.strictEqual(plain.name, 'bridge-bundle-v' + VERSION + '.tar.gz');
+  assert.strictEqual(rc.name, 'bridge-bundle-v' + VERSION + '-rc.3.tar.gz');
+  const files = (b) => new Map(tar.unpackGz(b.bytes, { strip: 1 }).filter((e) => !e.dir).map((e) => [e.path, e.data]));
+  const a = files(plain), b = files(rc);
+  assert.ok(!a.has('CANDIDATE'));
+  assert.strictEqual(b.get('CANDIDATE').toString('utf8'), 'rc.3\n');
+  assert.strictEqual(b.get('VERSION').toString('utf8').trim(), VERSION, 'VERSION is the version it is a candidate for');
+  assert.deepStrictEqual([...b.keys()].filter((k) => k !== 'CANDIDATE').sort(), [...a.keys()].sort());
+  for (const [k, v] of a) assert.ok(v.equals(b.get(k)), k);
+  for (const tag of ['v9.9.9-rc.1', 'v' + VERSION + '-beta.1', 'v' + VERSION + '-rc']) assert.throws(() => build({ root: ROOT, tag }), /is not v/, tag);
+});

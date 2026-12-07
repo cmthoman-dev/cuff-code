@@ -15,8 +15,10 @@ const ROOT = path.resolve(__dirname, '..');
 const VERSION = fs.readFileSync(path.join(ROOT, 'VERSION'), 'utf8').trim();
 
 test('parse and compare read x.y.z as numbers', () => {
-  assert.deepStrictEqual(parse('2.1.0'), [2, 1, 0]);
-  assert.deepStrictEqual(parse('v2.1.10\n'), [2, 1, 10]);
+  // The fourth number is a release candidate's (2.1.0-rc.3), and Infinity for the release itself.
+  assert.deepStrictEqual(parse('2.1.0'), [2, 1, 0, Infinity]);
+  assert.deepStrictEqual(parse('v2.1.10\n'), [2, 1, 10, Infinity]);
+  assert.deepStrictEqual(parse('2.1.0-rc.3'), [2, 1, 0, 3]);
   for (const bad of ['2.1', '2.1.0-rc1', '', null, 'v', '1.2.3.4']) assert.strictEqual(parse(bad), null, String(bad));
   assert.ok(compare('2.1.10', '2.1.9') > 0, 'numbers, not text');
   assert.ok(compare('2.0.9', '2.1.0') < 0);

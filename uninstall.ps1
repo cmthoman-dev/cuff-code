@@ -280,6 +280,6 @@ if ($script:CW.ForYou.Count -gt 0) {
 Write-Host ''
 Write-Host 'Still yours to remove, if you installed them:'
 Write-Host '  - the Cuff Code app on the phone (Settings > Apps > Cuff Code > Uninstall) and on the watch (its Settings > Apps, or: adb uninstall dev.cuffcode)'
-Write-Host '  - the Claude Code plugin:  claude plugin uninstall cuff-code'
+Write-Host '  - the Claude Code plugin:  claude plugin uninstall cuff-code@cuff-code   (cuff-code-pre@cuff-code if you installed the pre-release one)'
 Write-Host '  - Windows'' own firewall rules for node.exe, if Windows asked you and you allowed it (Windows Defender Firewall > Inbound rules); this script does not touch rules it did not make'
 Write-Host 'Your Claude Code login (%USERPROFILE%\.claude) is not touched.'

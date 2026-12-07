@@ -109,7 +109,9 @@ release tag are all that number, and a release ships all of them together (the a
 `major*10000 + minor*100 + patch`; [Releases](SETUP.md#releases-for-maintainers) says how a version is
 made). The bridge tells its own:
 
-- in its log's first line (`Cuff Code bridge 2.1.0 listening on ...`) and on the setup page's checklist;
+- in its log's first line (`Cuff Code bridge 2.1.0 listening on ...`) and on the setup page's checklist; a release
+  candidate's copy says which candidate it is there (`2.1.0-rc.3`), and as `candidate` (`rc.3`) beside `version`
+  below, which stays the version it is a candidate for, so the apps compare as they would with the release;
 - as `version` in the answer of `GET /api/settings` (the token is needed, as for everything but
   `/api/identity`), with `channel`: `release` for a copy installed from a release bundle, `git` for a git
   checkout. The phone app reads both when it pairs the watch. When the app's version is not the
@@ -126,6 +128,7 @@ the plugin and the installer scripts, without tests or apps), a `SHA256SUMS` fil
 node bridge\bridge.js --update                 # the newest published release
 node bridge\bridge.js --check-update          # what is installed and what is newest; changes nothing
 node bridge\bridge.js --update --version 2.1.0   # one particular release, an older one too
+node bridge\bridge.js --update --pre          # the newest release or pre-release (a release candidate, 2.2.0-rc.1)
 node bridge\bridge.js --rollback              # back to the version before the last update
 ```
 

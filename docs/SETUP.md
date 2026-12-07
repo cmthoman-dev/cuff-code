@@ -76,6 +76,20 @@ tar -xzf bridge-bundle-vX.Y.Z.tar.gz
 node cuff-code-bridge-X.Y.Z\bridge\bridge.js --update
 ```
 
+**To test a pre-release** (a release candidate, `vX.Y.Z-rc.N`, marked "Pre-release" on the releases page): download
+and check its three files the same way, and add `--pre`, here and for every later update. Without `--pre` a
+pre-release is never installed. The folder and the version are then named `X.Y.Z-rc.N`:
+
+```powershell
+tar -xzf bridge-bundle-vX.Y.Z-rc.N.tar.gz
+node cuff-code-bridge-X.Y.Z-rc.N\bridge\bridge.js --update --pre
+```
+
+`--update --pre` takes the newest published release of either kind, so it moves you from one candidate to the next
+and on to the release itself; a plain `--update` on a candidate waits for that release. The apps of a candidate
+are `watch-app-vX.Y.Z-rc.N.apk` and `phone-app-vX.Y.Z-rc.N.apk` in the same pre-release, and its plugin is
+`cuff-code-pre` ([below](#2-start-the-bridge-with-claude)).
+
 (`tar` comes with Windows 10 and later.) `--update` installs the newest release into the install folder,
 `%LOCALAPPDATA%\cuff-code` (`versions\X.Y.Z`, with a `start.js` and `start.ps1` that always start the version in
 use), checking its signatures again with the keys of the copy you just checked. The unpacked folder can go
@@ -420,7 +434,11 @@ published release, with the same version number as the apps and the bridge bundl
 merge to `main`. To update it after a release: `claude plugin marketplace update cuff-code`, then
 `claude plugin update cuff-code@cuff-code` (or turn on auto-update for the marketplace in `/plugin`); sessions that
 are already running pick the new hooks up when they start again. `claude plugin marketplace add .` from a clone gives
-the same (the marketplace file points at GitHub's `release` branch, not at the clone). To try a hook you are changing,
+the same (the marketplace file points at GitHub's `release` branch, not at the clone). **Testing a pre-release:**
+install `cuff-code-pre@cuff-code` instead of `cuff-code@cuff-code` (never both: they are the same plugin). It follows
+the `prerelease` branch, which is at the newest release candidate, or at the release once that is newer. Candidates
+of one version share its version number, so to move from one candidate to the next, uninstall it and install it
+again after `claude plugin marketplace update cuff-code`. To try a hook you are changing,
 start a session with `claude --plugin-dir <clone>` instead.
 
 The plugin does more than start the bridge: it also sends permission prompts to the watch
@@ -1119,9 +1137,13 @@ that release, you may run `--replace` so the file lists the new pair alone.
    `staging` if they do not say it yet (one commit, "Version 2.2.0"), tags `staging` `v2.2.0-rc.1` (then `-rc.2`, and
    so on; the count starts again if a later merge raises the version) and starts the Release workflow on the tag.
    The candidate is built, signed and checked exactly as a release is, with the version it is a candidate for (the
-   apps and the bridge say `2.2.0`; only the file names say `-rc.1`), and is left as a draft **pre-release**. The
-   updater and the plugin never take a pre-release, published or not. Install it by hand, test, fix with more pull
-   requests into `staging`, and cut another.
+   apps say `2.2.0`; the file names, and the bridge in its log and on its setup page, say `2.2.0-rc.1`: the bundle
+   carries a `CANDIDATE` file beside `VERSION`), and is **published as a pre-release**, which nobody gets who did not
+   ask: `bridge.js --update` and the plugin `cuff-code` take full releases only. To test it, install it as a new user
+   would, with `--pre` ([Quick start](#quick-start)): `node bridge\bridge.js --update --pre` takes the newest
+   candidate, and the plugin entry `cuff-code-pre` follows the `prerelease` branch, which the Release workflow moves
+   to each candidate. Fix with more pull requests into `staging`, and cut another. Old pre-releases can be deleted
+   from the releases page once the release is out.
 3. **Release: merge `staging` into `main`** with a pull request, as a **merge commit** (not squashed or rebased, so
    that `main` contains `staging` and the next release starts from it). The Staging workflow then tags `main`
    `v2.2.0`, starts the Release workflow on the tag and moves `staging` up to `main`. A tag by hand still works

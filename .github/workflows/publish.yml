@@ -8,6 +8,8 @@ name: Publish
 #
 # The branch only moves forward: to a tag that is a vX.Y.Z on main, newer than the version the branch holds, and a
 # descendant of it (a fast-forward; the push is never forced). Publishing an older release again does nothing.
+# A pre-release (a release candidate) does not come through here: the Release workflow publishes it and moves the
+# prerelease branch, which the plugin entry cuff-code-pre follows; a full release moves that branch up as well.
 on:
   release:
     types: [published]
@@ -52,3 +54,10 @@ jobs:
           fi
           git push origin "$sha:refs/heads/release"
           echo "The release branch is at $TAG ($sha): the plugin's marketplace now serves ${TAG#v}." >> "$GITHUB_STEP_SUMMARY"
+          # Testers on the pre-release plugin (cuff-code-pre follows the prerelease branch) get the release too, so
+          # that branch is never behind a release. Forward only; the Release workflow moves it for each candidate.
+          if git push origin "$sha:refs/heads/prerelease"; then
+            echo "The prerelease branch is at $TAG too." >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "::warning::The prerelease branch was not moved to $TAG (it does not descend from where the branch is)."
+          fi
