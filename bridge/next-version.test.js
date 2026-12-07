@@ -81,6 +81,9 @@ test('the workflows: pull requests are tested on staging too, a candidate is a p
   assert.match(release, /-rc\\\.\(\[0-9\]\+\)/, 'the Release workflow takes vX.Y.Z-rc.N');
   assert.match(release, /origin\/staging/);
   assert.match(release, /--prerelease/);
+  // The plugin's pre-release branch moves with every candidate: the job that pushes it has only the tagged commit,
+  // so it fetches the branch and the history before the push (without that, the second candidate's push was refused).
+  assert.match(release, /git fetch --no-tags --unshallow[\s\S]{0,400}merge-base --is-ancestor refs\/remotes\/origin\/prerelease "\$GITHUB_SHA"[\s\S]{0,200}git push "\$remote" "\$GITHUB_SHA:refs\/heads\/prerelease"/);
   assert.match(flow('publish.yml'), /if: \$\{\{ !github\.event\.release\.prerelease \}\}/);
   const staging = flow('staging.yml');
   assert.match(staging, /next-version\.js/);
