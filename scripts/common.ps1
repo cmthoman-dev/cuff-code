@@ -483,7 +483,8 @@ function Get-SpeechHome {
     if ($env:CUFF_STT_HOME) { return [IO.Path]::GetFullPath($env:CUFF_STT_HOME) }
     $full = [IO.Path]::GetFullPath($Root).TrimEnd('\', '/')
     $versions = Split-Path $full -Parent
-    if ((Split-Path $full -Leaf) -match '^\d+\.\d+\.\d+$' -and (Split-Path $versions -Leaf) -eq 'versions') {
+    # A release candidate's folder is named for it (2.1.0-rc.3): a version folder like any other.
+    if ((Split-Path $full -Leaf) -match '^\d+\.\d+\.\d+(-rc\.\d+)?$' -and (Split-Path $versions -Leaf) -eq 'versions') {
         return (Join-Path (Split-Path $versions -Parent) 'stt')
     }
     return (Join-Path $full 'bridge\stt')
