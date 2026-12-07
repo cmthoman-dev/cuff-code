@@ -398,6 +398,39 @@ Test-Case 'the token and the port come from the bridge folder it is told about; 
     if ($r.Code -eq 0) { Assert-That ($said -match 'url=https%3A%2F%2F[0-9.]+%3A9123&') ('the port in config.json was not used: ' + $said) }
 }
 
+Start-Group 'Setup questions'
+Test-Case 'the version, the plugin and the logon task follow the copy: a candidate, a release install, a clone' {
+    $inst = Join-Path $tmp 'q-install'
+    $rc = Join-Path $inst 'versions\2.1.0-rc.3'; $rel = Join-Path $inst 'versions\2.1.0'; $clone = Join-Path $tmp 'q-clone'
+    foreach ($d in $rc, $rel, $clone) { New-Item -ItemType Directory -Force (Join-Path $d 'bridge') | Out-Null; Set-Content (Join-Path $d 'VERSION') '2.1.0' }
+    Set-Content (Join-Path $rc 'CANDIDATE') 'rc.3'
+    Set-Content (Join-Path $inst 'start.ps1') '# launcher'
+    Assert-Equal (Get-ProductVersion -Root $rc) '2.1.0-rc.3'
+    Assert-Equal (Get-ProductVersion -Root $rel) '2.1.0'
+    Assert-Equal (Get-ProductVersion -Root (Join-Path $tmp 'q-none')) ''
+    Assert-Equal (Get-PluginName -Root $rc) 'cuff-code-pre'
+    Assert-Equal (Get-PluginName -Root $rel) 'cuff-code'
+    Assert-Equal (Get-StartScript -Root $rc) (Join-Path $inst 'start.ps1')
+    Assert-Equal (Get-StartScript -Root ($rel + '\')) (Join-Path $inst 'start.ps1')
+    Assert-Equal (Get-StartScript -Root $clone) (Join-Path $clone 'bridge\start.ps1')
+}
+Test-Case 'an installed plugin is recognised in the listing, of either name; another plugin is not' {
+    Assert-Equal (Find-InstalledPlugin -Listing "Installed plugins:`n  > cuff-code-pre@cuff-code`n    Version: 2.1.0") 'cuff-code-pre@cuff-code'
+    Assert-Equal (Find-InstalledPlugin -Listing "  * cuff-code@cuff-code") 'cuff-code@cuff-code'
+    Assert-Equal (Find-InstalledPlugin -Listing "  > other@synced`n  > cuff-codex@elsewhere") ''
+    Assert-Equal (Find-InstalledPlugin -Listing '') ''
+}
+Test-Case 'the health check counts the doctor''s lines and repeats only the ones that need attention' {
+    $h = Get-DoctorSummary -Lines @('OK    node: Node.js v26', 'WARN  firewall: another rule is wider', '      -> delete or narrow the other rule', 'OK    port: answers', 'FAIL  identity: not the bridge', '      -> stop it', '', 'No failures')
+    Assert-Equal $h.Ok 2; Assert-Equal $h.Warn 1; Assert-Equal $h.Fail 1
+    Assert-Equal $h.Problems.Count 4
+    Assert-That (-not (($h.Problems -join '|') -match 'node:')) 'a line that is fine was repeated'
+}
+Test-Case 'a window that cannot be asked takes the defaults (the safe ones), and never waits' {
+    $out = & (Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe') -NoProfile -NonInteractive -Command ". '$root\scripts\common.ps1'; (Read-YesNo -Question 'q' -Default `$false); (Read-YesNo -Question 'q' -Default `$true); (Read-Choice -Question 'q' -Options 'a','b' -Default 1); (Read-Choice -Question 'q' -Options 'a','b' -Default 2 -Unasked 1)" 2>$null
+    Assert-Equal ((@($out) | Where-Object { $_ -match '^(True|False|\d)$' }) -join ',') 'False,True,1,1'
+}
+
 Start-Group 'install.ps1'
 $state = Join-Path $tmp 'state'
 New-Item -ItemType Directory (Join-Path $tmp 'claude\projects'), (Join-Path $tmp 'desktop') -Force | Out-Null
@@ -431,7 +464,9 @@ Test-Case 'first run: private folder, config, bridge started and identified; the
     $key = (Get-Content (Join-Path $state 'setup-key') -Raw).Trim()
     Assert-That (-not $r.Text.Contains($token)) 'the token was printed'
     Assert-That (-not $r.Text.Contains($key)) 'the setup key was printed'
-    Assert-That ($r.Text -match 'OK\s+identity: it is the Cuff Code bridge') ('no identity OK' + "`n" + $r.Text)
+    Assert-That ($r.Text -match 'Health check: \d+ passed, \d+ warning\(s\), 0 failed') ('no clean health check' + "`n" + $r.Text)
+    Assert-That (-not ($r.Text -match '(?m)^\s*OK\s')) ('the checks that are fine were listed' + "`n" + $r.Text)
+    Assert-That ($r.Text -match 'Setup finished in ') ('no closing line' + "`n" + $r.Text)
     Assert-That (@(Get-AclOthers -Path (Join-Path $state 'token')).Count -eq 0) 'token not private'
 }
 Test-Case 'second run changes nothing and says so; the token and settings are as they were' {

@@ -51,6 +51,121 @@ function Confirm-Step {
 
 function Complete-Step { $script:CW.Changed++ }
 
+# ---- install.ps1: questions first, then a plan, then all of it ------------------------------------------------
+
+function Write-Section([string]$Text) { Write-Host ''; Write-Host $Text }
+function Write-Note([string]$Text) { Write-Host ('[--]   ' + $Text) }
+
+# Prints [Text] wrapped at words, every line indented by [Indent]. A line that starts with "> " is a command:
+# printed whole, on one line, so it can be copied.
+function Write-Wrapped {
+    param([string]$Text, [int]$Indent = 2)
+    $pad = ' ' * $Indent
+    if ($Text.StartsWith('> ')) { Write-Host ($pad + $Text.Substring(2)); return }
+    $width = 100
+    try { if ($Host.UI.RawUI.WindowSize.Width -gt 40) { $width = [Math]::Min(110, $Host.UI.RawUI.WindowSize.Width - 1) } } catch { }
+    $line = ''
+    foreach ($word in ($Text -split ' ')) {
+        if ($line -and ($Indent + $line.Length + 1 + $word.Length) -gt $width) { Write-Host ($pad + $line); $line = $word }
+        elseif ($line) { $line += ' ' + $word } else { $line = $word }
+    }
+    if ($line) { Write-Host ($pad + $line) }
+}
+
+# A yes/no question. Enter takes the default; so does a window that cannot be asked (no console).
+function Read-YesNo {
+    param([Parameter(Mandatory)][string]$Question, [bool]$Default = $false, [switch]$Plain)
+    $hint = if ($Default) { '[Y/n]' } else { '[y/N]' }
+    if (-not $Plain) { Write-Host '' }
+    Write-Wrapped -Text $Question -Indent 2
+    for ($try = 0; $try -lt 3; $try++) {
+        try { $answer = Read-Host ('  ' + $hint) } catch { return $Default }
+        if ($null -eq $answer -or $answer.Trim() -eq '') { return $Default }
+        if ($answer -match '^\s*(y|yes)\s*$') { return $true }
+        if ($answer -match '^\s*(n|no)\s*$') { return $false }
+        Write-Host '  Please answer y or n.'
+    }
+    return $Default
+}
+
+# A numbered choice. Returns the number chosen (1-based). Enter takes [Default]. A window that cannot be asked takes
+# [Unasked] (the safe choice, which need not be the recommended one), or [Default] when none is given.
+function Read-Choice {
+    param([Parameter(Mandatory)][string]$Question, [Parameter(Mandatory)][string[]]$Options, [int]$Default = 1, [int]$Unasked = 0)
+    Write-Host ''
+    Write-Wrapped -Text $Question -Indent 2
+    for ($i = 0; $i -lt $Options.Count; $i++) { Write-Wrapped -Text ('' + ($i + 1) + '. ' + $Options[$i]) -Indent 4 }
+    for ($try = 0; $try -lt 3; $try++) {
+        try { $answer = Read-Host ('  Choice [' + $Default + ']') } catch { if ($Unasked -gt 0) { return $Unasked }; return $Default }
+        if ($null -eq $answer -or $answer.Trim() -eq '') { return $Default }
+        $n = 0
+        if ([int]::TryParse($answer.Trim(), [ref]$n) -and $n -ge 1 -and $n -le $Options.Count) { return $n }
+        Write-Host ('  Please answer with a number from 1 to ' + $Options.Count + '.')
+    }
+    return $Default
+}
+
+# "2.1.0", or "2.1.0-rc.3" for a release candidate's copy; '' when [Root] has no VERSION file.
+function Get-ProductVersion {
+    param([Parameter(Mandatory)][string]$Root)
+    $read = { param($name) $f = Join-Path $Root $name; if (Test-Path -LiteralPath $f) { ([IO.File]::ReadAllText($f)).Trim() } else { '' } }
+    $v = & $read 'VERSION'
+    if ($v -notmatch '^\d+\.\d+\.\d+$') { return '' }
+    $c = & $read 'CANDIDATE'
+    if ($c -match '^rc\.\d+$') { return $v + '-' + $c }
+    return $v
+}
+
+# The plugin that goes with this copy: a release candidate's is cuff-code-pre (the prerelease branch).
+function Get-PluginName {
+    param([Parameter(Mandatory)][string]$Root)
+    if ((Get-ProductVersion -Root $Root) -match '-rc\.') { return 'cuff-code-pre' }
+    return 'cuff-code'
+}
+
+# The Cuff Code plugin Claude Code has installed ("cuff-code@cuff-code", "cuff-code-pre@cuff-code"), or ''.
+function Get-InstalledPlugin {
+    param([Parameter(Mandatory)][string]$Claude)
+    try { $list = (& $Claude plugin list 2>$null) -join [char]10 } catch { return '' }
+    return (Find-InstalledPlugin -Listing $list)
+}
+function Find-InstalledPlugin {
+    param([string]$Listing)
+    $m = [regex]::Match([string]$Listing, '(?m)\bcuff-code(-pre)?@[A-Za-z0-9._-]+')
+    if ($m.Success) { return $m.Value }
+    return ''
+}
+
+# What a logon task starts: the install folder's start.ps1 for a release install (it starts whichever version is in
+# use, so an update needs no change to the task), bridge\start.ps1 of a clone.
+function Get-StartScript {
+    param([Parameter(Mandatory)][string]$Root)
+    $full = [IO.Path]::GetFullPath($Root).TrimEnd('\')
+    $versions = Split-Path $full -Parent
+    if ($versions -and (Split-Path $versions -Leaf) -eq 'versions') {
+        $shared = Join-Path (Split-Path $versions -Parent) 'start.ps1'
+        if (Test-Path -LiteralPath $shared) { return $shared }
+    }
+    return (Join-Path $full 'bridge\start.ps1')
+}
+
+# The doctor's lines, counted: { Ok; Warn; Fail; Problems } where Problems are the WARN and FAIL lines with the
+# advice under each. The lines that are fine are not repeated.
+function Get-DoctorSummary {
+    param([string[]]$Lines)
+    $r = [pscustomobject]@{ Ok = 0; Warn = 0; Fail = 0; Problems = (New-Object System.Collections.ArrayList) }
+    $keep = $false
+    foreach ($line in $Lines) {
+        $text = [string]$line
+        if ($text -match '^OK\s') { $r.Ok++; $keep = $false }
+        elseif ($text -match '^WARN\s') { $r.Warn++; $keep = $true; [void]$r.Problems.Add($text) }
+        elseif ($text -match '^FAIL\s') { $r.Fail++; $keep = $true; [void]$r.Problems.Add($text) }
+        elseif ($keep -and $text -match '^\s+->') { [void]$r.Problems.Add($text) }
+        else { $keep = $false }
+    }
+    return $r
+}
+
 # ---- where things are -------------------------------------------------------------------------------
 
 function Get-StateDir {

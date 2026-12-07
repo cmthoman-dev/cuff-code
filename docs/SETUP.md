@@ -108,52 +108,66 @@ them from the web.
 setup, updated with `git pull`. `node bridge\bridge.js --update --switch-to-releases` later moves such an install over
 to releases, the dictation setup and logon task included: [how](BRIDGE.md#versions-and-updating).)
 
-**2. Run the installer** of the installed version. Start with `-WhatIf`, which shows every step and changes nothing:
+**2. Run the installer** of the installed version:
 
 ```powershell
-cd "$env:LOCALAPPDATA\cuff-code\versions\X.Y.Z"
-powershell -NoProfile -ExecutionPolicy Bypass -File .\install.ps1 -WhatIf
+powershell -NoProfile -ExecutionPolicy Bypass -File "$env:LOCALAPPDATA\cuff-code\versions\X.Y.Z\install.ps1"
 ```
 
-Then run it for real. It asks before each step that changes the computer, in plain words, and
-tells you which command it runs. **To pair a phone, add `-Lan`**: the plain run leaves the bridge
-listening on this computer only (`127.0.0.1`), which is the safe default and enough to look at the
-setup page, but the phone cannot reach it. Read the `-Lan` row below first; the other way is a
-[route of your own](#1-settings-for-your-home-network) to the bridge's port.
+(`-ExecutionPolicy Bypass` applies to that one run only; Windows' default setting may refuse to run a script file
+at all.) It works in three parts, and only the first needs you:
 
-```powershell
-powershell -NoProfile -ExecutionPolicy Bypass -File .\install.ps1 -Lan
-```
+1. **It checks this computer and asks its questions, all at once.** Node.js, Claude Code and git must be there
+   (if one is missing it gives the publisher's page and stops). Then:
+   - *Who may reach the bridge?* This computer only, or your home network. To pair a phone, pick the home
+     network: when this computer has exactly one home-network address (a private IPv4 on a network Windows calls
+     Private, with a default gateway) the installer recommends listening on that address only; the other choice is
+     every network adapter. The network gets **https only**, with a certificate the bridge makes itself and whose
+     key the pairing code pins ([step 1](#1-settings-for-your-home-network)); anyone there with the token could
+     still use the bridge, so keep it private.
+   - *Add the Claude Code plugin?* It starts the bridge with every Claude session and sends permission prompts to
+     the watch ([step 2 of the reference](#2-start-the-bridge-with-claude)); a release candidate gets
+     `cuff-code-pre`.
+   - *Start the bridge when you sign in to Windows?* A logon task, for a bridge that is up whether or not Claude is.
+   - *Set up dictation?* Asked when Python 3.12 is installed ([step 6](#6-optional-dictation-on-your-computer)).
+   - *Set up the natural computer voice?* Asked when WSL 2 is installed; read [MODELS.md](MODELS.md) for its model
+     licence first ([step 7](#7-optional-a-natural-voice-from-your-computer)).
 
-The commands below that say `node bridge\start.js` are, for this install,
-`node "$env:LOCALAPPDATA\cuff-code\start.js"` with the same options (`--setup`, `--doctor`, `--restart`, `--update`).
+   Enter takes the answer in capitals. What is already set up (a setting in `config.json`, an installed plugin, an
+   existing task) is not asked about and not changed.
+2. **It shows the plan**, each step with what it does and the exact command where there is one, and asks once
+   whether to go ahead. Say no and nothing has changed.
+3. **It does all of it without stopping:** makes the bridge's folder (`%USERPROFILE%\.cuffcode`) readable only
+   by your account, writes `config.json` only where a setting is missing (a setting you made, and the token, are
+   never changed), adds the firewall rule, sets up what you chose, starts the bridge, runs the
+   [doctor](#checking-it-and-removing-it) and opens the pairing page. It ends with what is left for you: the two
+   apps, and pairing.
 
-(`-ExecutionPolicy Bypass` applies to that one run only; Windows' default setting may refuse to run
-a script file at all.) What it does, in order, skipping whatever is already done:
+**Administrator rights.** Nothing needs them except the firewall rule for the home network ("Cuff Code bridge
+(LAN)": inbound, TCP, the bridge's port, the Private network profile only, this Node.js program only, from your own
+subnet only). For that one command Windows asks for approval once, in its own prompt; the rest of the installer keeps
+running as you. Decline, and the command is printed for you to run later in an administrator PowerShell; until the
+rule exists the phone cannot reach the bridge (the doctor says so). Do not run the installer itself as administrator:
+it would start the bridge with administrator rights.
 
-1. Checks the prerequisites above.
-2. Makes the bridge's folder (`%USERPROFILE%\.cuffcode`) readable only by your account (`icacls`;
-   the file mode that protects the token on macOS and Linux does nothing on Windows), then checks your
-   account can still use it.
-3. Writes `config.json` only where a setting is missing. A setting you made, and the token, are never
-   changed.
-4. Starts the bridge, runs the [doctor](#checking-it-and-removing-it) and opens the setup page.
+**With options, it asks nothing but the go-ahead** and does what the options say; `-Yes` skips the go-ahead too, for
+unattended runs:
 
 | Add | What it does |
 | --- | --- |
-| `-WhatIf` | Shows each step and what it would do. Nothing is changed. |
-| `-Yes` | Does not ask: answers yes to the steps you asked for. For unattended runs. |
-| `-Lan` | Lets your phone reach the bridge over your home network. The default is this computer only (`127.0.0.1`). It sets `CUFF_HOST` (if you have not set it) to `0.0.0.0`, or, when this computer has exactly one home-network address (a private IPv4 on a network Windows calls Private, with a default gateway) and you answer yes to the question about it, to that address (`install.sh` does the same when there is exactly one private address; `-Yes` always keeps `0.0.0.0`). It makes a firewall rule, "Cuff Code bridge (LAN)": inbound, TCP, the bridge's port, the Private network profile only, this Node.js program only, from your own subnet only (`LocalSubnet`). The network gets **https only**, with a certificate the bridge makes itself and whose key the pairing code pins ([step 1](#1-settings-for-your-home-network)); anyone there with the token could still use the bridge, so keep it private. |
-| `-Dictation` | Makes the speech server's Python environment (several GB; in `%LOCALAPPDATA%\cuff-code\stt` for a release install, shared by every version so an update keeps it, or in `bridge\stt` of a clone) from the pinned package list, from pypi.org only (no extra index, none of your pip settings, ready-built packages only; every hash is checked when the repository has a hash-locked list). The speech models download the first time you dictate, at the exact versions in `bridge\stt\models.json`. See [step 6](#6-optional-dictation-on-your-computer). |
-| `-Tts` | Sets up the natural computer voice in its own WSL distro (several GB) by running `bridge\tts\setup.sh` in it, after saying what that does. The server's files belong to an unprivileged user in the distro, not root. The model weights have their own licence: read [MODELS.md](MODELS.md) first. See [step 7](#7-optional-a-natural-voice-from-your-computer). |
-| `-Port 8480`, `-StateDir D:\somewhere`, `-NodePath C:\...\node.exe`, `-NoStart`, `-NoBrowser` | The port (saved in `config.json` only if it has none), another folder for the bridge's files, a particular Node.js, and "do not start it" / "do not open the page". |
+| `-WhatIf` | Shows the plan (after the questions, or for the options given) and changes nothing. |
+| `-Yes` | Unattended: no questions at all. It never asks Windows for administrator rights; the firewall command is printed. |
+| `-Lan` | The home network may reach the bridge: `CUFF_HOST` (if you have not set it) becomes `0.0.0.0`, every network adapter, and the firewall rule is added. For one address only, answer the question in a plain run, or set `CUFF_HOST` yourself. |
+| `-Plugin` | Adds the Claude Code plugin. |
+| `-StartAtSignIn` | Adds the logon task "Cuff Code bridge". |
+| `-Dictation` | Makes the speech server's Python environment (several GB; in `%LOCALAPPDATA%\cuff-code\stt` for a release install, shared by every version so an update keeps it, or in `bridge\stt` of a clone) from the pinned package list, from pypi.org only (no extra index, none of your pip settings, ready-built packages only; every hash is checked when the repository has a hash-locked list). The speech models download the first time you dictate, at the exact versions in `bridge\stt\models.json`. |
+| `-Tts` | Sets up the natural computer voice in its own WSL distro (several GB) by running `bridge\tts\setup.sh` in it. The server's files belong to an unprivileged user in the distro, not root. |
+| `-Port 8480`, `-StateDir D:\somewhere`, `-NodePath C:\...\node.exe`, `-NoStart`, `-NoBrowser`, `-NoElevate` | The port (saved in `config.json` only if it has none), another folder for the bridge's files, a particular Node.js, "do not start it", "do not open the page", and "never ask for administrator rights". |
 | `-DistroName name`, `-WslLocation C:\somewhere` | With `-Tts`: the name of the WSL distro (default `tontaube`; letters, digits, `.`, `_` and `-`) and the folder it is made in (default `%LOCALAPPDATA%\cuff-code\wsl\<name>`). A distro of that name that already exists is used as it is. |
 
-**Administrator rights.** Nothing needs them except creating the firewall rule of `-Lan`, and the
-installer never raises itself. So with `-Lan`, expect one extra step: the installer prints the exact
-`New-NetFirewallRule` line, you open a second PowerShell as administrator, paste that one line there, and
-come back. Until the rule exists the phone cannot reach the bridge (the doctor says so). Do not run the
-installer itself as administrator to save the step: it would start the bridge with administrator rights.
+A second run changes nothing that is already done, so run it again any time to add something you said no to. The
+commands below that say `node bridge\start.js` are, for this install, `node "$env:LOCALAPPDATA\cuff-code\start.js"`
+with the same options (`--setup`, `--doctor`, `--restart`, `--update`).
 
 **3. Install the two apps.** This is the one part the scripts do not do: download the signed APKs from
 the project's [Releases](https://github.com/cmthoman-dev/cuff-code/releases) page (`watch-app-vX.Y.Z.apk` and
@@ -280,11 +294,11 @@ protect against: [SECURITY.md](../SECURITY.md#updates-what-the-signatures-protec
 
 ### What the quick start leaves out
 
-The installer starts the bridge once. **Nothing starts it again after a restart of the computer** until
-you add the [plugin](#2-start-the-bridge-with-claude) (it starts the bridge with each Claude session
-and sends permission prompts to the watch) or a
-[logon task](#2-start-the-bridge-with-claude) (it starts the bridge when you sign in to Windows). Other
-optional extras that stay manual: the
+The installer starts the bridge once. **Nothing starts it again after a restart of the computer** unless you said
+yes to the [plugin](#2-start-the-bridge-with-claude) (it starts the bridge with each Claude session
+and sends permission prompts to the watch) or the
+[logon task](#2-start-the-bridge-with-claude) (it starts the bridge when you sign in to Windows); run the installer
+again to add either. Optional extras that stay manual: the
 [Watch relay thread](#5-optional-the-watch-relay-thread), [notifications](#8-optional-notifications-and-replies-from-the-claude-app)
 and a [second account](#9-optional-a-second-claudeai-account). Licences of the software and models
 this project uses: [THIRD_PARTY_LICENSES.md](../THIRD_PARTY_LICENSES.md), [MODELS.md](MODELS.md);
