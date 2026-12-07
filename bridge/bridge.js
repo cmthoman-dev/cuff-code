@@ -786,6 +786,16 @@ function voices() {
   });
 }
 
+// What is set up on this computer, for the watch to say so where you pick it (and point at the guide), not find
+// out by a screen that closes or a voice that is not the one chosen. Only looks: starts nothing.
+// dictation: the speech server's Python environment is there. voice: the computer voice's server is (its list of
+// voices can be read).
+async function setupInfo() {
+  let voice = false;
+  try { voice = (await voices()).length > 0; } catch {}
+  return { dictation: fs.existsSync(STT_PY), voice };
+}
+
 async function voiceInfo() {
   const all = await voices();
   return { voices: all, current: voiceNow() || (all.some((v) => v.id === 'samples/Marcus.mp3') ? 'samples/Marcus.mp3' : ''), styles: STYLES, style: styleNow(), engines: ENGINES, engine: engineNow(), running: tts.state === 'off' ? '' : ttsEngine(), state: tts.state };
@@ -4851,6 +4861,7 @@ async function route(req) {
     return { state: tts.state, error: tts.error };
   }
   if (key === 'GET /api/voices') return voiceInfo();
+  if (key === 'GET /api/setup') return setupInfo();
   if (key === 'POST /api/voices') {
     const body = await readBody(req);
     return voiceSet(String(body.voice || ''), String(body.style || ''), String(body.engine || ''));

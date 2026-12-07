@@ -6,7 +6,7 @@ package dev.cuffcode
  * computer makes one), so the screen stays and says what is missing, in a line that fits a watch.
  */
 object VoiceMatchProblem {
-    const val NOT_SET_UP = "Dictation isn't set up on your computer. Voice match needs it: set it up there, then try again."
+    const val NOT_SET_UP = "Voice match needs the dictation speech server. It isn't installed on your computer."
     const val NO_PHONE = "No phone connected. Voice match records through the phone."
     const val PHONE_BLOCKED = "The phone can't reach the speech server on your computer."
     const val NOT_STARTED = "The speech server on your computer didn't start. Its log there says why."

@@ -115,6 +115,8 @@ import org.json.JSONObject
 
 sealed interface Screen {
     data object Home : Screen
+    /** Something picked on the watch is not set up on the computer: says so, and offers the guide on the phone. */
+    data class NotSetUp(val what: Missing) : Screen
     data object Setup : Screen
     /**
      * Asks before the watch is pointed at a bridge by something that started the app (an adb command,
@@ -662,6 +664,7 @@ fun Render(screen: Screen, api: Api, settings: Settings, homePager: PagerState, 
         Screen.Themes -> ThemesScreen(settings)
         Screen.Licences -> LicencesScreen()
         Screen.Voices -> VoicesScreen(api)
+        is Screen.NotSetUp -> NotSetUpScreen(screen.what, back)
         is Screen.Archive -> ArchiveScreen(api, screen, back)
         Screen.Archived -> ArchivedScreen(api)
         Screen.Accounts -> AccountsScreen(api, go)
@@ -1099,6 +1102,30 @@ fun VoicesScreen(api: Api) {
     }
 }
 
+/**
+ * [what] is not set up on the computer: a line saying so, the setup guide on the phone, and OK. Shown only when
+ * a setting is switched to something that cannot work without it, so nothing closes or changes unexplained. Conversation mode itself never
+ * shows it: there the watch's dictation and voice simply take over.
+ */
+@Composable
+fun NotSetUpScreen(what: Missing, back: () -> Unit) {
+    val context = LocalContext.current
+    var note by remember { mutableStateOf("") }
+    Column(Modifier.fillMaxSize().padding(horizontal = 18.dp), verticalArrangement = Arrangement.Center, horizontalAlignment = Alignment.CenterHorizontally) {
+        Text(what.text, fontSize = 13.sp, textAlign = TextAlign.Center)
+        if (note.isNotEmpty()) Text(note, fontSize = 11.sp, color = Color.Gray, textAlign = TextAlign.Center, modifier = Modifier.padding(top = 4.dp))
+        Spacer(Modifier.height(8.dp))
+        Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+            // Named for what it opens: the install steps, on the phone, where there is room to read them.
+            androidx.wear.compose.material.CompactChip(
+                onClick = { note = "Opening…"; SetupGuide.openOnPhone(context, what) { ok -> note = if (ok) SetupGuide.OPENED else SetupGuide.NO_PHONE } },
+                label = { Text(SetupGuide.BUTTON, fontSize = 12.sp, maxLines = 1) },
+            )
+            androidx.wear.compose.material.CompactChip(onClick = back, label = { Text("OK", fontSize = 12.sp) }, colors = androidx.wear.compose.material.ChipDefaults.secondaryChipColors())
+        }
+    }
+}
+
 /** The rings, how wide chat text runs, and how often the rings update. Each row changes on a tap. */
 @Composable
 fun DisplayScreen(settings: Settings, api: Api, go: (Screen) -> Unit) {
@@ -1116,6 +1143,9 @@ fun DisplayScreen(settings: Settings, api: Api, go: (Screen) -> Unit) {
     }
     var voiceLabel by remember { mutableStateOf("Looking…") }
     var voiceHas by remember { mutableStateOf(false) }
+    // What is set up on the computer (null: an older bridge, or not reachable: nothing is said then).
+    var setup by remember { mutableStateOf<Api.SetupInfo?>(null) }
+    LaunchedEffect(Unit) { setup = api.setup() }
     LaunchedEffect(Unit) {
         voiceLabel = try {
             val got = api.voices()
@@ -1201,7 +1231,8 @@ fun DisplayScreen(settings: Settings, api: Api, go: (Screen) -> Unit) {
                     } catch (e: CancellationException) { throw e } catch (e: Exception) { note = e.message ?: "Not reachable" }
                 }
             }
-            RowChip("Voice match", note, onLong = startRecording) {
+            RowChip("Voice match", note, onLong = { if (setup?.dictation == false) go(Screen.NotSetUp(Missing.VOICE_MATCH)) else startRecording() }) {
+                if (setup?.dictation == false) { go(Screen.NotSetUp(Missing.VOICE_MATCH)); return@RowChip }
                 val now = match ?: return@RowChip
                 if (!now.enrolled) startRecording()
                 else scope.launch {
@@ -1234,11 +1265,17 @@ fun DisplayScreen(settings: Settings, api: Api, go: (Screen) -> Unit) {
                 Voice.reader(context, api).stop()
                 // Off unloads the voice model; on only loads it when conversation mode is on.
                 scope.launch { runCatching { if (!Voice.computer) api.voice(false) else if (Voice.on) api.voice(true) } }
+                // Switched on with no computer voice to use: say so, rather than read on in the watch's voice unexplained.
+                if (Voice.computer && setup?.voice == false) go(Screen.NotSetUp(Missing.VOICE))
             }
         }
         item {
             // The computer's voice and speaking style, when the bridge has its speech server.
-            RowChip("Computer voice", if (Voice.computer) voiceLabel else "Off", enabled = voiceHas && Voice.computer) { go(Screen.Voices) }
+            // Chosen (Use computer voice is on) but not set up on the computer: the tap says so.
+            val missing = Voice.computer && setup?.voice == false
+            RowChip("Computer voice", if (Voice.computer) voiceLabel else "Off", enabled = missing || (voiceHas && Voice.computer)) {
+                go(if (missing) Screen.NotSetUp(Missing.VOICE) else Screen.Voices)
+            }
         }
         item {
             // Each tap moves to the next voice and reads a line in it.

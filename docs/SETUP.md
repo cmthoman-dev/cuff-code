@@ -921,9 +921,10 @@ restrictions are in [MODELS.md](MODELS.md).
    to record again from scratch, long-press Voice match on the watch. With Voice match on, a missing
    voiceprint does not switch the check off: dictation is refused ("record your voice again") until
    you record one or switch Voice match off.
-   Voice match needs the dictation setup of step 1: the voiceprint is made by the computer's speech server, so
-   without it the watch's Voice match screen says that dictation is not set up on the computer (it cannot use
-   the watch's own speech recogniser, as a dictation does).
+   Voice match needs the dictation setup of step 1: the voiceprint is made by the computer's speech server. Without
+   it, tapping Voice match says that the dictation speech server is not installed on the computer, with an
+   **Install guide** button that opens this section on your phone. (Dictation itself needs no such screen: it uses
+   the watch's dictation until the computer's is there.)
 
 Each pass is written to `%USERPROFILE%\.cuffcode\stt.log`, with each voice-match score, for
 looking into a bad transcript. The log keeps lengths, times, word counts and scores but not what
@@ -978,7 +979,10 @@ server to a commit (the release `v1.2.0`) and the uv installer to a version; bot
 log suggests running the same command from step 2 again. That moves the downloaded model into the
 unprivileged user's home (no new download) and the bridge then starts the server as that user.
 
-On the watch, **Settings → Computer voice** picks the model, speaking style and voice.
+On the watch, **Settings → Computer voice** picks the model, speaking style and voice. If the voice server is not
+installed, switching **Use computer voice** on (or opening **Computer voice**) says so, with an **Install guide**
+button that opens this section on your phone. Conversation mode never shows that screen: it reads in the watch
+voice until the computer's is there.
 
 **Your own voice.** The GPU model can speak in a voice from a recording: put 5 to 60 seconds of
 clean speech from one speaker in `/opt/tontaube/voices/samples/` inside the distro, add an entry

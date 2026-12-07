@@ -795,7 +795,9 @@ class VoiceActivity : ComponentActivity() {
                     Text(problem, fontSize = 13.sp, textAlign = TextAlign.Center)
                     Spacer(Modifier.height(8.dp))
                     Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        Button(onClick = { start() }) { Text("Again", fontSize = 12.sp) }
+                        // Not set up on the computer: trying again cannot help; the guide can.
+                        if (enrolling && problem == VoiceMatchProblem.NOT_SET_UP) Button(onClick = { SetupGuide.openOnPhone(this@VoiceActivity, Missing.VOICE_MATCH) { ok -> note = if (ok) SetupGuide.OPENED else SetupGuide.NO_PHONE } }) { Text("Install\nguide", fontSize = 11.sp, textAlign = TextAlign.Center) }
+                        else Button(onClick = { start() }) { Text("Again", fontSize = 12.sp) }
                         // Recording a voiceprint has no watch dictation to fall back to: Close leaves, saving nothing.
                         if (enrolling) Button(onClick = ::cancel, colors = ButtonDefaults.secondaryButtonColors()) { Text("Close", fontSize = 12.sp) }
                         else Button(onClick = ::fallback, colors = ButtonDefaults.secondaryButtonColors()) { Text("Watch", fontSize = 12.sp) }
