@@ -48,8 +48,11 @@ Bluetooth from the watch to the phone; home Wi-Fi, or the phone's tunnel home, f
 
 For Windows. macOS and Linux: [below](#macos-and-linux).
 
-**Install these yourself first.** The scripts never install a prerequisite for you; if one is
-missing they print the publisher's download page and stop.
+**What you need.** Node.js comes first, because the bridge and its updater run on it. For the rest, the Windows
+installer checks, and when something is missing it **offers** to install it with the Windows Package Manager
+(`winget`): the exact version pinned in `scripts\prerequisites.json`, from winget's own catalogue, each download
+checked against the hash there. Nothing is installed unasked; say no, or have no `winget`, and it gives the
+publisher's download page and stops. (`install.sh` installs nothing.)
 
 - [Node.js](https://nodejs.org/en/download) 18 or later (18 is the oldest the project's tests run on;
   it and 20 no longer get security fixes from the Node.js project, so a current long-term-support
@@ -117,8 +120,10 @@ powershell -NoProfile -ExecutionPolicy Bypass -File "$env:LOCALAPPDATA\cuff-code
 (`-ExecutionPolicy Bypass` applies to that one run only; Windows' default setting may refuse to run a script file
 at all.) It works in three parts, and only the first needs you:
 
-1. **It checks this computer and asks its questions, all at once.** Node.js, Claude Code and git must be there
-   (if one is missing it gives the publisher's page and stops). Then:
+1. **It checks this computer and asks its questions, all at once.** Node.js, Claude Code and git must be there.
+   If one is missing, the first question is whether to install it (the pinned version, with `winget`; you accept
+   its own licence by saying yes); no, and it gives the publisher's page and stops. After a new Claude Code,
+   sign in with `claude auth login`. Then:
    - *Who may reach the bridge?* This computer only, or your home network. To pair a phone, pick the home
      network: when this computer has exactly one home-network address (a private IPv4 on a network Windows calls
      Private, with a default gateway) the installer recommends listening on that address only; the other choice is
@@ -129,14 +134,17 @@ at all.) It works in three parts, and only the first needs you:
      the watch ([step 2 of the reference](#2-start-the-bridge-with-claude)); a release candidate gets
      `cuff-code-pre`.
    - *Start the bridge when you sign in to Windows?* A logon task, for a bridge that is up whether or not Claude is.
-   - *Set up dictation?* Asked when Python 3.12 is installed ([step 6](#6-optional-dictation-on-your-computer)).
-   - *Set up the natural computer voice?* Asked when WSL 2 is installed; read [MODELS.md](MODELS.md) for its model
+   - *Set up dictation?* Asked when Python 3.12 is installed, or can be: without it the question says that yes
+     also installs the pinned Python 3.12 ([step 6](#6-optional-dictation-on-your-computer)).
+   - *Set up the natural computer voice?* Asked when WSL 2 is installed (a Windows feature that needs an
+     administrator and a restart, so the installer does not install it); read [MODELS.md](MODELS.md) for its model
      licence first ([step 7](#7-optional-a-natural-voice-from-your-computer)).
 
    Enter takes the answer in capitals. What is already set up (a setting in `config.json`, an installed plugin, an
    existing task) is not asked about and not changed.
-2. **It shows the plan**, each step with what it does and the exact command where there is one, and asks once
-   whether to go ahead. Say no and nothing has changed.
+2. **It installs what you agreed to and shows the plan**, each step in a line or two, and asks once whether to go
+   ahead. Say no and nothing but those installs has changed. (`-WhatIf` shows the plan with the exact commands and
+   file paths, and installs nothing.)
 3. **It does all of it without stopping:** makes the bridge's folder (`%USERPROFILE%\.cuffcode`) readable only
    by your account, writes `config.json` only where a setting is missing (a setting you made, and the token, are
    never changed), adds the firewall rule, sets up what you chose, starts the bridge, runs the
@@ -157,6 +165,7 @@ unattended runs:
 | --- | --- |
 | `-WhatIf` | Shows the plan (after the questions, or for the options given) and changes nothing. |
 | `-Yes` | Unattended: no questions at all. It never asks Windows for administrator rights; the firewall command is printed. |
+| `-InstallMissing` | Installs what is missing (Node.js, Claude Code, git; Python 3.12 with `-Dictation`) with `winget` at the pinned versions, without asking. By using it you accept each package's own licence. |
 | `-Lan` | The home network may reach the bridge: `CUFF_HOST` (if you have not set it) becomes `0.0.0.0`, every network adapter, and the firewall rule is added. For one address only, answer the question in a plain run, or set `CUFF_HOST` yourself. |
 | `-Plugin` | Adds the Claude Code plugin. |
 | `-StartAtSignIn` | Adds the logon task "Cuff Code bridge". |
