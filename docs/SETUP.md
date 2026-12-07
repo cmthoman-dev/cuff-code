@@ -881,6 +881,9 @@ restrictions are in [MODELS.md](MODELS.md).
    to record again from scratch, long-press Voice match on the watch. With Voice match on, a missing
    voiceprint does not switch the check off: dictation is refused ("record your voice again") until
    you record one or switch Voice match off.
+   Voice match needs the dictation setup of step 1: the voiceprint is made by the computer's speech server, so
+   without it the watch's Voice match screen says that dictation is not set up on the computer (it cannot use
+   the watch's own speech recogniser, as a dictation does).
 
 Each pass is written to `%USERPROFILE%\.cuffcode\stt.log`, with each voice-match score, for
 looking into a bad transcript. The log keeps lengths, times, word counts and scores but not what

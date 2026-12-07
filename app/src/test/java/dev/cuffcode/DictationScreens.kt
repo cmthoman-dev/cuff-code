@@ -58,6 +58,9 @@ class DictationScreens {
     /** What the bridge says of its speech server (the phone relays the watch's asking): ready, or starting. */
     @Volatile private var serverState = "ready"
 
+    /** Why it is off, as the bridge words it (empty: it did not say). */
+    @Volatile private var serverWhy = ""
+
     /** What the phone sends back to the watch, a JSON line at a time. */
     private lateinit var toWatch: PipedOutputStream
 
@@ -106,7 +109,7 @@ class DictationScreens {
             `when`(it.sendRequest(anyString(), anyString(), any())).thenReturn(Tasks.forResult(ready))
             // The watch asks the bridge about its speech server (through the phone): an HTTP answer.
             val server = { gzipped(org.json.JSONObject().put("code", 200).put("body",
-                org.json.JSONObject().put("ready", serverState == "ready").put("state", serverState).toString()).toString()) }
+                org.json.JSONObject().put("ready", serverState == "ready").put("state", serverState).put("error", serverWhy).toString()).toString()) }
             `when`(it.sendRequest(anyString(), org.mockito.ArgumentMatchers.eq("/cuff-code/http"), any())).thenAnswer { Tasks.forResult(server()) }
         }
         val channel = mock(ChannelClient.Channel::class.java)
@@ -213,6 +216,30 @@ class DictationScreens {
         // buttons of dictation), and leaving it saves nothing.
         org.junit.Assert.assertEquals(listOf("Cancel", "Send"), buttonsOf(screen))
         screen.shot("dictation-enroll")
+        screen.onBackPressedDispatcher.onBackPressed()
+        pass(300)
+        org.junit.Assert.assertTrue(screen.isFinishing)
+        org.junit.Assert.assertEquals(android.app.Activity.RESULT_CANCELED, shadowOf(screen).resultCode)
+    }
+
+    /**
+     * The bug: with no dictation set up on the computer, Voice match closed the moment it opened (it
+     * took the way a dictation takes, to the watch's own speech recogniser), so no voiceprint could be
+     * recorded and nothing said why. It stays, says what is missing, and offers Again and Close.
+     */
+    @Test
+    fun enrollWithoutDictation() {
+        serverState = "off"
+        serverWhy = "Speech to text is not set up (no .venv: install.ps1 -Dictation)"
+        speaking = false
+        val screen = open(enroll = true)
+        pass(2500)
+        org.junit.Assert.assertFalse("the screen closed", screen.isFinishing)
+        fun state(name: String) = (VoiceActivity::class.java.getDeclaredField(name + "\$delegate").apply { isAccessible = true }.get(screen) as androidx.compose.runtime.State<*>).value
+        org.junit.Assert.assertEquals("FAILED", state("stage").toString())
+        org.junit.Assert.assertEquals(VoiceMatchProblem.NOT_SET_UP, state("problem"))
+        screen.shot("voice-match-no-dictation")
+        // Close leaves and saves nothing; it does not open the watch's dictation.
         screen.onBackPressedDispatcher.onBackPressed()
         pass(300)
         org.junit.Assert.assertTrue(screen.isFinishing)
