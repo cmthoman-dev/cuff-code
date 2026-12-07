@@ -84,4 +84,17 @@ test('the release notes name the keys and how to check by hand, at the release\'
   for (const f of fps.slice(0, PQ ? 2 : 1)) assert.ok(r.stdout.includes(f));
   assert.match(r.stdout, /cuff-code\/c0ffee\/scripts\/verify-release\.js/);
   assert.match(r.stdout, /openssl pkeyutl -verify -pubin -inkey key2\.pem -rawin/);
+  assert.ok(r.stdout.startsWith('## Checking this release'), 'a version with no notes of its own starts with the keys');
+});
+
+test('a version\'s own notes come first, for its release candidates too: 2.1.0 says to pair again', (t) => {
+  const { dir } = release(t);
+  for (const tag of ['v2.1.0', 'v2.1.0-rc.8']) {
+    const r = spawnSync(process.execPath, [path.join(ROOT, 'scripts', 'release-notes.js'), '--tag', tag, '--keys', path.join(dir, 'release-key.pub')], { encoding: 'utf8' });
+    assert.strictEqual(r.status, 0, r.stderr);
+    assert.ok(r.stdout.startsWith('## Before you update: you will pair the watch again'), tag);
+    assert.ok(r.stdout.indexOf('## Checking this release') > 0, tag);
+  }
+  // The section the notes link to is there.
+  assert.match(fs.readFileSync(path.join(ROOT, 'docs', 'SETUP.md'), 'utf8'), /^### Updating to https on the home network$/m);
 });

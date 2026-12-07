@@ -573,7 +573,8 @@ is off, full strength when it is on.
 Tap **Reply** and speak. Where your words become text is a setting, **Settings → Dictation**
 ([Voice settings](#voice-settings)):
 
-- **Watch**, to start with: the watch's dictation. It needs nothing set up on the computer.
+- **Watch**, to start with: the watch's dictation. It needs nothing set up on the computer. (A watch updated from
+  a version before this setting starts on **Computer** when the speech server is installed there, as before.)
 - **Computer**: the speech server on your computer
   ([SETUP.md](SETUP.md#6-optional-dictation-on-your-computer)). The rest of this section is about it.
 

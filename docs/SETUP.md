@@ -909,7 +909,8 @@ restrictions are in [MODELS.md](MODELS.md).
    `... -m pip install -r bridge\stt\requirements-gpu.txt -c bridge\stt\constraints.txt`. They
    are not hash-checked. Without them the server runs on the processor (it says so in its log).
 
-2. On the watch, open **Settings → Dictation** and choose **Computer** (it is **Watch** until you do). The
+2. On the watch, open **Settings → Dictation** and choose **Computer** (it is **Watch** until you do; a watch
+   updated from a version before this setting, with this step already done, is on **Computer** by itself). The
    bridge starts the server then, so it is loading before you first dictate, and keeps it running; if it
    was stopped since, a dictation starts it again. Chosen before step 1 is done, the watch says that the
    dictation speech server is not installed, with an **Install guide** button that opens this section on
