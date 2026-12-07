@@ -145,6 +145,8 @@ jobs:
     env:
       TAG: ${{ github.ref_name }}
       VERSION_NAME: ${{ needs.version.outputs.name }}
+      # What the apps show as their version: a candidate's says which candidate it is (2.1.0-rc.3).
+      APP_VERSION_NAME: ${{ needs.version.outputs.name }}${{ needs.version.outputs.candidate && format('-rc.{0}', needs.version.outputs.candidate) || '' }}
       VERSION_CODE: ${{ needs.version.outputs.code }}
       # The tag without a candidate's -rc.N: what VERSION says. CANDIDATE is the N, empty for a release.
       BASE_TAG: ${{ needs.version.outputs.base }}
@@ -213,7 +215,7 @@ jobs:
         run: >
           ./gradlew --no-daemon --console=plain
           :app:assembleRelease :mobile:assembleRelease
-          "-PappVersionName=$VERSION_NAME" "-PappVersionCode=$VERSION_CODE"
+          "-PappVersionName=$APP_VERSION_NAME" "-PappVersionCode=$VERSION_CODE"
 
       # The key is not needed after the build.
       - name: Remove the key
@@ -258,8 +260,8 @@ jobs:
           for apk in "$watch" "$phone"; do
             badging="$("$tools/aapt2" dump badging "$apk" | head -n 1)"
             case "$badging" in
-              *"versionCode='$VERSION_CODE' versionName='$VERSION_NAME'"*) ;;
-              *) fail "$apk does not carry version $VERSION_NAME ($VERSION_CODE): $badging" ;;
+              *"versionCode='$VERSION_CODE' versionName='$APP_VERSION_NAME'"*) ;;
+              *) fail "$apk does not carry version $APP_VERSION_NAME ($VERSION_CODE): $badging" ;;
             esac
           done
           echo "Signed by one certificate, SHA-256 $watch_cert, in both APKs; not the debug key; version $VERSION_NAME ($VERSION_CODE)."

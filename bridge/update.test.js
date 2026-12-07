@@ -46,7 +46,7 @@ const STAND_IN = [
   '',
 ].join('\n');
 // What start.js needs next to it: the real ones, so that a restart is the real restart.
-const START_FILES = ['start.js', 'main-checkout.js', 'port-owner.js', 'releases.js', 'version.js'];
+const START_FILES = ['start.js', 'main-checkout.js', 'port-owner.js', 'private-dir.js', 'releases.js', 'version.js'];
 
 // A repository's worth of the files a bundle takes, at `version`. Its start.js is the real one; its bridge.js the
 // stand-in above, or (broken) one that exits at once with 1, as a bridge that cannot start would.
@@ -788,7 +788,7 @@ test('start.js from a copy that is no git checkout starts the release in use', a
   releases.writePointer(root, 'current', '2.1.0');
   // This copy: start.js and what it loads, with a bridge.js of its own that must NOT be the one started.
   const copy = tmp(t, 'cuff-copy-');
-  for (const f of ['start.js', 'main-checkout.js', 'port-owner.js', 'releases.js', 'version.js']) put(path.join(copy, 'bridge', f), fs.readFileSync(path.join(__dirname, f), 'utf8'));
+  for (const f of ['start.js', 'main-checkout.js', 'port-owner.js', 'private-dir.js', 'releases.js', 'version.js']) put(path.join(copy, 'bridge', f), fs.readFileSync(path.join(__dirname, f), 'utf8'));
   put(path.join(copy, 'bridge', 'bridge.js'), standIn.replace('which.txt', 'wrong.txt'));
   const env = { CUFF_STATE_DIR: state, CUFF_PORT: String(port), CUFF_INSTALL_DIR: root };
   const r = await runStart(copy, env);
@@ -874,4 +874,25 @@ test('a candidate can be named, a draft is never taken, and a bundle that is ano
   assert.strictEqual(r.code, 1);
   assert.match(r.out, /still a draft/);
   assert.match((await run(t, server, root, ['--version', '2.2.0-beta.1'])).out, /not a version/);
+});
+
+// --- a packaged app's window ---
+
+test('an install that Windows would redirect into a packaged app\'s folder is noticed', (t) => {
+  const { redirectedTo } = require('./update.js');
+  const local = tmp(t);
+  const root = path.join(local, 'cuff-code');
+  const env = { LOCALAPPDATA: local };
+  // An ordinary window: the file lands where it was written.
+  assert.strictEqual(redirectedTo(root, env, { platform: 'win32' }), '');
+  assert.ok(!fs.existsSync(root) || fs.readdirSync(root).length === 0, 'the test file is gone');
+  // A packaged app's window: the write turns up under Packages\<app>\LocalCache\Local.
+  const copy = path.join(local, 'Packages', 'SomeApp_abc', 'LocalCache', 'Local', 'cuff-code');
+  const write = (f) => { fs.mkdirSync(copy, { recursive: true }); fs.writeFileSync(path.join(copy, path.basename(f)), ''); };
+  assert.strictEqual(redirectedTo(root, env, { platform: 'win32', write }), copy);
+  assert.ok(!fs.existsSync(copy), 'nothing is left in the app\'s folder');
+  // Not Windows, or an install folder elsewhere: not looked at.
+  assert.strictEqual(redirectedTo(root, env, { platform: 'linux', write }), '');
+  assert.strictEqual(redirectedTo(path.join(tmp(t), 'elsewhere'), env, { platform: 'win32', write }), '');
+  assert.match(fs.readFileSync(path.join(__dirname, 'update.js'), 'utf8'), /redirectedTo\(root, env\)[\s\S]{0,600}ordinary PowerShell window/);
 });

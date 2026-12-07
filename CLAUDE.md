@@ -14,7 +14,7 @@ set up: [README.md](README.md), [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md),
   questions and session start). The plugin ships with the product: its marketplace takes it from the
   `release` branch, which `.github/workflows/publish.yml` moves to a release's tag when the release is
   published, so installed copies get a hook change (or a change to a script a hook runs: `bridge/start.js`,
-  `main-checkout.js`, `releases.js`, `version.js`, `workers.js`, `tasks.js`, `moves.js`) with the next
+  `main-checkout.js`, `private-dir.js`, `releases.js`, `version.js`, `workers.js`, `tasks.js`, `moves.js`) with the next
   release, not on merge. A pull request that changes one needs **no** version bump of its own.
 - `VERSION`: the one version of the whole product (apps, bridge, plugin, release tag), equal to the
   `"version"` in `.claude-plugin/plugin.json` (`node scripts/check-version.js` checks that on every pull

@@ -69,7 +69,13 @@ or in a terminal work as usual.
 and `SHA256SUMS.sig` into a new folder, open PowerShell there and
 **[check them](#verifying-a-download)** (the signatures, against the key fingerprints published in the README and
 SECURITY.md). This first check is the one that counts: every later update is checked against the keys in the copy you
-install now. Then unpack it and install it:
+install now. Then unpack it and install it.
+
+**Which window.** Use an ordinary PowerShell window (Start menu, PowerShell) for every command here: not one opened
+"as administrator" (the bridge would then run with administrator rights; the one line that needs them is the firewall
+rule in step 2), and not a terminal inside a packaged app such as the Claude desktop app. Windows keeps what a packaged
+app writes under `%LOCALAPPDATA%` in that app's own folder, so an install made from there would be invisible to
+everything else; `--update` notices this and stops.
 
 ```powershell
 tar -xzf bridge-bundle-vX.Y.Z.tar.gz
@@ -90,9 +96,11 @@ and on to the release itself; a plain `--update` on a candidate waits for that r
 are `watch-app-vX.Y.Z-rc.N.apk` and `phone-app-vX.Y.Z-rc.N.apk` in the same pre-release, and its plugin is
 `cuff-code-pre` ([below](#2-start-the-bridge-with-claude)).
 
-(`tar` comes with Windows 10 and later.) `--update` installs the newest release into the install folder,
+(`tar` comes with Windows 10 and later.) `--update` installs the newest release into the install folder and starts
+the bridge (on this computer only, `127.0.0.1`, until step 2 says otherwise; its folder, `%USERPROFILE%\.cuffcode`, is
+made private to your account as it is created). The install folder is
 `%LOCALAPPDATA%\cuff-code` (`versions\X.Y.Z`, with a `start.js` and `start.ps1` that always start the version in
-use), checking its signatures again with the keys of the copy you just checked. The unpacked folder can go
+use); the signatures are checked again, with the keys of the copy you just checked. The unpacked folder can go
 afterwards. Read the scripts first if you like (`install.ps1`, `scripts\common.ps1`: plain PowerShell); do not pipe
 them from the web.
 
@@ -141,13 +149,16 @@ a script file at all.) What it does, in order, skipping whatever is already done
 | `-Port 8480`, `-StateDir D:\somewhere`, `-NodePath C:\...\node.exe`, `-NoStart`, `-NoBrowser` | The port (saved in `config.json` only if it has none), another folder for the bridge's files, a particular Node.js, and "do not start it" / "do not open the page". |
 | `-DistroName name`, `-WslLocation C:\somewhere` | With `-Tts`: the name of the WSL distro (default `tontaube`; letters, digits, `.`, `_` and `-`) and the folder it is made in (default `%LOCALAPPDATA%\cuff-code\wsl\<name>`). A distro of that name that already exists is used as it is. |
 
-**Administrator rights.** Nothing needs them except creating the firewall rule of `-Lan`. The
-installer says so before that step and never raises itself: when the window is not elevated it prints
-the exact `New-NetFirewallRule` command for you to run in an administrator PowerShell, and carries on.
+**Administrator rights.** Nothing needs them except creating the firewall rule of `-Lan`, and the
+installer never raises itself. So with `-Lan`, expect one extra step: the installer prints the exact
+`New-NetFirewallRule` line, you open a second PowerShell as administrator, paste that one line there, and
+come back. Until the rule exists the phone cannot reach the bridge (the doctor says so). Do not run the
+installer itself as administrator to save the step: it would start the bridge with administrator rights.
 
 **3. Install the two apps.** This is the one part the scripts do not do: download the signed APKs from
-the project's [Releases](https://github.com/cmthoman-dev/cuff-code/releases) page (once the first
-release is published; [check them first](#verifying-a-download)), or build them from the source, then
+the project's [Releases](https://github.com/cmthoman-dev/cuff-code/releases) page (`watch-app-vX.Y.Z.apk` and
+`phone-app-vX.Y.Z.apk`, or `...-vX.Y.Z-rc.N.apk` for a pre-release, from the same release as the bridge: the check
+in step 1 covered them if you downloaded them into the same folder), or build them from the source, then
 put the phone app on the phone and the watch app on the watch
 ([steps 3 and 4](#3-get-the-apps) below).
 
@@ -491,8 +502,10 @@ Open the project's
   contains and their licences (each app also shows its list: **Settings → Licences** on the watch, a
   button on the phone).
 
-Wherever [step 4](#4-install-and-pair) says `app-release.apk` use the watch app file, and where it
-says `mobile-release.apk` use the phone app file. An app you built yourself without a
+Wherever [step 4](#4-install-and-pair) says `app-release.apk` use the watch app file
+(`watch-app-vX.Y.Z.apk`, or `watch-app-vX.Y.Z-rc.N.apk` of a pre-release), and where it
+says `mobile-release.apk` use the phone app file (`phone-app-...`). The apps show their version in their
+settings; a pre-release's says which candidate it is (`2.1.0-rc.3`). An app you built yourself without a
 [signing key](#signing-key) carries the debug key of your machine, and Android will not install a release over
 it: uninstall the old app first (on the watch and on the phone).
 
@@ -625,7 +638,8 @@ watch, choose the **release** build variant and Run. (Not tested here.)
 
 **c. adb on the command line.** Install Google's
 [platform-tools](https://developer.android.com/tools/releases/platform-tools) (Windows, macOS and
-Linux builds; adb is in them), put its folder on your PATH, then:
+Linux builds; adb is in them) and put its folder on your PATH, or write the full path to `adb` in each line
+(`C:\platform-tools\adb.exe ...`). Then, in the folder with the APK:
 
 ```bash
 adb pair <pairing-address:port>
@@ -634,8 +648,11 @@ adb devices
 adb -s <watch> install -r app-release.apk
 ```
 
-`adb pair` asks for the pairing code. Check that `adb devices` lists the watch (and the phone, if
-you want to use adb there too) before installing. Optionally,
+`adb pair` asks for the pairing code, and is needed once per computer. The connect address is the
+`address:port` on the watch's main **Wireless debugging** screen (not the one under **Pair new device**); its
+port changes each time wireless debugging is switched on, and `adb mdns services` lists it when the watch
+is on the same network. `<watch>` is the watch's name in the first column of `adb devices`. Check that
+`adb devices` lists the watch (and the phone, if you want to use adb there too) before installing. Optionally,
 `adb -s <watch> shell cmd package compile -m speed -f dev.cuffcode` compiles the app ahead of
 time so it opens faster (`bridge/pair.ps1` does this too).
 
