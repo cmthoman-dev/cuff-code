@@ -59,7 +59,7 @@ function fakeSource(t, version, { broken = false } = {}) {
   put(path.join(dir, 'bridge', 'bridge.test.js'), '// a test: not in the bundle\n');
   put(path.join(dir, 'hooks', 'hooks.json'), '{}');
   put(path.join(dir, '.claude-plugin', 'plugin.json'), JSON.stringify({ version }));
-  for (const f of ['LICENSE', 'NOTICE', 'install.ps1', 'install.sh', 'uninstall.ps1', 'doctor.ps1', 'scripts/common.ps1']) put(path.join(dir, f), '# ' + f + '\n');
+  for (const f of ['LICENSE', 'NOTICE', 'install.ps1', 'install.sh', 'uninstall.ps1', 'doctor.ps1', 'scripts/common.ps1', 'scripts/prerequisites.json', 'scripts/verify-release.js']) put(path.join(dir, f), '# ' + f + '\n');
   return dir;
 }
 // A release candidate's bundle ("2.2.0-rc.1") is built from the version it is a candidate for, with its tag.

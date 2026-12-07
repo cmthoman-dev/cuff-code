@@ -1,0 +1,23 @@
+{
+  "about": "What install.ps1 offers to install when it is missing: the exact package and version in the Windows Package Manager catalogue (winget, source \"winget\"). winget checks each download against the hash in that catalogue. Raise a version here on purpose, after trying it; nothing follows \"latest\".",
+  "node": {
+    "name": "Node.js",
+    "id": "OpenJS.NodeJS.LTS",
+    "version": "26.14.0"
+  },
+  "claude": {
+    "name": "Claude Code",
+    "id": "Anthropic.ClaudeCode",
+    "version": "2.1.334"
+  },
+  "git": {
+    "name": "Git",
+    "id": "Git.Git",
+    "version": "2.56.1"
+  },
+  "python": {
+    "name": "Python 3.12",
+    "id": "Python.Python.3.12",
+    "version": "3.12.10"
+  }
+}

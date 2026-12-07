@@ -105,6 +105,65 @@ function Read-Choice {
     return $Default
 }
 
+# ---- what is missing, and installing it (only when asked, only the pinned versions) ---------------------------
+
+# scripts\prerequisites.json as a table: key -> { name; id; version }. Empty when the file is not there or not sound.
+function Get-Prerequisites {
+    param([Parameter(Mandatory)][string]$Root)
+    $pins = @{}
+    $file = Join-Path $Root 'scripts\prerequisites.json'
+    if (-not (Test-Path -LiteralPath $file)) { return $pins }
+    try { $data = [IO.File]::ReadAllText($file) | ConvertFrom-Json } catch { return $pins }
+    foreach ($p in $data.PSObject.Properties) {
+        $v = $p.Value
+        if ($v -is [string]) { continue }
+        # An id and a version of the catalogue's own shapes, and nothing else: these go on a command line.
+        if ([string]$v.id -match '^[A-Za-z0-9][A-Za-z0-9.-]{2,80}$' -and [string]$v.version -match '^\d+(\.\d+){1,3}$' -and [string]$v.name) {
+            $pins[$p.Name] = [pscustomobject]@{ Name = [string]$v.name; Id = [string]$v.id; Version = [string]$v.version }
+        }
+    }
+    return $pins
+}
+
+# winget, when this computer has it (it comes with Windows 10 1809 and later through App Installer), else $null.
+function Get-WingetCommand {
+    $w = Get-Command winget -ErrorAction SilentlyContinue | Select-Object -First 1
+    if ($w) { return $w.Source }
+    return $null
+}
+
+# The arguments that install exactly [Pin]: that package id and no near match, that version and no newer one, from
+# the winget catalogue and no other source. winget refuses a download whose hash is not the catalogue's.
+function Get-WingetArguments {
+    param([Parameter(Mandatory)]$Pin)
+    return @('install', '--id', $Pin.Id, '--exact', '--version', $Pin.Version, '--source', 'winget', '--silent', '--disable-interactivity', '--accept-source-agreements', '--accept-package-agreements')
+}
+
+# PATH as a new window would have it: what an installer just added is in the registry, not in this process.
+function Update-ProcessPath {
+    $machine = [Environment]::GetEnvironmentVariable('Path', 'Machine')
+    $user = [Environment]::GetEnvironmentVariable('Path', 'User')
+    $seen = @{}
+    $parts = New-Object System.Collections.ArrayList
+    foreach ($p in (($env:PATH, $machine, $user) -join ';') -split ';') {
+        $t = $p.Trim()
+        if ($t -and -not $seen.ContainsKey($t.ToLowerInvariant())) { $seen[$t.ToLowerInvariant()] = $true; [void]$parts.Add($t) }
+    }
+    $env:PATH = $parts -join ';'
+}
+
+# Python 3.12's python.exe (the py launcher's 3.12, else a python on PATH that is 3.12), or $null.
+function Find-Python312 {
+    $py = Get-Command py -ErrorAction SilentlyContinue | Select-Object -First 1
+    if ($py) {
+        $found = (& $py.Source -3.12 -c 'import sys; print(sys.executable)' 2>$null) -join ''
+        if ($LASTEXITCODE -eq 0 -and $found -and (Test-Path -LiteralPath $found)) { return $found }
+    }
+    $pc = Get-Command python -ErrorAction SilentlyContinue | Select-Object -First 1
+    if ($pc -and (((& $pc.Source --version 2>$null) -join '') -match '^Python 3\.12\.')) { return $pc.Source }
+    return $null
+}
+
 # "2.1.0", or "2.1.0-rc.3" for a release candidate's copy; '' when [Root] has no VERSION file.
 function Get-ProductVersion {
     param([Parameter(Mandatory)][string]$Root)

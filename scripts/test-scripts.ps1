@@ -431,6 +431,19 @@ Test-Case 'a window that cannot be asked takes the defaults (the safe ones), and
     $out = & (Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe') -NoProfile -NonInteractive -Command ". '$root\scripts\common.ps1'; (Read-YesNo -Question 'q' -Default `$false); (Read-YesNo -Question 'q' -Default `$true); (Read-Choice -Question 'q' -Options 'a','b' -Default 1); (Read-Choice -Question 'q' -Options 'a','b' -Default 2 -Unasked 1)" 2>$null
     Assert-Equal ((@($out) | Where-Object { $_ -match '^(True|False|\d)$' }) -join ',') 'False,True,1,1'
 }
+Test-Case 'the pinned prerequisites: exact ids and versions, and only those go on a winget command line' {
+    $pins = Get-Prerequisites -Root $root
+    Assert-Equal (($pins.Keys | Sort-Object) -join ',') 'claude,git,node,python'
+    foreach ($k in $pins.Keys) { Assert-That ($pins[$k].Version -match '^\d+(\.\d+){1,3}$') ($k + ' has no exact version: ' + $pins[$k].Version) }
+    $a = Get-WingetArguments -Pin $pins['node']
+    Assert-Equal ($a[0..7] -join ' ') ('install --id OpenJS.NodeJS.LTS --exact --version ' + $pins['node'].Version + ' --source winget')
+    Assert-That (-not (($a -join ' ') -match 'latest|--force|--ignore-security-hash|--skip-dependencies')) ('loose arguments: ' + ($a -join ' '))
+    # A file someone tampered with: a version range, an id with a space or an option in it. None is taken.
+    $bad = Join-Path $tmp 'pins-bad'; New-Item -ItemType Directory -Force (Join-Path $bad 'scripts') | Out-Null
+    Set-Content (Join-Path $bad 'scripts\prerequisites.json') '{ "a": { "name": "A", "id": "Some.Pkg", "version": ">=1.0" }, "b": { "name": "B", "id": "Some.Pkg --override x", "version": "1.2.3" }, "c": { "name": "C", "id": "-evil", "version": "1.2.3" }, "ok": { "name": "Ok", "id": "Some.Pkg", "version": "1.2.3" } }'
+    Assert-Equal ((Get-Prerequisites -Root $bad).Keys -join ',') 'ok'
+    Assert-Equal (Get-Prerequisites -Root (Join-Path $tmp 'pins-none')).Count 0
+}
 
 Start-Group 'install.ps1'
 $state = Join-Path $tmp 'state'
@@ -454,6 +467,34 @@ Test-Case 'a missing prerequisite stops with the publisher link and installs not
     Assert-Equal $code 1 $out
     foreach ($want in 'https://nodejs.org/en/download', 'https://claude.com/claude-code', 'https://git-scm.com/downloads', 'not installed for you') { Assert-That ($out.Contains($want)) ('missing: ' + $want + "`n" + $out) }
     Assert-That (-not (Test-Path (Join-Path $tmp 'state-none'))) 'created a folder'
+}
+Test-Case 'what is missing is installed only when asked, with winget, at the pinned versions' {
+    $ErrorActionPreference = 'Continue'
+    $bin = Join-Path $tmp 'wingetbin'; New-Item -ItemType Directory $bin | Out-Null
+    # A stand-in winget that notes what it was asked and installs nothing.
+    [IO.File]::WriteAllText((Join-Path $bin 'winget.cmd'), "@echo off`r`necho %*>>`"%~dp0asked.log`"`r`nexit /b 0`r`n")
+    $asked = Join-Path $bin 'asked.log'
+    $st = Join-Path $tmp 'state-winget'
+    $savedPath = $env:PATH
+    try {
+        $env:PATH = $bin
+        # Not asked for: the links, as before, with a word that setup could do it; winget is not run.
+        $r = Invoke-Child -File (Join-Path $root 'install.ps1') -Arguments @('-Yes', '-NoStart', '-NoBrowser', '-StateDir', $st, '-NodePath', (Join-Path $tmp 'no-such-node.exe'))
+        Assert-Equal $r.Code 1 $r.Text
+        Assert-That ($r.Text.Contains('not installed for you') -and $r.Text.Contains('-InstallMissing')) $r.Text
+        Assert-That (-not (Test-Path $asked)) 'winget was run without being asked'
+        # Asked for: one winget call each, that exact package and version.
+        $r = Invoke-Child -File (Join-Path $root 'install.ps1') -Arguments @('-Yes', '-InstallMissing', '-NoStart', '-NoBrowser', '-StateDir', $st, '-NodePath', (Join-Path $tmp 'no-such-node.exe'))
+    } finally { $env:PATH = $savedPath }
+    Assert-That (Test-Path $asked) ('winget was not run: ' + $r.Text)
+    $lines = @(Get-Content $asked)
+    $pins = Get-Prerequisites -Root $root
+    foreach ($k in 'node', 'claude', 'git') {
+        $want = 'install --id ' + $pins[$k].Id + ' --exact --version ' + $pins[$k].Version + ' --source winget'
+        Assert-That (@($lines | Where-Object { $_.StartsWith($want) }).Count -eq 1) ('not asked once for ' + $k + ': ' + ($lines -join ' | '))
+    }
+    Assert-Equal $lines.Count 3
+    Assert-That ($r.Text.Contains('Installing what is missing')) $r.Text
 }
 Test-Case 'first run: private folder, config, bridge started and identified; the token is never printed' {
     $r = Invoke-Script -Script 'install.ps1' -Arguments ($common + '-Yes', '-StateDir', $state) -State $state
