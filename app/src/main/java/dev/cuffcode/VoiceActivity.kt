@@ -293,6 +293,14 @@ class VoiceActivity : ComponentActivity() {
                 }
             }.onFailure { e ->
                 if (e is kotlinx.coroutines.CancellationException) return@onFailure
+                if (e is NeedsFallback && enrolling) {
+                    // A voiceprint can only be made by the computer's speech server: the watch's own dictation is no
+                    // way round it. Say what is missing and stay, rather than closing as a dictation would.
+                    MicLog.why("voice match can't record: ${e.why}")
+                    problem = VoiceMatchProblem.text(e.why, serverError)
+                    stage = Stage.FAILED
+                    return@onFailure
+                }
                 if (e is NeedsFallback) { MicLog.why("fallback to the watch's dictation: ${e.why}"); fallback(); return@onFailure }
                 val why = e.message ?: "The phone couldn't turn that into text"
                 MicLog.why("failed: $why")
@@ -343,11 +351,15 @@ class VoiceActivity : ComponentActivity() {
      * Whether the bridge's speech server is (or within [SERVER_WAIT_MS] becomes) ready, by [ask]
      * (through the phone, or straight from the watch, which throws [DirectUnreachable] when the bridge doesn't answer).
      */
+    /** Why the bridge's speech server is off, in the bridge's words (empty: it did not say). */
+    private var serverError = ""
+
     private suspend fun waitForServer(ask: suspend () -> JSONObject): Boolean {
         val until = System.currentTimeMillis() + SERVER_WAIT_MS
         try {
             while (true) {
                 val o = try { ask() } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: DirectUnreachable) { throw e } catch (e: Exception) { return false }
+                serverError = o.optString("error")
                 if (o.optBoolean("ready")) return true
                 // Off with a reason: not set up on that computer. (Off without one: the ask just started it.)
                 val state = o.optString("state")
@@ -784,7 +796,9 @@ class VoiceActivity : ComponentActivity() {
                     Spacer(Modifier.height(8.dp))
                     Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                         Button(onClick = { start() }) { Text("Again", fontSize = 12.sp) }
-                        Button(onClick = ::fallback, colors = ButtonDefaults.secondaryButtonColors()) { Text("Watch", fontSize = 12.sp) }
+                        // Recording a voiceprint has no watch dictation to fall back to: Close leaves, saving nothing.
+                        if (enrolling) Button(onClick = ::cancel, colors = ButtonDefaults.secondaryButtonColors()) { Text("Close", fontSize = 12.sp) }
+                        else Button(onClick = ::fallback, colors = ButtonDefaults.secondaryButtonColors()) { Text("Watch", fontSize = 12.sp) }
                     }
                 }
             }
