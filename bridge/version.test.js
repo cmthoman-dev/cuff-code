@@ -90,7 +90,7 @@ test('a running bridge reports its version on /api/settings (with the token) and
   const own = Object.fromEntries(Object.entries(process.env).filter(([k]) => !/^CUFF_/.test(k)));
   const proc = spawn(process.execPath, [path.join(__dirname, 'bridge.js')], {
     stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true,
-    env: { ...own, CUFF_STATE_DIR: path.join(root, 'state'), CLAUDE_CONFIG_DIR: path.join(root, 'cfg'), CUFF_DESKTOP_DIR: path.join(root, 'desktop'), CUFF_HOST: '127.0.0.1', CUFF_PORT: String(port), CUFF_TOKEN: '1234567890123456', CUFF_TRAY: '0' },
+    env: { ...own, CUFF_STATE_DIR: path.join(root, 'state'), CLAUDE_CONFIG_DIR: path.join(root, 'cfg'), CUFF_DESKTOP_DIR: path.join(root, 'desktop'), CUFF_HOST: '127.0.0.1', CUFF_PORT: String(port), CUFF_TOKEN: '1234567890123456', CUFF_TRAY: '0', CUFF_STT_HOME: path.join(root, 'stt') },
   });
   let out = '';
   t.after(async () => { proc.kill(); await new Promise((r) => proc.once('exit', r)); try { fs.rmSync(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }); } catch {} });
@@ -112,6 +112,17 @@ test('a running bridge reports its version on /api/settings (with the token) and
   assert.strictEqual(json.channel, 'git', 'this copy is a git checkout');
   assert.ok(json.workers, 'the settings are still there');
   assert.strictEqual((await get(false)).status, 401, 'the version is not given without the token');
+  // What is set up on this computer, for the watch's "not set up" screens: asked for with the token, starts nothing.
+  const setup = await new Promise((resolve, reject) => {
+    testHttps.get(path.join(root, 'state'), { host: '127.0.0.1', port, path: '/api/setup', headers: { Authorization: 'Bearer 1234567890123456' } }, (res) => {
+      let body = '';
+      res.on('data', (d) => { body += d; });
+      res.on('end', () => resolve({ status: res.statusCode, json: JSON.parse(body || '{}') }));
+    }).on('error', reject);
+  });
+  assert.strictEqual(setup.status, 200);
+  assert.strictEqual(setup.json.dictation, false, 'no speech environment in the folder this bridge was pointed at');
+  assert.strictEqual(typeof setup.json.voice, 'boolean');
   // For the updater: which copy runs, noted in the state folder.
   const running = JSON.parse(fs.readFileSync(path.join(root, 'state', 'running.json'), 'utf8'));
   assert.strictEqual(running.pid, proc.pid);

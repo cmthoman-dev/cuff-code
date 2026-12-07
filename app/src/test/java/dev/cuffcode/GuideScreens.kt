@@ -575,6 +575,12 @@ class GuideScreens {
     private val chat = Screen.Chat(PROJECT, "s-trail", "Trail map offline mode", helpers = 2)
     private val project = Screen.Project("chan_trail", "Trailhead")
 
+    @Test fun notSetUpVoice() = shot("not-set-up-voice", Screen.Home, Screen.NotSetUp(Missing.VOICE), ready = "computer voice server")
+    @Test fun notSetUpVoiceMatch() = shot("not-set-up-voice-match", Screen.Home, Screen.NotSetUp(Missing.VOICE_MATCH), ready = "dictation speech server")
+
+    /** Asked before something that started the app (a pairing link from outside it) points the watch at a bridge. */
+    @Test fun pairConfirm() = shot("pair-confirm", Screen.Home, Screen.PairConfirm(TestBridgeKey.link("https://192.168.1.20:8477", "guide-token")) {}, ready = "Pair with")
+
     @Test fun home() = shot("home", Screen.Home, ready = "Trailhead", nudge = 0.18f)
     @Test fun homeUpdates() { seedSeen(); shot("home-updates", Screen.Home, ready = "Trailhead", page = "Pick a map style", settle = 10) }
     @Test fun homeLower() = shot("home-lower", Screen.Home, ready = "Trailhead", scroll = 9)
@@ -756,6 +762,10 @@ class GuideScreens {
             else -> obj("ok" to true)
         }
 
+        /** What the pretend computer has set up (the "not set up" pictures turn these off). */
+        @Volatile var dictationSetUp = true
+        @Volatile var voiceSetUp = true
+
         private val voiceMatch = obj("on" to true, "enrolled" to true, "level" to 0.45, "levels" to arr(0.55, 0.45, 0.38, 0.3))
 
         private fun answer(path: String, query: String): JSONObject = when (path) {
@@ -930,6 +940,7 @@ class GuideScreens {
                 "engine" to "v1", "running" to "v1", "state" to "ready",
             )
             "/api/voicematch" -> voiceMatch
+            "/api/setup" -> obj("dictation" to dictationSetUp, "voice" to voiceSetUp)
             "/api/usage" -> obj("weekly" to 42, "at" to now, "context" to 46, "fable" to 12).also { if (fiveHour >= 0) it.put("fiveHour", fiveHour) }
             "/api/settings" -> obj("workers" to obj("max" to 3, "model" to "sonnet", "effort" to "high"))
             else -> obj()

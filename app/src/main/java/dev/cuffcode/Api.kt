@@ -737,6 +737,17 @@ class Api(private val settings: Settings, private val context: Context) {
 
     suspend fun speechServer(): JSONObject = request("/api/transcribe/ready", null)
 
+    /** What is set up on the computer; null from a bridge that does not say (an older one), or that is not reachable. */
+    data class SetupInfo(val dictation: Boolean, val voice: Boolean)
+
+    suspend fun setup(): SetupInfo? = try {
+        request("/api/setup", null).let { if (it.has("dictation")) SetupInfo(it.optBoolean("dictation"), it.optBoolean("voice")) else null }
+    } catch (e: kotlinx.coroutines.CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        null
+    }
+
     suspend fun voiceMatch(): VoiceMatch = voiceMatchOf(request("/api/voicematch", null))
 
     suspend fun setVoiceMatch(on: Boolean): VoiceMatch = voiceMatchOf(request("/api/voicematch", JSONObject().put("on", on)))

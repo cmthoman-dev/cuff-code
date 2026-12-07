@@ -81,6 +81,8 @@ dependencies {
     implementation("androidx.wear:wear:1.4.0")
     // ...kept in front past the first minute by an ongoing activity while the reply is awaited.
     implementation("androidx.wear:wear-ongoing:1.1.0")
+    // Opening a link on the paired phone (the setup guide, from a "not set up" screen).
+    implementation("androidx.wear:wear-remote-interactions:1.1.0")
     implementation("com.google.android.gms:play-services-wearable:20.0.1")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.11.0")
     implementation("androidx.wear.tiles:tiles:1.6.2")
