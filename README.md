@@ -30,7 +30,7 @@ Beyond reading and replying, you can:
 
 - start a chat, or a new Claude Code session in a folder
 - stop a turn, switch a session's model and effort, compact, rename or archive it
-- dictate to a speech server on your computer (it runs on the CPU) and have replies read aloud
+- dictate on the watch, or to a speech server on your computer (it runs on the CPU), and have replies read aloud
 - conversation mode: replies are read aloud and the microphone opens by itself for your answer, so you can talk back and forth hands-free
 - check weekly usage and the context window
 - use more than one claude.ai account

@@ -298,7 +298,7 @@ from, its licence, its restrictions and the credit lines its authors ask for are
 | **Tontaube Flash** | Reading replies aloud: the *Flash* model, one voice; also stands in when the graphics card is busy | CPU | Tontaube's release | Inside the `tontaube` WSL distro |
 
 The two speech servers are separate. **Speech to text** (the first four) is a Windows Python
-program in `bridge\stt`; the bridge starts it the first time you dictate and keeps it running.
+program in `bridge\stt`; the bridge starts it when Dictation is set to Computer on the watch (or at the next dictation, if it was stopped since) and keeps it running.
 **Text to speech** (Tontaube) runs in its own WSL distro; the bridge starts it when conversation mode
 needs it and stops it after 10 minutes without use (Flash or Natural (CPU), when picked, stays up).
 

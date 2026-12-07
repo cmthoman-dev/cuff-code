@@ -575,6 +575,15 @@ class GuideScreens {
     private val chat = Screen.Chat(PROJECT, "s-trail", "Trail map offline mode", helpers = 2)
     private val project = Screen.Project("chan_trail", "Trailhead")
 
+    /** A setting with two answers opens a screen with both, the one in use marked (here: Dictation, on the watch). */
+    @Test fun choiceDictation() = shot("choice-dictation", Screen.Home, Screen.Display,
+        Screen.Choice("Dictation", listOf("Watch" to "No setup needed", "Computer" to "Your speech server"), 0) { null }, ready = "Computer")
+
+    /** A setting with more answers opens the same kind of screen (here: Send after a pause, off). */
+    @Test fun choiceAutoSend() = shot("choice-send-after-a-pause", Screen.Home, Screen.Display,
+        Screen.Choice("Send after a pause", VOICE_AUTO_SENDS.map { (if (it > 0) "$it seconds" else "Off") to "" }, 0) { null }, ready = "5 seconds")
+
+    @Test fun notSetUpDictation() = shot("not-set-up-dictation", Screen.Home, Screen.NotSetUp(Missing.DICTATION), ready = "dictation speech server")
     @Test fun notSetUpVoice() = shot("not-set-up-voice", Screen.Home, Screen.NotSetUp(Missing.VOICE), ready = "computer voice server")
     @Test fun notSetUpVoiceMatch() = shot("not-set-up-voice-match", Screen.Home, Screen.NotSetUp(Missing.VOICE_MATCH), ready = "dictation speech server")
 
@@ -642,15 +651,15 @@ class GuideScreens {
     @Test fun settings1() = shot("settings-1", Screen.Home, Screen.Display, ready = "Weekly usage ring", scroll = 3)
     @Test fun settings2() = shot("settings-2", Screen.Home, Screen.Display, ready = "Weekly usage ring", scroll = 7, nudge = 0.12f)
     @Test fun settings3() = shot("settings-3", Screen.Home, Screen.Display, ready = "Weekly usage ring", scroll = 13)
-    @Test fun settings4() = shot("settings-4", Screen.Home, Screen.Display, ready = "Weekly usage ring", scroll = 17)
-    @Test fun settings5() = shot("settings-5", Screen.Home, Screen.Display, ready = "Weekly usage ring", scroll = 21)
-    @Test fun settings6() = shot("settings-6", Screen.Home, Screen.Display, ready = "Weekly usage ring", scroll = 26, nudge = 0.12f)
-    @Test fun settings7() = shot("settings-7", Screen.Home, Screen.Display, ready = "Weekly usage ring", scroll = 30)
-    @Test fun settings8() = shot("settings-8", Screen.Home, Screen.Display, ready = "Weekly usage ring", scroll = 34)
-    @Test fun settings9() = shot("settings-9", Screen.Home, Screen.Display, ready = "Weekly usage ring", scroll = 39)
-    @Test fun settings10() = shot("settings-10", Screen.Home, Screen.Display, ready = "Weekly usage ring", scroll = 43)
-    @Test fun settings11() = shot("settings-11", Screen.Home, Screen.Display, ready = "Weekly usage ring", scroll = 45)
-    @Test fun settings12() = shot("settings-12", Screen.Home, Screen.Display, ready = "Weekly usage ring", scroll = 49)
+    @Test fun settings4() = shot("settings-4", Screen.Home, Screen.Display, ready = "Weekly usage ring", scroll = 18)
+    @Test fun settings5() = shot("settings-5", Screen.Home, Screen.Display, ready = "Weekly usage ring", scroll = 22)
+    @Test fun settings6() = shot("settings-6", Screen.Home, Screen.Display, ready = "Weekly usage ring", scroll = 27, nudge = 0.12f)
+    @Test fun settings7() = shot("settings-7", Screen.Home, Screen.Display, ready = "Weekly usage ring", scroll = 31)
+    @Test fun settings8() = shot("settings-8", Screen.Home, Screen.Display, ready = "Weekly usage ring", scroll = 35)
+    @Test fun settings9() = shot("settings-9", Screen.Home, Screen.Display, ready = "Weekly usage ring", scroll = 40)
+    @Test fun settings10() = shot("settings-10", Screen.Home, Screen.Display, ready = "Weekly usage ring", scroll = 44)
+    @Test fun settings11() = shot("settings-11", Screen.Home, Screen.Display, ready = "Weekly usage ring", scroll = 46)
+    @Test fun settings12() = shot("settings-12", Screen.Home, Screen.Display, ready = "Weekly usage ring", scroll = 50)
 
     /** The theme picker, and a chat in each colour scheme (the default first): the rings, bubbles, badge and buttons all follow it. */
     @Test fun themes() = shot("themes", Screen.Home, Screen.Display, Screen.Themes, ready = "Amber", scroll = 1)

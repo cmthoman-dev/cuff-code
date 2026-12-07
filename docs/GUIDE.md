@@ -570,7 +570,14 @@ is off, full strength when it is on.
 
 ### Dictation
 
-Tap **Reply** and speak. Your voice goes to your computer, where a speech model
+Tap **Reply** and speak. Where your words become text is a setting, **Settings → Dictation**
+([Voice settings](#voice-settings)):
+
+- **Watch**, to start with: the watch's dictation. It needs nothing set up on the computer.
+- **Computer**: the speech server on your computer
+  ([SETUP.md](SETUP.md#6-optional-dictation-on-your-computer)). The rest of this section is about it.
+
+With **Computer**, your voice goes to your computer, where a speech model
 (Whisper) turns it into text and punctuates it. With the watch on Wi-Fi it goes there directly,
 without the phone; otherwise it goes through the phone (which is faster over Bluetooth than when the
 two are only linked through the internet). The words appear on
@@ -615,18 +622,21 @@ edit**, and you check the text and send it, or tap **More** to go on.
 
 <img src="guide/annotated/dictation-starting.png" width="340" alt="Dictation while the speech server starts">
 
-Just after the computer or the bridge starts, its speech server can take a little while to load.
+Choosing **Computer** in Settings starts the speech server at once, so it is usually ready before you
+first dictate. If it was stopped since (the computer or the bridge restarted), a dictation starts it
+again, and it can take a little while to load.
 The microphone opens as soon as the screen does, without waiting for the computer: what you say
 while it is checked and the connection is made is kept, up to 30 seconds of it, and goes in first, so the
 first words are never lost. If the computer isn't ready, the screen waits for it, up to 30 seconds:
 
 1. **Spinner**: the watch is waiting for the computer.
 2. **Starting speech on your computer…** (dimmed: **Getting ready**): dictation carries on by itself when it is ready.
-3. **Watch**: don't wait; use the watch's own dictation now (what was kept is thrown away).
+3. **Watch**: don't wait; use the watch's dictation now (what was kept is thrown away).
 
 If the computer still isn't ready after those 30 seconds, or the phone isn't connected or can't reach
-it, nothing is offered to tap: the watch hands over to its own speech recognition by itself, and to
+it, nothing is offered to tap: the watch hands over to its own dictation by itself, and to
 the keyboard where the watch has none. What the microphone had kept for the computer is thrown away.
+The setting stays on **Computer**: the next dictation tries the computer again.
 
 <img src="guide/annotated/dictation-failed.png" width="340" alt="Dictation that didn't work">
 
@@ -636,7 +646,7 @@ microphone stopped*, or the error the phone reported):
 1. **What happened**. If some words had already come through, you get the check screen
    ([below](#checking-before-you-send)) with a *Stopped* note instead, and **More** to carry on.
 2. **Again** tries the computer once more.
-3. **Watch** uses the watch's own speech recognition instead.
+3. **Watch** uses the watch's dictation instead.
 
 #### Checking before you send
 
@@ -653,7 +663,8 @@ After **Stop and edit**, or when the speech can't be finished cleanly:
 
 <img src="guide/annotated/dictation-enroll.png" width="340" alt="Recording a voice sample">
 
-1. **Recording your voice for Voice match** (Settings → Voice match, the first tap): read the
+1. **Recording your voice for Voice match** (Settings → Voice match, the first tap; it needs the
+   computer's speech server, whatever Dictation is set to): read the
    passage aloud in your normal voice, about 15 seconds.
 2. **Cancel**: close without saving a sample (so does swiping the screen away).
 3. **Send** saves it. Voice match turns on by itself once the sample is saved.
@@ -666,29 +677,72 @@ These are the **Dictation** and **Conversation mode** sections of [Settings](#se
 
 <img src="guide/annotated/settings-3.png" width="340" alt="Dictation settings">
 
-1. **Pause before new sentence**: how long a pause ends a sentence (1, 2, 3 or 5 seconds; 2 to
+1. **Dictation**: where your words become text, **Watch** (to start with) or **Computer**. The row
+   names the one in use; a tap opens both ([below](#changing-a-setting)).
+2. **Pause before new sentence**: how long a pause ends a sentence (1, 2, 3 or 5 seconds; 2 to
    start with).
-2. **Send after a pause**: how many seconds of quiet send your message by themselves (off, or 5, 8,
+
+The rows from **Pause before new sentence** to **Match strictness** are for dictation on the computer.
+
+<img src="guide/annotated/settings-4.png" width="340" alt="Send after a pause and Voice match settings">
+
+1. **Send after a pause**: how many seconds of quiet send your message by themselves (off, or 5, 8,
    10, 15, 20 or 30 seconds; off to start with).
-
-<img src="guide/annotated/settings-4.png" width="340" alt="Voice match settings">
-
-1. **Voice match**: keeps only your voice, so people talking nearby aren't written down and don't
+2. **Voice match**: keeps only your voice, so people talking nearby aren't written down and don't
    hold off the pause timers. The first tap records a sample: read the text on screen aloud for
-   about 15 seconds. After that a tap turns it on or off, and a long press records again.
-2. **Match strictness**: how closely speech must match your voice to be kept. Tap for the next
-   step: Strict, Normal, Loose, Very loose. If it misses your words, go looser; if other voices
+   about 15 seconds. After that a tap opens **On** (only your voice) and **Off** (every voice), and a
+   long press records again. With no speech server installed on the computer, the tap says so
+   ([below](#when-it-isnt-installed)).
+3. **Match strictness**: how closely speech must match your voice to be kept: Strict, Normal,
+   Loose or Very loose. If it misses your words, go looser; if other voices
    get through, go stricter. A short first word ("Okay") that scores just under the bar is kept
    when what you say right after it clearly is you.
 
 <img src="guide/annotated/settings-5.png" width="340" alt="Conversation mode settings">
 
 1. **Use computer voice**: read replies with a natural voice generated on your computer
-   ([SETUP.md](SETUP.md#7-optional-a-natural-voice-from-your-computer)). On to start with. Off, the
-   watch's own voice reads, and the computer frees its voice model.
+   ([SETUP.md](SETUP.md#7-optional-a-natural-voice-from-your-computer)). On to start with. A tap opens
+   **On** (the computer reads replies) and **Off** (the watch voice reads, and the computer frees its
+   voice model). With no voice server installed on the computer, **On** says so and it stays off
+   ([below](#when-it-isnt-installed)).
 2. **Computer voice**: pick the voice, its speaking style, and the model ([below](#computer-voice)).
 
-Just below it, **Watch voice** steps through the watch's own voices.
+Just below it, **Watch voice** lists the watch's voices by number; picking one reads a line in it.
+
+#### Changing a setting
+
+<img src="guide/annotated/choice-dictation.png" width="340" alt="The answers of the Dictation setting"> <img src="guide/annotated/choice-send-after-a-pause.png" width="340" alt="The answers of Send after a pause">
+
+No setting changes when you tap its row. The row names what is in use, and a tap opens a screen with
+every answer, some with a line saying what it does. Here, **Dictation** and **Send after a pause**:
+
+1. **The answer in use**, in the theme's colour with a tick. Tap it to keep it.
+2. **Another answer**. Tap it to change the setting; the watch goes back to where you were. A longer
+   list scrolls.
+
+For **Dictation**, **Computer** first asks your computer whether the speech server is installed
+(*Checking…*). If it is, the watch starts it there and then, so your first dictation doesn't wait, and
+the row reads *Computer · starting…* until it is ready. **Watch** switches back at once.
+
+Every setting works this way, the Background workers rows on a chat's Model screen and **Connection**
+on the Bridge setup screen included. (**Voice match** records your voice on its first tap, and opens
+**On** and **Off** after that.)
+
+#### When it isn't installed
+
+<img src="guide/annotated/not-set-up-dictation.png" width="340" alt="The dictation speech server isn't installed">
+
+When the answer you pick needs something that isn't installed on your computer, the setting stays as
+it was and the watch says what is missing:
+
+1. **What is missing**: the dictation speech server (for **Dictation → Computer** and for **Voice
+   match**), or the computer voice server (for **Use computer voice → On**, and for **Computer
+   voice**).
+2. **Install guide** opens the install steps for it ([SETUP.md](SETUP.md)) in your phone's browser.
+3. **OK** goes back to Settings.
+
+This only shows in Settings. A dictation or a reply read aloud never stops for it: when the computer
+can't do it, the watch's dictation and the watch voice are used, with nothing to tap.
 
 ### Computer voice
 
@@ -708,7 +762,8 @@ voices: [SETUP.md](SETUP.md#7-optional-a-natural-voice-from-your-computer).
 
 Open **Settings** at the bottom of the home screen. It is split into sections: Display (with Theme),
 Dictation, Conversation mode, Notifications, Chats and projects, Background workers, Bridge and About.
-A row that has choices steps to the next one when you tap it.
+A row names what is in use; a tap opens its answers on a screen of their own
+([Changing a setting](#changing-a-setting)).
 
 ### Display
 
@@ -810,12 +865,12 @@ Claude still picks each worker's model and effort to fit the job, within these:
 
 <img src="guide/annotated/settings-9.png" width="340" alt="Settings: background workers">
 
-1. **At once**: tap for the next number (1, 2, 3, 4 or 6).
-2. **Strongest model**: tap to step through Haiku, Sonnet, Opus and Fable.
+1. **At once**: 1, 2, 3, 4 or 6 helpers.
+2. **Strongest model**: Haiku, Sonnet, Opus or Fable.
 
 <img src="guide/annotated/settings-10.png" width="340" alt="Settings: highest effort">
 
-1. **Highest effort**: tap to step through low, medium, high, xhigh and max.
+1. **Highest effort**: low, medium, high, xhigh or max.
 
 ### Bridge
 
@@ -871,8 +926,8 @@ updates by itself when the bridge has new figures; it asks for nothing on a time
    ([SETUP.md](SETUP.md#pair-the-watch-no-adb)). Before the watch is paired, this screen leaves by
    itself once the phone has sent the address, token and pin.
 3. **Connection**: *Through phone* (the phone makes the watch's requests, however it reaches the
-   computer) or *Watch Wi-Fi / LTE* (the watch reaches the computer itself). Tap **Done** below
-   when finished.
+   computer) or *Watch Wi-Fi / LTE* (the watch reaches the computer itself); a tap opens both. Tap
+   **Done** below when finished.
 
 If you pair with an adb command instead of the phone app
 ([SETUP.md](SETUP.md#pair-with-adb-instead)), the watch first asks **Pair?** with the address it
