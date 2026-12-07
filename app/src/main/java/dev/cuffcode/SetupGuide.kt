@@ -39,7 +39,7 @@ object SetupGuide {
         try {
             val link = Intent(Intent.ACTION_VIEW).addCategory(Intent.CATEGORY_BROWSABLE).setData(Uri.parse(url(what)))
             val sent = RemoteActivityHelper(context).startRemoteActivity(link)
-            sent.addListener({ done(try { sent.get(); true } catch (e: Exception) { false }) }, context.mainExecutor)
+            sent.addListener({ done(try { sent.get(); true } catch (e: Exception) { false }) }, androidx.core.content.ContextCompat.getMainExecutor(context))
         } catch (e: Exception) {
             done(false)
         }
