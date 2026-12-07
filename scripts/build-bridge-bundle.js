@@ -21,7 +21,7 @@ const { pack } = require('../bridge/tar.js');
 
 const ROOT = path.resolve(__dirname, '..');
 const DIRS = ['bridge', 'hooks', '.claude-plugin'];
-const FILES = ['VERSION', 'LICENSE', 'NOTICE', 'install.ps1', 'install.sh', 'uninstall.ps1', 'doctor.ps1', 'scripts/common.ps1'];
+const FILES = ['VERSION', 'LICENSE', 'NOTICE', 'install.ps1', 'install.sh', 'uninstall.ps1', 'doctor.ps1', 'scripts/common.ps1', 'scripts/prerequisites.json', 'scripts/verify-release.js'];
 // Left out of the folders above: tests, local tool folders and what a machine makes while running.
 const SKIP_DIRS = new Set(['__pycache__', '.venv', 'venv', 'models', 'node_modules']);
 const SKIP_FILE = /(\.test\.js|\.pyc|\.log)$|^\.gitignore$|^test_[^/]*\.py$|^test-[^/]*\.js$/;

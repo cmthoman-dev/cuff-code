@@ -8,8 +8,9 @@
     going to do, and then does it without stopping:
 
       1. Checks what is installed (Node.js 18+, Claude Code, git; Python 3.12 and WSL only matter for the
-         two speech options). Something missing: it gives the publisher's download page and stops. It
-         installs no prerequisite for you.
+         two speech options). Something missing: it offers to install it with the Windows Package Manager
+         (winget), at the exact version pinned in scripts\prerequisites.json and no other; say no, or have no
+         winget, and it gives the publisher's download page and stops. Nothing is installed unasked.
       2. Asks: who may reach the bridge (this computer only, or your home network), whether to add the
          Claude Code plugin, whether to start the bridge when you sign in, and whether to set up dictation
          and the natural computer voice.
@@ -40,6 +41,9 @@
     Set up dictation on this computer (Python 3.12 environment; several GB).
 .PARAMETER Tts
     Set up the natural computer voice in WSL (several GB). Its model weights have their own licence: docs\MODELS.md.
+.PARAMETER InstallMissing
+    Install what is missing (Node.js, Claude Code, git; Python 3.12 with -Dictation) with winget, at the pinned
+    versions, without asking. By using it you accept each package's own licence.
 .PARAMETER Port
     The bridge's port, saved in config.json if it has none yet (default 8477).
 .PARAMETER StateDir
@@ -68,6 +72,7 @@ param(
     [switch]$StartAtSignIn,
     [switch]$Dictation,
     [switch]$Tts,
+    [switch]$InstallMissing,
     [int]$Port = 0,
     [string]$StateDir = '',
     [string]$NodePath = '',
@@ -124,37 +129,56 @@ $effectivePort = 8477
 if (& $has 'CUFF_PORT') { $effectivePort = [int]$config.Data.CUFF_PORT } elseif ($Port -gt 0) { $effectivePort = $Port }
 if ($env:CUFF_PORT) { $effectivePort = [int]$env:CUFF_PORT }
 
-# ---- 1. what is installed (nothing is installed for you) --------------------------------------------------
-Write-Section 'Checking this computer'
-$lacking = New-Object System.Collections.ArrayList
-$node = Find-Node -Hint $NodePath -Config $config
-if (-not $node) { [void]$lacking.Add(@('Node.js 18 or later', $script:Links.Node)) }
-elseif ($node.Major -lt 18) { [void]$lacking.Add(@(('Node.js 18 or later (found ' + $node.Version + ')'), $script:Links.Node)) }
-else { Write-Done ('Node.js ' + $node.Version) }
-
+# ---- 1. what is installed ----------------------------------------------------------------------------------
+$pins = Get-Prerequisites -Root $root
+$winget = Get-WingetCommand
 $claudeBin = if ($env:CUFF_CLAUDE_BIN) { $env:CUFF_CLAUDE_BIN } elseif (& $has 'CUFF_CLAUDE_BIN') { [string]$config.Data.CUFF_CLAUDE_BIN } else { 'claude' }
-$claude = Get-Command $claudeBin -ErrorAction SilentlyContinue | Select-Object -First 1
-if (-not $claude) { [void]$lacking.Add(@('Claude Code (then sign in with: claude auth login)', $script:Links.Claude)) }
-else { Write-Done ('Claude Code ' + (((& $claude.Source --version 2>$null) -join ' ').Trim() -replace '\s*\(Claude Code\)$', '')) }
+$node = $null; $claude = $null; $git = $null; $python = $null
+# Looks for each of them and returns the keys of what is missing ('node', 'claude', 'git').
+function Find-Required {
+    $missing = New-Object System.Collections.ArrayList
+    $script:node = Find-Node -Hint $NodePath -Config $config
+    if (-not $script:node -or $script:node.Major -lt 18) { [void]$missing.Add('node') }
+    $script:claude = Get-Command $claudeBin -ErrorAction SilentlyContinue | Select-Object -First 1
+    if (-not $script:claude) { [void]$missing.Add('claude') }
+    $script:git = Get-Command git -ErrorAction SilentlyContinue | Select-Object -First 1
+    if (-not $script:git) { [void]$missing.Add('git') }
+    return $missing
+}
+$need = @{
+    node   = @('Node.js 18 or later', $script:Links.Node)
+    claude = @('Claude Code (then sign in with: claude auth login)', $script:Links.Claude)
+    git    = @('git', $script:Links.Git)
+    python = @('Python 3.12 (for dictation)', $script:Links.Python)
+}
+function Write-Lacking([string[]]$Keys) {
+    Write-Host ''
+    Write-Problem 'Missing, and not installed for you. Get each from its publisher, then run setup again:'
+    foreach ($k in $Keys) { Write-Host ('       ' + $need[$k][0] + ': ' + $need[$k][1]) }
+}
+# What winget can install of [Keys]: all of them, or nothing (half a set of prerequisites helps nobody).
+function Get-Installable([string[]]$Keys) {
+    if (-not $winget) { return @() }
+    foreach ($k in $Keys) { if (-not $pins.ContainsKey($k)) { return @() } }
+    return @($Keys)
+}
+function Format-Pins([string[]]$Keys) { return (($Keys | ForEach-Object { $pins[$_].Name + ' ' + $pins[$_].Version }) -join ', ') }
 
-$git = Get-Command git -ErrorAction SilentlyContinue | Select-Object -First 1
-if (-not $git) { [void]$lacking.Add(@('git', $script:Links.Git)) } else { Write-Done ('Git ' + (((& $git.Source --version 2>$null) -join ' ').Trim() -replace '^git version\s*', '')) }
+Write-Section 'Checking this computer'
+$lacking = @(Find-Required)
+if ($node -and $node.Major -ge 18) { Write-Done ('Node.js ' + $node.Version) } elseif ($node) { Write-Note ('Node.js ' + $node.Version + ' is too old: 18 or later is needed.') } else { Write-Note 'Node.js: not found.' }
+if ($claude) { Write-Done ('Claude Code ' + (((& $claude.Source --version 2>$null) -join ' ').Trim() -replace '\s*\(Claude Code\)$', '')) } else { Write-Note 'Claude Code: not found.' }
+if ($git) { Write-Done ('Git ' + (((& $git.Source --version 2>$null) -join ' ').Trim() -replace '^git version\s*', '')) } else { Write-Note 'Git: not found.' }
 
 # The two speech options: looked for always in a guided run (the question says when one is unavailable),
 # and required when the option was given.
-$python = $null
+$pythonInstallable = $false
 if ($guided -or $Dictation) {
-    $py = Get-Command py -ErrorAction SilentlyContinue | Select-Object -First 1
-    if ($py) {
-        $found = (& $py.Source -3.12 -c 'import sys; print(sys.executable)' 2>$null) -join ''
-        if ($LASTEXITCODE -eq 0 -and $found -and (Test-Path -LiteralPath $found)) { $python = $found }
-    }
-    if (-not $python) {
-        $pc = Get-Command python -ErrorAction SilentlyContinue | Select-Object -First 1
-        if ($pc -and (((& $pc.Source --version 2>$null) -join '') -match '^Python 3\.12\.')) { $python = $pc.Source }
-    }
+    $python = Find-Python312
+    $pythonInstallable = (-not $python) -and (@(Get-Installable @('python')).Count -eq 1)
     if ($python) { Write-Done 'Python 3.12 (for dictation)' }
-    elseif ($Dictation) { [void]$lacking.Add(@('Python 3.12 (for -Dictation)', $script:Links.Python)) }
+    elseif ($Dictation) { $lacking += 'python' }
+    elseif ($pythonInstallable) { Write-Note ('Python 3.12 not found: setup can install ' + $pins['python'].Version + ' if you choose dictation.') }
     else { Write-Note ('Python 3.12 not found: dictation cannot be set up until it is installed (' + $script:Links.Python + ').') }
 }
 $wslOk = $false
@@ -162,16 +186,28 @@ if ($guided -or $Tts) {
     $wsl = Get-Command wsl.exe -ErrorAction SilentlyContinue | Select-Object -First 1
     if ($wsl) { & $wsl.Source --status *> $null; $wslOk = ($LASTEXITCODE -eq 0) }
     if ($wslOk) { Write-Done 'WSL 2 (for the computer voice)' }
-    elseif ($Tts) { [void]$lacking.Add(@('WSL 2 (for -Tts)', $script:Links.Wsl)) }
+    elseif ($Tts) {
+        Write-Host ''
+        Write-Problem ('WSL 2 is needed for -Tts and is not installed. It is a Windows feature (it needs an administrator and a restart), so setup does not install it: ' + $script:Links.Wsl)
+        exit 1
+    }
     else { Write-Note ('WSL 2 not found: the computer voice cannot be set up until it is installed (' + $script:Links.Wsl + ').') }
     if (-not (Test-DistroName $DistroName)) { Write-Problem ('The WSL distro name "' + $DistroName + '" may only hold letters, digits, . _ and -.'); exit 1 }
 }
+
+# What is missing and must be there: installed only when asked for (the question below, or -InstallMissing).
+$toInstall = @()
 if ($lacking.Count -gt 0) {
-    Write-Host ''
-    Write-Problem 'Missing, and not installed for you. Get each from its publisher, then run setup again:'
-    foreach ($m in $lacking) { Write-Host ('       ' + $m[0] + ': ' + $m[1]) }
-    exit 1
+    $can = @(Get-Installable $lacking)
+    if ($can.Count -eq 0 -or $whatIf -or ($Yes -and -not $InstallMissing) -or (-not $guided -and -not $InstallMissing)) {
+        Write-Lacking $lacking
+        if ($can.Count -gt 0) { Write-Host ('       Or let setup install them (' + (Format-Pins $can) + ', with winget): run it with no options and say yes, or add -InstallMissing.') }
+        exit 1
+    }
+    if ($InstallMissing) { $toInstall = $can }
 }
+
+$notes = New-Object System.Collections.ArrayList
 
 # ---- 2. the questions, all of them, before anything changes ---------------------------------------------------
 $hostSet = if (& $has 'CUFF_HOST') { [string]$config.Data.CUFF_HOST } else { '' }
@@ -179,7 +215,7 @@ $hostIsLocal = $hostSet -match '^(127\.|localhost$|::1$)'
 $wantHost = ''          # what to save as CUFF_HOST when config.json has none
 $lanChosen = [bool]$Lan
 $pluginName = Get-PluginName -Root $root
-$pluginHave = if ($guided -or $Plugin) { Get-InstalledPlugin -Claude $claude.Source } else { '' }
+$pluginHave = if (($guided -or $Plugin) -and $claude) { Get-InstalledPlugin -Claude $claude.Source } else { '' }
 $taskHave = [bool](Get-ScheduledTask -TaskName 'Cuff Code bridge' -ErrorAction SilentlyContinue)
 $doPlugin = [bool]$Plugin
 $doTask = [bool]$StartAtSignIn
@@ -188,6 +224,12 @@ $doTts = [bool]$Tts
 
 if ($guided) {
     Write-Section 'A few questions. Nothing changes until you have seen the plan.'
+    if ($lacking.Count -gt 0) {
+        $can = @(Get-Installable $lacking)
+        $ask = 'Not installed: ' + (($lacking | ForEach-Object { $pins[$_].Name }) -join ', ') + '. Install ' + (Format-Pins $can) + ' now? They come from the Windows Package Manager catalogue (winget), those exact versions, each download checked against the catalogue. Windows may ask for administrator approval for some. By saying yes you accept each one''s own licence.'
+        if (Read-YesNo -Question $ask -Default $true) { $toInstall = $can }
+        else { Write-Lacking $lacking; exit 1 }
+    }
     if ($hostSet) {
         $lanChosen = -not $hostIsLocal
         Write-Host ('  Network: config.json already sets where the bridge listens (' + $hostSet + '). Left as you have it.')
@@ -207,10 +249,39 @@ if ($guided) {
     if ($taskHave) { Write-Host '  Sign-in: the logon task "Cuff Code bridge" already exists.' }
     else { $doTask = Read-YesNo -Question 'Start the bridge when you sign in to Windows, whether or not Claude is open?' -Default $false }
     if ($python) { $doDictation = Read-YesNo -Question 'Set up dictation on this computer? About 4 GB and several minutes; it runs on the processor.' -Default $false }
+    elseif ($pythonInstallable) {
+        $doDictation = Read-YesNo -Question ('Set up dictation on this computer? About 4 GB and several minutes; it runs on the processor. It needs Python 3.12, which is not installed: saying yes also installs Python ' + $pins['python'].Version + ' (winget, that exact version; you accept its licence).') -Default $false
+        if ($doDictation) { $toInstall += 'python' }
+    }
     if ($wslOk) { $doTts = Read-YesNo -Question 'Set up the natural computer voice (in WSL)? About 20 GB. Its model licence allows research and noncommercial use, and commercial use under a revenue limit: docs\MODELS.md.' -Default $false }
 } else {
     if ($Lan) { if (-not $hostSet) { $wantHost = '0.0.0.0' } }
     elseif ($hostSet) { $lanChosen = -not $hostIsLocal }
+}
+
+# ---- the missing ones, now that every question is answered ---------------------------------------------------
+if ($toInstall.Count -gt 0) {
+    Write-Section 'Installing what is missing'
+    foreach ($k in $toInstall) {
+        $pin = $pins[$k]
+        Write-Host ('  ' + $pin.Name + ' ' + $pin.Version + ' ...')
+        $wingetArgs = Get-WingetArguments -Pin $pin
+        & $winget @wingetArgs | Out-Null
+        if ($LASTEXITCODE -ne 0) {
+            Write-Problem ($pin.Name + ' could not be installed (winget ended with ' + $LASTEXITCODE + '). Nothing else was changed. Install it from ' + $need[$k][1] + ', or run: winget ' + ($wingetArgs -join ' '))
+            exit 1
+        }
+        Write-Host '        installed'
+    }
+    Update-ProcessPath
+    $still = @(Find-Required)
+    if ($toInstall -contains 'python') { $python = Find-Python312; if (-not $python) { $still += 'python' } }
+    if ($still.Count -gt 0) {
+        Write-Host ''
+        Write-Problem ('Installed, but this window does not see it yet: ' + (($still | ForEach-Object { $need[$_][0] }) -join '; ') + '. Open a new PowerShell window and run setup again; it carries on from here.')
+        exit 1
+    }
+    if ($toInstall -contains 'claude') { [void]$notes.Add('Claude Code was just installed: sign in with  claude auth login  before you pair, or the watch will have nothing to talk to.') }
 }
 
 # ---- 3. the plan ---------------------------------------------------------------------------------------------
@@ -218,7 +289,6 @@ if ($guided) {
 $plan = New-Object System.Collections.ArrayList
 $already = New-Object System.Collections.ArrayList
 $forYou = New-Object System.Collections.ArrayList
-$notes = New-Object System.Collections.ArrayList
 function Add-Step([string]$Name, [string]$Detail, [scriptblock]$Do) { [void]$plan.Add([pscustomobject]@{ Name = $Name; Detail = $Detail; Do = $Do }) }
 
 # The bridge folder, private to you.
@@ -253,7 +323,7 @@ if ($Lan -and $hostSet) {
 }
 if ($missing.Count -gt 0) {
     $lines = ($missing.Keys | ForEach-Object { $_ + ' = ' + $missing[$_] }) -join ', '
-    $detail = $config.File + ': ' + $lines + '. Nothing already in it is changed.'
+    $detail = $lines + $(if ($whatIf) { ' (' + $config.File + ')' } else { '' }) + '. Nothing already in config.json is changed.'
     if ($missing.Contains('CUFF_HOST')) { $detail += ' The bridge then answers your home network over https only; anyone there with the token could use it, so keep the token private.' }
     Add-Step 'Save settings in config.json' $detail {
         Add-MissingSettings -Config (Read-ConfigFile -StateDir $state) -Missing $missing
@@ -272,7 +342,7 @@ if ($lanChosen -and -not ($Lan -and $hostIsLocal)) {
         $full = $(if ($existing.Count -gt 0) { 'Remove-NetFirewallRule -DisplayName ''' + $spec.DisplayName + '''; ' } else { '' }) + $cmd
         $elevate = -not ($Yes -or $NoElevate)
         $how = if (Test-IsAdmin) { '' } elseif ($elevate) { ' Windows will ask for administrator approval once, for this command only.' } else { ' It needs an administrator PowerShell: the command is printed at the end for you to run.' }
-        Add-Step 'Add the firewall rule for your phone' ('Inbound, TCP port ' + $effectivePort + ', Private networks only, from your own subnet only, for this Node.js only.' + $how + "`n> " + $cmd) {
+        Add-Step 'Add the firewall rule for your phone' ('Inbound, TCP port ' + $effectivePort + ', Private networks only, from your own subnet only, for this Node.js only.' + $how + $(if ($whatIf) { "`n> " + $cmd } else { '' })) {
             if (Test-IsAdmin) {
                 foreach ($e in $existing) { Remove-NetFirewallRule -Name $e.Rule.Name }
                 $splat = @{}
@@ -355,7 +425,7 @@ if ($doPlugin) {
     if ($pluginHave) {
         [void]$already.Add('The Claude Code plugin (' + $pluginHave + ') is installed')
     } else {
-        Add-Step 'Add the Claude Code plugin' ('claude plugin marketplace add cmthoman-dev/cuff-code, then claude plugin install ' + $pluginName + '@cuff-code. Sessions that are already open pick it up when they start again.') {
+        Add-Step 'Add the Claude Code plugin' ($pluginName + ', from this project''s marketplace on GitHub. Sessions that are already open pick it up when they start again.') {
             $listed = ((& $claude.Source plugin marketplace list 2>$null) -join "`n") -match '(?m)^\s*\W*\s*cuff-code\s*$'
             if (-not $listed) {
                 $out = & $claude.Source plugin marketplace add cmthoman-dev/cuff-code 2>&1
