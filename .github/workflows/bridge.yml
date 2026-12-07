@@ -55,6 +55,7 @@ jobs:
       - run: node --check scripts/verify-release.js
       - run: node --check scripts/release-notes.js
       - run: node --check scripts/release-dry-run.js
+      - run: node --check scripts/bench.js
       # One version for the whole product: VERSION (which the apps and the bridge read) and the plugin's version are
       # the same number. main bumps it once per release, not per pull request: the plugin's users get changes only
       # when a release is published (the marketplace follows the release branch, publish.yml), and the Release
