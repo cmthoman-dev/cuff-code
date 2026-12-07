@@ -344,10 +344,22 @@ jobs:
             echo "Pre-release $TAG published: release candidate $CANDIDATE of $BASE_TAG, to test. Only those who ask for pre-releases get it: node bridge/bridge.js --update --pre, and the plugin cuff-code-pre." >> "$GITHUB_STEP_SUMMARY"
             # The plugin's pre-release entry (cuff-code-pre in .claude-plugin/marketplace.json) follows the prerelease
             # branch: moved here, because a release this workflow publishes starts no other workflow. Forward only.
-            if git push "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" "$GITHUB_SHA:refs/heads/prerelease"; then
-              echo "The prerelease branch is at $TAG." >> "$GITHUB_STEP_SUMMARY"
+            # This job's checkout holds the tagged commit alone. git refuses a push it cannot see is a fast-forward
+            # ("fetch first"), so the second candidate never moved the branch: get the branch and the history between
+            # first, and tell "not a descendant" (left where it is) from a push that failed (the job fails).
+            remote="https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git"
+            if git ls-remote --exit-code --heads "$remote" prerelease > /dev/null; then
+              git fetch --no-tags --unshallow "$remote" || git fetch --no-tags "$remote"
+              git fetch --no-tags "$remote" "+refs/heads/prerelease:refs/remotes/origin/prerelease"
+              if git merge-base --is-ancestor refs/remotes/origin/prerelease "$GITHUB_SHA"; then
+                git push "$remote" "$GITHUB_SHA:refs/heads/prerelease"
+                echo "The prerelease branch is at $TAG." >> "$GITHUB_STEP_SUMMARY"
+              else
+                echo "::warning::The prerelease branch was not moved to $TAG (it does not descend from where the branch is): the plugin cuff-code-pre stays where it was."
+              fi
             else
-              echo "::warning::The prerelease branch was not moved to $TAG (it does not descend from where the branch is): the plugin cuff-code-pre stays where it was."
+              git push "$remote" "$GITHUB_SHA:refs/heads/prerelease"
+              echo "The prerelease branch is at $TAG (new)." >> "$GITHUB_STEP_SUMMARY"
             fi
           else
             echo "Draft release $TAG created. Read it, then publish it on GitHub: publishing moves the release branch, which the plugin follows (publish.yml)." >> "$GITHUB_STEP_SUMMARY"
