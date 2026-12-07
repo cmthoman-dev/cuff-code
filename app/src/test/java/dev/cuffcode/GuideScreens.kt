@@ -579,6 +579,10 @@ class GuideScreens {
     @Test fun choiceDictation() = shot("choice-dictation", Screen.Home, Screen.Display,
         Screen.Choice("Dictation", listOf("Watch" to "No setup needed", "Computer" to "Your speech server"), 0) { null }, ready = "Computer")
 
+    /** A setting with more answers opens the same kind of screen (here: Send after a pause, off). */
+    @Test fun choiceAutoSend() = shot("choice-send-after-a-pause", Screen.Home, Screen.Display,
+        Screen.Choice("Send after a pause", VOICE_AUTO_SENDS.map { (if (it > 0) "$it seconds" else "Off") to "" }, 0) { null }, ready = "5 seconds")
+
     @Test fun notSetUpDictation() = shot("not-set-up-dictation", Screen.Home, Screen.NotSetUp(Missing.DICTATION), ready = "dictation speech server")
     @Test fun notSetUpVoice() = shot("not-set-up-voice", Screen.Home, Screen.NotSetUp(Missing.VOICE), ready = "computer voice server")
     @Test fun notSetUpVoiceMatch() = shot("not-set-up-voice-match", Screen.Home, Screen.NotSetUp(Missing.VOICE_MATCH), ready = "dictation speech server")

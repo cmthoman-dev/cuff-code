@@ -678,7 +678,7 @@ These are the **Dictation** and **Conversation mode** sections of [Settings](#se
 <img src="guide/annotated/settings-3.png" width="340" alt="Dictation settings">
 
 1. **Dictation**: where your words become text, **Watch** (to start with) or **Computer**. The row
-   names the one in use; a tap opens both ([below](#a-setting-with-two-answers)).
+   names the one in use; a tap opens both ([below](#changing-a-setting)).
 2. **Pause before new sentence**: how long a pause ends a sentence (1, 2, 3 or 5 seconds; 2 to
    start with).
 
@@ -693,8 +693,8 @@ The rows from **Pause before new sentence** to **Match strictness** are for dict
    about 15 seconds. After that a tap opens **On** (only your voice) and **Off** (every voice), and a
    long press records again. With no speech server installed on the computer, the tap says so
    ([below](#when-it-isnt-installed)).
-3. **Match strictness**: how closely speech must match your voice to be kept. Tap for the next
-   step: Strict, Normal, Loose, Very loose. If it misses your words, go looser; if other voices
+3. **Match strictness**: how closely speech must match your voice to be kept: Strict, Normal,
+   Loose or Very loose. If it misses your words, go looser; if other voices
    get through, go stricter. A short first word ("Okay") that scores just under the bar is kept
    when what you say right after it clearly is you.
 
@@ -707,25 +707,26 @@ The rows from **Pause before new sentence** to **Match strictness** are for dict
    ([below](#when-it-isnt-installed)).
 2. **Computer voice**: pick the voice, its speaking style, and the model ([below](#computer-voice)).
 
-Just below it, **Watch voice** steps through the watch's voices.
+Just below it, **Watch voice** lists the watch's voices by number; picking one reads a line in it.
 
-#### A setting with two answers
+#### Changing a setting
 
-<img src="guide/annotated/choice-dictation.png" width="340" alt="The two answers of the Dictation setting">
+<img src="guide/annotated/choice-dictation.png" width="340" alt="The answers of the Dictation setting"> <img src="guide/annotated/choice-send-after-a-pause.png" width="340" alt="The answers of Send after a pause">
 
-A setting that is on or off, or one of two things, does not flip when you tap its row: it opens a
-screen with both answers, each with a line saying what it does. Here, **Dictation**:
+No setting changes when you tap its row. The row names what is in use, and a tap opens a screen with
+every answer, some with a line saying what it does. Here, **Dictation** and **Send after a pause**:
 
 1. **The answer in use**, in the theme's colour with a tick. Tap it to keep it.
-2. **The other answer**. Tap it to change the setting; the watch goes back to Settings.
+2. **Another answer**. Tap it to change the setting; the watch goes back to where you were. A longer
+   list scrolls.
 
 For **Dictation**, **Computer** first asks your computer whether the speech server is installed
 (*Checking…*). If it is, the watch starts it there and then, so your first dictation doesn't wait, and
 the row reads *Computer · starting…* until it is ready. **Watch** switches back at once.
 
-The same kind of screen opens for **Weekly usage ring**, **Context ring**, **Voice match** (once your
-voice is recorded), **Use computer voice**, **Reply notifications**, **Push new replies** and **Haiku
-relay fallback**.
+Every setting works this way, the Background workers rows on a chat's Model screen and **Connection**
+on the Bridge setup screen included. (**Voice match** records your voice on its first tap, and opens
+**On** and **Off** after that.)
 
 #### When it isn't installed
 
@@ -761,17 +762,16 @@ voices: [SETUP.md](SETUP.md#7-optional-a-natural-voice-from-your-computer).
 
 Open **Settings** at the bottom of the home screen. It is split into sections: Display (with Theme),
 Dictation, Conversation mode, Notifications, Chats and projects, Background workers, Bridge and About.
-A setting that is on or off, or one of two things, opens a screen with both answers
-([A setting with two answers](#a-setting-with-two-answers)); a row with more choices steps to the next
-one when you tap it.
+A row names what is in use; a tap opens its answers on a screen of their own
+([Changing a setting](#changing-a-setting)).
 
 ### Display
 
 <img src="guide/annotated/settings-1.png" width="340" alt="Settings: Display">
 
 1. **Theme**: the colour scheme, named in the row ([Theme](#theme)).
-2. **Weekly usage ring**: on or off, in the app and on the tile. A tap opens **On** and **Off**.
-3. **Context ring**: on or off, in chats. A tap opens **On** and **Off**.
+2. **Weekly usage ring**: on or off, in the app and on the tile.
+3. **Context ring**: on or off, in chats.
 
 <img src="guide/annotated/settings-2.png" width="340" alt="Settings: text width and ring updates">
 
@@ -865,12 +865,12 @@ Claude still picks each worker's model and effort to fit the job, within these:
 
 <img src="guide/annotated/settings-9.png" width="340" alt="Settings: background workers">
 
-1. **At once**: tap for the next number (1, 2, 3, 4 or 6).
-2. **Strongest model**: tap to step through Haiku, Sonnet, Opus and Fable.
+1. **At once**: 1, 2, 3, 4 or 6 helpers.
+2. **Strongest model**: Haiku, Sonnet, Opus or Fable.
 
 <img src="guide/annotated/settings-10.png" width="340" alt="Settings: highest effort">
 
-1. **Highest effort**: tap to step through low, medium, high, xhigh and max.
+1. **Highest effort**: low, medium, high, xhigh or max.
 
 ### Bridge
 
@@ -926,8 +926,8 @@ updates by itself when the bridge has new figures; it asks for nothing on a time
    ([SETUP.md](SETUP.md#pair-the-watch-no-adb)). Before the watch is paired, this screen leaves by
    itself once the phone has sent the address, token and pin.
 3. **Connection**: *Through phone* (the phone makes the watch's requests, however it reaches the
-   computer) or *Watch Wi-Fi / LTE* (the watch reaches the computer itself). Tap **Done** below
-   when finished.
+   computer) or *Watch Wi-Fi / LTE* (the watch reaches the computer itself); a tap opens both. Tap
+   **Done** below when finished.
 
 If you pair with an adb command instead of the phone app
 ([SETUP.md](SETUP.md#pair-with-adb-instead)), the watch first asks **Pair?** with the address it

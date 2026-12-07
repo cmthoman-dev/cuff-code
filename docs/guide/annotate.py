@@ -70,6 +70,7 @@ CALLOUTS = {
     "settings-11": [(240, 290), (240, 400)],
     # A setting with two answers, and what it says when the answer picked is not installed on the computer.
     "choice-dictation": [(240, 238), (240, 350)],
+    "choice-send-after-a-pause": [(240, 238), (240, 350)],
     "not-set-up-dictation": [(240, 182), (192, 283), (337, 283)],
     "themes": [(240, 172), (240, 282), (240, 392)],
     # The list scrolled to its end: Rose and Mono are the fifth and sixth, so the numbers go on from there.
