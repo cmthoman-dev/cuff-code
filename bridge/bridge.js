@@ -69,7 +69,8 @@ for (const k of Object.keys(process.env)) {
 // CUFF_STATE_DIR moves all of the bridge's own files (default ~/.cuffcode), e.g. to try a
 // second bridge without touching the first one's state.
 const STATE_DIR = process.env.CUFF_STATE_DIR || path.join(os.homedir(), '.cuffcode');
-try { fs.mkdirSync(STATE_DIR, { recursive: true }); } catch {}
+// Private from the moment it is made: it holds the token (private-dir.js). start.js usually made it already.
+try { require('./private-dir.js').makePrivateDir(STATE_DIR, { log: (m) => console.error(m) }); } catch {}
 try {
   const saved = JSON.parse(fs.readFileSync(path.join(STATE_DIR, 'config.json'), 'utf8').replace(/^﻿/, ''));
   for (const [k, v] of Object.entries(saved)) if (/^CUFF_[A-Z_]+$/.test(k) && process.env[k] === undefined) process.env[k] = String(v);

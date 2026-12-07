@@ -9,10 +9,13 @@ package dev.cuffcode
  * a checkout ahead of this app is the developer's own version, which no release has yet.
  */
 object VersionNotice {
-    /** `major.minor.patch` as numbers, or null. */
+    /**
+     * `major.minor.patch` as numbers, or null. A release candidate's app is named for its candidate
+     * ("2.1.0-rc.3") and counts as the version it is a candidate for, which is what its bridge reports.
+     */
     fun parse(text: String?): List<Int>? {
-        val m = Regex("""(\d+)\.(\d+)\.(\d+)""").matchEntire(text.orEmpty().trim().removePrefix("v")) ?: return null
-        return m.groupValues.drop(1).map { it.toIntOrNull() ?: return null }
+        val m = Regex("""(\d+)\.(\d+)\.(\d+)(?:-rc\.\d+)?""").matchEntire(text.orEmpty().trim().removePrefix("v")) ?: return null
+        return m.groupValues.drop(1).take(3).map { it.toIntOrNull() ?: return null }
     }
 
     /**

@@ -13,12 +13,15 @@ class VersionNoticeTest {
         assertEquals(listOf(2, 1, 0), VersionNotice.parse(" v2.1.0\n"))
         assertNull(VersionNotice.parse("2.1"))
         assertNull(VersionNotice.parse("2.1.0-debug"))
+        assertEquals(listOf(2, 1, 0), VersionNotice.parse("2.1.0-rc.3"))
+        assertNull(VersionNotice.parse("2.1.0-rc"))
         assertNull(VersionNotice.parse(""))
         assertNull(VersionNotice.parse(null))
     }
 
     @Test fun sayingNothingWhenTheVersionsMatch() {
         assertNull(VersionNotice.mismatch("2.1.0", "2.1.0"))
+        assertNull(VersionNotice.mismatch("2.1.0-rc.3", "2.1.0"))
     }
 
     @Test fun sayingNothingForALocalBuildWhoseVersionIsNotOne() {

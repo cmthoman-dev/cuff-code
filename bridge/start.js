@@ -85,7 +85,8 @@ async function start() {
   if (await listening()) { console.log('The bridge is already running on port ' + port + '.'); return; }
   const node = config.node || process.execPath;
   if (!fs.existsSync(node)) { console.log('Node.js not found at "' + node + '": fix "node" in ' + path.join(state, 'config.json') + '.'); return; }
-  fs.mkdirSync(state, { recursive: true });
+  // Private from the moment it is made: the bridge writes its token there (private-dir.js).
+  require('./private-dir.js').makePrivateDir(state, { log: (m) => console.log(m) });
   const log = path.join(state, 'bridge.log');
   const out = fs.openSync(log, 'w');
   const err = fs.openSync(path.join(state, 'bridge.err.log'), 'w');

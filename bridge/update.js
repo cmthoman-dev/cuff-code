@@ -562,6 +562,34 @@ function trustedKeys(env, api, bridgeDir) {
 
 // `pqMode`: 'check', 'unavailable' or 'broken' (release-keys.js, pqMode); the default asks the running Node. The tests
 // say `pq: false` to stand in for a Node before 24.6.0, and pqMode 'broken' for one whose ML-DSA does not start.
+// A packaged Windows app (one installed from the Store or an MSIX, the Claude desktop app among them) does not write
+// to the real %LOCALAPPDATA%: Windows keeps what it and the programs it starts write there in the app's own folder
+// (Packages\<app>\LocalCache\Local), where no other program finds it. An install made from such a window would be
+// one only that app can see. So, before anything is installed in the default folder: write one small file there
+// and look whether it turned up in a package's folder instead. Returns that folder, or '' when the write was real.
+function redirectedTo(root, env = process.env, { platform = process.platform, write = (f) => fs.writeFileSync(f, '') } = {}) {
+  if (platform !== 'win32' || !env.LOCALAPPDATA) return '';
+  const rel = path.relative(env.LOCALAPPDATA, root);
+  if (!rel || rel.startsWith('..') || path.isAbsolute(rel)) return '';
+  const packages = path.join(env.LOCALAPPDATA, 'Packages');
+  const name = '.write-test-' + require('crypto').randomBytes(6).toString('hex');
+  const made = !fs.existsSync(root);
+  let found = '';
+  try {
+    fs.mkdirSync(root, { recursive: true });
+    write(path.join(root, name));
+    let apps = [];
+    try { apps = fs.readdirSync(packages); } catch {}
+    for (const app of apps) {
+      const copy = path.join(packages, app, 'LocalCache', 'Local', rel);
+      if (fs.existsSync(path.join(copy, name))) { found = copy; break; }
+    }
+  } catch { /* cannot tell: the install itself says what is wrong */ }
+  for (const dir of [found, root]) { if (dir) try { fs.rmSync(path.join(dir, name), { force: true }); } catch {} }
+  for (const dir of [found, made ? root : '']) { if (dir) try { fs.rmdirSync(dir); } catch {} } // only if empty
+  return found;
+}
+
 async function main(argv, { env = process.env, log = (m) => console.log(m), bridgeDir = __dirname, pq, pqMode } = {}) {
   let release = () => {};
   try {
@@ -577,6 +605,10 @@ async function main(argv, { env = process.env, log = (m) => console.log(m), brid
       return 0;
     }
     const root = rootFor(opts, env, bridgeDir);
+    if (!opts.root && !opts.check) {
+      const copy = redirectedTo(root, env);
+      if (copy) fail('This window belongs to a packaged Windows app, so Windows would put the install in that app\'s own folder (' + copy + ') and not in ' + root + ', where nothing else would find it.\nRun the same command from an ordinary PowerShell window (Start menu, PowerShell), not from inside the app.');
+    }
     const api = (env.CUFF_UPDATE_API || DEFAULT_API).replace(/\/+$/, '');
     const trust = trustedKeys(env, api, bridgeDir);
     const ctx = { root, api, token: env.GITHUB_TOKEN || env.GH_TOKEN || '', log, env, keys: trust.keys, keyFile: trust.file, pqMode: mode, source: checkout };
@@ -594,6 +626,6 @@ async function main(argv, { env = process.env, log = (m) => console.log(m), brid
   } finally { release(); }
 }
 
-module.exports = { main, sumFor, parseArgs, rootFor, get, trustedKeys, prune, healthy, runningVersion, moveSpeechSetup };
+module.exports = { main, redirectedTo, sumFor, parseArgs, rootFor, get, trustedKeys, prune, healthy, runningVersion, moveSpeechSetup };
 
 if (require.main === module) main(process.argv.slice(2)).then((code) => { process.exitCode = code; });

@@ -129,6 +129,8 @@ node bridge\bridge.js --update                 # the newest published release
 node bridge\bridge.js --check-update          # what is installed and what is newest; changes nothing
 node bridge\bridge.js --update --version 2.1.0   # one particular release, an older one too
 node bridge\bridge.js --update --pre          # the newest release or pre-release (a release candidate, 2.2.0-rc.1)
+# Run these from an ordinary PowerShell window. From a terminal inside a packaged app (the Claude desktop app is
+# one) Windows would keep the install in that app's own folder; the update notices and stops before installing.
 node bridge\bridge.js --rollback              # back to the version before the last update
 ```
 
