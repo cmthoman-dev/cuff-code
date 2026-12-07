@@ -40,11 +40,14 @@ const tlsCert = require('./tls-cert.js');
 const pictureRules = require('./pictures.js');
 const { validEmail, noteText, noteId, cutSummary, installCrashGuard, inside } = require('./safe.js');
 const answerTools = require('./answers.js');
-const { bridgeVersion, isGitCheckout } = require('./version.js');
+const { bridgeVersion, bridgeCandidate, isGitCheckout } = require('./version.js');
 const { speechHome, releaseRootOf } = require('./releases.js');
 
 // The version of Cuff Code this bridge belongs to (the VERSION file; the apps' and the plugin's are the same number).
 const BRIDGE_VERSION = bridgeVersion(__dirname);
+// "rc.3" when this copy is a release candidate's bundle, else ''. The version stays the one it is a candidate
+// for, which is what the apps compare with their own.
+const BRIDGE_CANDIDATE = bridgeCandidate(__dirname);
 // How this copy is updated: 'git' (a checkout, the developer setup: git pull) or 'release' (a release's bundle,
 // installed and updated with bridge.js --update). The phone app words its version notice by it.
 const BRIDGE_CHANNEL = isGitCheckout(path.dirname(__dirname)) ? 'git' : 'release';
@@ -4631,7 +4634,7 @@ function checkIds(project, session) {
 // compare that version with their own and say so when they differ, in words that fit the channel.
 // Constants, so they add nothing to the time of a request.
 function settingsReply() {
-  return { ...bridgeSettings, version: BRIDGE_VERSION, channel: BRIDGE_CHANNEL };
+  return { ...bridgeSettings, version: BRIDGE_VERSION, candidate: BRIDGE_CANDIDATE, channel: BRIDGE_CHANNEL };
 }
 
 async function route(req) {
@@ -5087,7 +5090,7 @@ async function setupState() {
   const ips = [];
   for (const list of Object.values(os.networkInterfaces())) for (const n of list || []) if (n.family === 'IPv4' && !n.internal) ips.push(n.address);
   return {
-    version: BRIDGE_VERSION, host: HOST, port: PORT, ips, platform: process.platform, node: process.version,
+    version: BRIDGE_VERSION, candidate: BRIDGE_CANDIDATE, host: HOST, port: PORT, ips, platform: process.platform, node: process.version,
     tls: TLS ? { pin: TLS.pin, until: TLS.notAfter, groups: TLS_GROUPS, replaced: TLS_REPLACED } : null,
     tlsError: TLS_ERROR,
     plainRefused: plainRefused.at ? { at: plainRefused.at, from: plainRefused.from, what: plainRefused.what, remoteAt: plainRefused.remoteAt } : null,
@@ -5738,7 +5741,7 @@ if (listen.needsLoopbackListener(HOST)) {
 }
 
 server.listen(PORT, HOST, () => {
-  console.log(`Cuff Code bridge ${BRIDGE_VERSION} listening on ${HOST}:${PORT}: ` + (TLS ? 'https for the phone and watch' : 'no https (see above), so not for the phone and watch') + ', plain http for this computer\'s own tools');
+  console.log(`Cuff Code bridge ${BRIDGE_VERSION}${BRIDGE_CANDIDATE ? '-' + BRIDGE_CANDIDATE : ''} listening on ${HOST}:${PORT}: ` + (TLS ? 'https for the phone and watch' : 'no https (see above), so not for the phone and watch') + ', plain http for this computer\'s own tools');
   console.log(`Setup page (on this computer): double-click the tray icon, or run: node bridge/start.js --setup`);
   // For the plugin's hooks (hooks/run-node.sh): the Node to run them with when a session's PATH has none.
   try { fs.writeFileSync(path.join(STATE_DIR, 'node-path'), process.execPath.replace(/\\/g, '/') + '\n'); } catch {}
@@ -5748,7 +5751,7 @@ server.listen(PORT, HOST, () => {
   process.on('exit', () => { try { if (fs.readFileSync(pidFile, 'utf8').trim() === String(process.pid)) fs.unlinkSync(pidFile); } catch {} });
   // For update.js: which copy runs (its health check after a restart, and so that it never deletes the running version).
   const runningFile = path.join(STATE_DIR, 'running.json');
-  try { fs.writeFileSync(runningFile, JSON.stringify({ pid: process.pid, version: BRIDGE_VERSION, channel: BRIDGE_CHANNEL, dir: __dirname }) + '\n'); } catch {}
+  try { fs.writeFileSync(runningFile, JSON.stringify({ pid: process.pid, version: BRIDGE_VERSION, candidate: BRIDGE_CANDIDATE, channel: BRIDGE_CHANNEL, dir: __dirname }) + '\n'); } catch {}
   process.on('exit', () => { try { if (JSON.parse(fs.readFileSync(runningFile, 'utf8')).pid === process.pid) fs.unlinkSync(runningFile); } catch {} });
   // The icon in the notification area: shows the bridge runs, opens the setup page. CUFF_TRAY=0 turns it off.
   if (process.platform === "win32" && process.env.CUFF_TRAY !== "0") {

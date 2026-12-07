@@ -9,7 +9,7 @@ name: Staging
 #   Run workflow         (Actions, Staging, Run workflow, on the staging branch) cuts a release candidate: it writes
 #                        that version to VERSION and the plugin on staging if they do not say it yet, tags staging
 #                        vX.Y.Z-rc.N (N counts up for that version) and starts the Release workflow on the tag,
-#                        which builds and signs it as a draft pre-release.
+#                        which builds and signs it and publishes it as a pre-release (--update --pre).
 #   A push to main       tags main vX.Y.Z when its VERSION is newer than the last release, starts the Release
 #                        workflow on the tag, and moves staging up to main when it can.
 #
@@ -124,7 +124,7 @@ jobs:
           fi
           {
             echo "### Release candidate $tag"
-            echo "Commit $(git rev-parse HEAD) on staging. The Release workflow is building it: when it ends, the candidate is a draft pre-release under Releases."
+            echo "Commit $(git rev-parse HEAD) on staging. The Release workflow is building it: when it ends, the candidate is a published pre-release under Releases (node bridge/bridge.js --update --pre installs it)."
           } >> "$GITHUB_STEP_SUMMARY"
 
   # The release itself: staging has been merged into main.

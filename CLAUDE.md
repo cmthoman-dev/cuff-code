@@ -22,7 +22,9 @@ set up: [README.md](README.md), [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md),
   from the pull requests merged into `staging` since the last release (`scripts/next-version.js`: a `feature`
   branch is a minor release, `fix` or `refactor` a patch, the label `breaking` a major one); the Release workflow
   refuses a tag that is not newer than the release before. A release is a tag `vX.Y.Z` equal to it, made when
-  `staging` is merged into `main`; a release candidate is a tag `vX.Y.Z-rc.N` on `staging`
+  `staging` is merged into `main`; a release candidate is a tag `vX.Y.Z-rc.N` on `staging`, published as a
+  pre-release that only `bridge.js --update --pre` and the plugin entry `cuff-code-pre` take (its bundle carries a
+  `CANDIDATE` file, `rc.N`, beside `VERSION`)
   ([Releases](docs/SETUP.md#releases-for-maintainers)); `node bridge/bridge.js --update` installs a release after
   checking the hybrid (Ed25519 + ML-DSA-65) signatures of its SHA256SUMS against `bridge/release-key.pub` (made once
   with `scripts/make-release-key.js`, fingerprints published in README.md and SECURITY.md; the private keys are only

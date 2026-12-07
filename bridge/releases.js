@@ -3,6 +3,7 @@
 //
 //   <root>/versions/2.1.0/   one release's bridge bundle, unpacked (bridge/, hooks/, VERSION ...)
 //   <root>/versions/2.0.2/   the one before it, kept so that --rollback has somewhere to go
+//   <root>/versions/2.2.0-rc.1/   a release candidate, when one was installed with --update --pre
 //   <root>/current           a text file: the version in use ("2.1.0")
 //   <root>/previous          a text file: the version --rollback goes back to
 //   <root>/stt/              the dictation setup (.venv and models/): made once, shared by every version
@@ -18,7 +19,7 @@
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
-const { parse, isGitCheckout } = require('./version.js');
+const { parse, compare, isGitCheckout } = require('./version.js');
 
 // The folder holding the versions. CUFF_INSTALL_DIR moves it (tests do that; so can you). Not the
 // bridge's own folder (~/.cuffcode), which keeps the token and settings and is never replaced.
@@ -77,7 +78,7 @@ function installedVersions(root) {
   let names = [];
   try { names = fs.readdirSync(versionsDir(root)); } catch { return []; }
   return names.filter((n) => parse(n) && fs.existsSync(path.join(versionDir(root, n), 'bridge', 'bridge.js')))
-    .sort((a, b) => { const x = parse(a), y = parse(b); return y[0] - x[0] || y[1] - x[1] || y[2] - x[2]; });
+    .sort((a, b) => compare(b, a));
 }
 
 // The git checkouts that were switched over to releases (one folder per line of <root>/switched-from).
@@ -114,7 +115,7 @@ const START_JS = [
   "const path = require('path');",
   "let v = '';",
   "try { v = fs.readFileSync(path.join(__dirname, 'current'), 'utf8').trim(); } catch {}",
-  "if (!/^\\d+\\.\\d+\\.\\d+$/.test(v)) { console.error('No version is current in ' + __dirname + ': run bridge/bridge.js --update from a copy of Cuff Code.'); process.exit(1); }",
+  "if (!/^\\d+\\.\\d+\\.\\d+(-rc\\.\\d+)?$/.test(v)) { console.error('No version is current in ' + __dirname + ': run bridge/bridge.js --update from a copy of Cuff Code.'); process.exit(1); }",
   "const start = path.join(__dirname, 'versions', v, 'bridge', 'start.js');",
   'process.argv[1] = start;',
   'require(start);',
@@ -125,7 +126,7 @@ const START_PS1 = [
   '# options (-Restart, -Stop, -Setup, -Update ...). A logon task points here. Written by bridge/update.js; do not edit.',
   "$v = ''",
   "try { $v = ((Get-Content -LiteralPath (Join-Path $PSScriptRoot 'current') -TotalCount 1 -ErrorAction Stop) -join '').Trim() } catch { }",
-  "if ($v -notmatch '^\\d+\\.\\d+\\.\\d+$') { \"No version is current in ${PSScriptRoot}: run bridge\\bridge.js --update from a copy of Cuff Code.\"; exit 1 }",
+  "if ($v -notmatch '^\\d+\\.\\d+\\.\\d+(-rc\\.\\d+)?$') { \"No version is current in ${PSScriptRoot}: run bridge\\bridge.js --update from a copy of Cuff Code.\"; exit 1 }",
   "& (Join-Path $PSScriptRoot \"versions\\$v\\bridge\\start.ps1\") @args",
   'exit $LASTEXITCODE',
   '',

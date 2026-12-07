@@ -3,8 +3,10 @@ name: Release
 # e.g. v1.2.0-rc.1 (see "Releases" in docs/SETUP.md). The Staging workflow makes both tags and starts this one: a
 # candidate from the staging branch when you ask for one, the release when staging is merged into main. By hand:
 #   git tag v1.2.0 && git push origin v1.2.0
-# A candidate is built the same way, from a commit on staging, with the version it is a candidate for, and its draft
-# is marked a pre-release: the updater and the plugin never take one.
+# A candidate is built the same way, from a commit on staging, with the version it is a candidate for, and is
+# PUBLISHED as a pre-release: only someone who asks for pre-releases gets it (bridge.js --update --pre, and the
+# plugin entry cuff-code-pre, which follows the prerelease branch that this workflow moves to the candidate).
+# A full release is never published here.
 # It runs the tests, builds both apps signed with the release key, checks the signatures, and leaves a DRAFT
 # GitHub release with the two APKs, the bridge bundle (what `node bridge/update.js` installs), SHA256SUMS and the
 # licence lists, plus a build provenance attestation. SHA256SUMS is signed twice (Ed25519 and the post-quantum
@@ -274,19 +276,25 @@ jobs:
           cp app/build/outputs/apk/release/app-release.apk "dist/watch-app-$TAG.apk"
           cp mobile/build/outputs/apk/release/mobile-release.apk "dist/phone-app-$TAG.apk"
           # The bridge bundle: what runs on the computer (bridge, plugin, installer), built from the tagged commit.
-          node scripts/build-bridge-bundle.js --out dist --tag "$BASE_TAG"
+          # A candidate's bundle holds the same files and a CANDIDATE file ("rc.3"), which tells the copy and the
+          # updater which candidate it is; its VERSION is the version it is a candidate for.
+          node scripts/build-bridge-bundle.js --out dist --tag "$TAG"
           bundle="dist/bridge-bundle-$TAG.tar.gz"
-          # A candidate's bundle is the release's own, under the candidate's name.
-          [ "$TAG" = "$BASE_TAG" ] || mv "dist/bridge-bundle-$BASE_TAG.tar.gz" "$bundle"
+          top="cuff-code-bridge-${TAG#v}"
           [ -s "$bundle" ] || { echo "::error::The bridge bundle was not built."; exit 1; }
           listing="$(tar -tzf "$bundle")"
           case "$listing" in
-            *"cuff-code-bridge-$VERSION_NAME/VERSION"*) ;;
+            *"$top/VERSION"*) ;;
             *) echo "::error::The bridge bundle has no VERSION."; exit 1 ;;
           esac
           if printf '%s\n' "$listing" | grep -E '\.test\.js$|/app/|/mobile/' > /dev/null; then echo "::error::The bridge bundle holds tests or apps."; exit 1; fi
-          [ "$(tar -xzOf "$bundle" "cuff-code-bridge-$VERSION_NAME/VERSION" | tr -d '[:space:]')" = "$VERSION_NAME" ] || { echo "::error::The bundle's VERSION is not $VERSION_NAME."; exit 1; }
-          [ "$(tar -xzOf "$bundle" "cuff-code-bridge-$VERSION_NAME/.claude-plugin/plugin.json" | grep -m1 '"version"' | tr -cd '0-9.')" = "$VERSION_NAME" ] || { echo "::error::The bundle's plugin version is not $VERSION_NAME."; exit 1; }
+          [ "$(tar -xzOf "$bundle" "$top/VERSION" | tr -d '[:space:]')" = "$VERSION_NAME" ] || { echo "::error::The bundle's VERSION is not $VERSION_NAME."; exit 1; }
+          [ "$(tar -xzOf "$bundle" "$top/.claude-plugin/plugin.json" | grep -m1 '"version"' | tr -cd '0-9.')" = "$VERSION_NAME" ] || { echo "::error::The bundle's plugin version is not $VERSION_NAME."; exit 1; }
+          if [ -n "$CANDIDATE" ]; then
+            [ "$(tar -xzOf "$bundle" "$top/CANDIDATE" | tr -d '[:space:]')" = "rc.$CANDIDATE" ] || { echo "::error::The bundle's CANDIDATE is not rc.$CANDIDATE."; exit 1; }
+          elif printf '%s\n' "$listing" | grep -Fx "$top/CANDIDATE" > /dev/null; then
+            echo "::error::A release's bundle holds a CANDIDATE file."; exit 1
+          fi
           # The lists are taken out of the APKs themselves: what is attached is what the apps show.
           unzip -p dist/watch-app-"$TAG".apk assets/open_source_licences.txt > dist/licences-watch-app.txt
           unzip -p dist/phone-app-"$TAG".apk assets/open_source_licences.txt > dist/licences-phone-app.txt
@@ -312,7 +320,7 @@ jobs:
         with:
           subject-checksums: dist/SHA256SUMS
 
-      - name: Create the draft release
+      - name: Create the draft release, or publish the candidate as a pre-release
         env:
           GH_TOKEN: ${{ github.token }}
           PRIVATE_REPO: ${{ github.event.repository.private }}
@@ -325,11 +333,20 @@ jobs:
           # The notes start with the signing keys' ids and fingerprints and how to check the files by hand (with
           # verify-release.js fetched at this commit, or openssl); GitHub's list of changes follows.
           node scripts/release-notes.js --tag "$TAG" --commit "$GITHUB_SHA" > "$RUNNER_TEMP/notes.md"
-          kind=()
-          if [ -n "$CANDIDATE" ]; then kind=(--prerelease); fi
-          gh release create "$TAG" --draft "${kind[@]}" --verify-tag --title "$TAG" --notes-file "$RUNNER_TEMP/notes.md" --generate-notes dist/*.apk dist/*.tar.gz dist/SHA256SUMS dist/SHA256SUMS.sig dist/licences-*.txt
+          # A release is left as a draft for the maintainer to read and publish. A candidate is published at once, as a
+          # pre-release: GitHub never calls a pre-release the latest, so nobody gets it who did not ask for pre-releases.
+          kind=(--draft)
+          if [ -n "$CANDIDATE" ]; then kind=(--prerelease --latest=false); fi
+          gh release create "$TAG" "${kind[@]}" --verify-tag --title "$TAG" --notes-file "$RUNNER_TEMP/notes.md" --generate-notes dist/*.apk dist/*.tar.gz dist/SHA256SUMS dist/SHA256SUMS.sig dist/licences-*.txt
           if [ -n "$CANDIDATE" ]; then
-            echo "Draft pre-release $TAG created: release candidate $CANDIDATE of $BASE_TAG, to test. It is not offered to anybody: the updater and the plugin take full releases only." >> "$GITHUB_STEP_SUMMARY"
+            echo "Pre-release $TAG published: release candidate $CANDIDATE of $BASE_TAG, to test. Only those who ask for pre-releases get it: node bridge/bridge.js --update --pre, and the plugin cuff-code-pre." >> "$GITHUB_STEP_SUMMARY"
+            # The plugin's pre-release entry (cuff-code-pre in .claude-plugin/marketplace.json) follows the prerelease
+            # branch: moved here, because a release this workflow publishes starts no other workflow. Forward only.
+            if git push "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" "$GITHUB_SHA:refs/heads/prerelease"; then
+              echo "The prerelease branch is at $TAG." >> "$GITHUB_STEP_SUMMARY"
+            else
+              echo "::warning::The prerelease branch was not moved to $TAG (it does not descend from where the branch is): the plugin cuff-code-pre stays where it was."
+            fi
           else
             echo "Draft release $TAG created. Read it, then publish it on GitHub: publishing moves the release branch, which the plugin follows (publish.yml)." >> "$GITHUB_STEP_SUMMARY"
           fi

@@ -6,6 +6,9 @@
 //   node bridge/bridge.js --check-update    say what is installed and what is newest; change nothing
 //   node bridge/bridge.js --rollback        back to the version before the last update
 //   node bridge/bridge.js --update --version 2.1.0   a particular release (older ones too)
+//   node bridge/bridge.js --update --pre    the newest published release OR pre-release (a release candidate,
+//                                           2.2.0-rc.1): for testing what comes next. Without --pre a
+//                                           pre-release is never taken; --version 2.2.0-rc.1 names one.
 //   node bridge/bridge.js --update --switch-to-releases   move a git checkout (or an unpacked bundle) over to
 //                                           releases: install, re-point the logon task, move the dictation setup
 //
@@ -51,7 +54,7 @@ const { spawnSync } = require('child_process');
 const releases = require('./releases.js');
 const releaseKeys = require('./release-keys.js');
 const tar = require('./tar.js');
-const { parse, compare, isGitCheckout } = require('./version.js');
+const { parse, compare, isCandidate, isGitCheckout } = require('./version.js');
 
 const DEFAULT_API = 'https://api.github.com/repos/cmthoman-dev/cuff-code';
 const MAX_JSON = 2 * 1024 * 1024;
@@ -128,23 +131,24 @@ function rootFor(opts, env, bridgeDir) {
 }
 
 function parseArgs(argv) {
-  const o = { check: false, rollback: false, restart: true, force: false, switch: false, version: '', root: '' };
+  const o = { check: false, rollback: false, restart: true, force: false, switch: false, pre: false, version: '', root: '' };
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
     if (a === '--check') o.check = true;
     else if (a === '--rollback') o.rollback = true;
     else if (a === '--no-restart') o.restart = false;
     else if (a === '--force') o.force = true;
+    else if (a === '--pre') o.pre = true;
     else if (a === '--switch-to-releases') o.switch = true;
     else if (a === '--version' || a === '--root') {
       if (!argv[i + 1]) fail(a + ' needs a value.');
       o[a.slice(2)] = argv[++i];
     } else if (a.startsWith('--version=')) o.version = a.slice(10);
     else if (a.startsWith('--root=')) o.root = a.slice(7);
-    else fail('Unknown option ' + a + '. Options: --check, --version X.Y.Z, --rollback, --switch-to-releases, --no-restart, --force, --root DIR.');
+    else fail('Unknown option ' + a + '. Options: --check, --pre, --version X.Y.Z, --rollback, --switch-to-releases, --no-restart, --force, --root DIR.');
   }
-  if (o.version && !parse(o.version)) fail('"' + o.version + '" is not a version: write it like 2.1.0.');
-  if (o.rollback && (o.version || o.check || o.switch)) fail('--rollback goes to the previous version; it takes no --version, --check or --switch-to-releases.');
+  if (o.version && !parse(o.version)) fail('"' + o.version + '" is not a version: write it like 2.1.0 (or 2.1.0-rc.1 for a release candidate).');
+  if (o.rollback && (o.version || o.check || o.switch || o.pre)) fail('--rollback goes to the previous version; it takes no --version, --pre, --check or --switch-to-releases.');
   if (o.switch && o.check) fail('--switch-to-releases changes things; it takes no --check.');
   if (o.switch && !o.restart) fail('--switch-to-releases restarts the bridge to check the release works before it moves anything; it takes no --no-restart.');
   return o;
@@ -312,12 +316,23 @@ async function finish(root, version, before, ctx, opts) {
 
 // --- installing a release ---
 
-async function findRelease(api, version, token) {
+// The release to install: the one named, else the newest published release (GitHub's "latest", which is never a
+// pre-release), or with `pre` the newest published release of either kind, a release candidate included.
+async function findRelease(api, version, token, pre = false) {
   const tag = version ? 'v' + version : '';
   let release;
   try {
-    release = await getJson(api + (tag ? '/releases/tags/' + tag : '/releases/latest'), token);
+    if (!tag && pre) {
+      const list = await getJson(api + '/releases?per_page=30', token);
+      const published = (Array.isArray(list) ? list : []).filter((r) => r && !r.draft && parse(r.tag_name));
+      published.sort((a, b) => compare(b.tag_name, a.tag_name));
+      if (!published.length) fail('There is no published release or pre-release yet.');
+      release = published[0];
+    } else {
+      release = await getJson(api + (tag ? '/releases/tags/' + tag : '/releases/latest'), token);
+    }
   } catch (e) {
+    if (e instanceof UpdateError && !e.status) throw e;
     if (e.status === 404) fail(tag ? 'There is no published release ' + tag + '.' : 'There is no published release yet (a draft is not visible: publish it on GitHub first).');
     if (e.status === 403 || e.status === 429) fail(e.message + ' GitHub may be limiting requests from this address: try again later, or set GITHUB_TOKEN (any token, no scopes) to raise the limit.');
     throw e;
@@ -367,7 +382,9 @@ async function unpackRelease(release, dir, ctx) {
   for (const need of ['VERSION', 'bridge/bridge.js', 'bridge/start.js', 'bridge/update.js']) {
     if (!files.has(need)) fail('The bundle has no ' + need + ': not installing it.');
   }
-  const inside = files.get('VERSION').data.toString('utf8').trim();
+  // A candidate's bundle says which candidate it is in CANDIDATE, beside the VERSION it is a candidate for.
+  const candidate = files.has('CANDIDATE') ? files.get('CANDIDATE').data.toString('utf8').trim() : '';
+  const inside = files.get('VERSION').data.toString('utf8').trim() + (candidate ? '-' + candidate : '');
   if (inside !== release.version) fail('The bundle says it is version ' + inside + ', but the release is ' + release.version + '. Nothing was installed.');
 
   fs.mkdirSync(releases.versionsDir(root), { recursive: true });
@@ -395,18 +412,18 @@ async function install(opts, ctx) {
   const { root, api, token, log, env } = ctx;
   const before = { current: releases.readPointer(root, 'current'), previous: releases.readPointer(root, 'previous') };
   const current = before.current;
-  const release = await findRelease(api, opts.version, token);
-  log('Installed: ' + (current || 'none') + '. ' + (opts.version ? 'Asked for: ' : 'Newest release: ') + release.version + '.');
+  const release = await findRelease(api, opts.version, token, opts.pre);
+  log('Installed: ' + (current || 'none') + '. ' + (opts.version ? 'Asked for: ' : opts.pre ? 'Newest release or pre-release: ' : 'Newest release: ') + release.version + '.');
   if (opts.check) {
     const order = current ? compare(release.version, current) : 1;
-    log(order > 0 ? 'An update is available: node bridge/bridge.js --update' : 'Up to date.');
+    log(order > 0 ? 'An update is available: node bridge/bridge.js --update' + (opts.pre ? ' --pre' : '') : 'Up to date.' + (!opts.pre && isCandidate(current) ? ' (' + current + ' is a release candidate: --pre looks at pre-releases too.)' : ''));
     return null;
   }
   const dir = releases.versionDir(root, release.version);
   const unpacked = isUnpacked(root, release.version);
   if (current === release.version && unpacked && !opts.force && !opts.switch) { log('Already on ' + current + '. Nothing to do.'); return null; }
   if (!opts.version && current && compare(release.version, current) < 0 && !opts.force) {
-    log('The newest release (' + release.version + ') is older than the installed ' + current + ': nothing to do. --version ' + release.version + ' installs it anyway.');
+    log('The newest release (' + release.version + ') is older than the installed ' + current + ': nothing to do. --version ' + release.version + ' installs it anyway.' + (!opts.pre && isCandidate(current) ? ' The installed one is a release candidate: --update --pre takes the next candidate, and a plain --update takes the release once it is published.' : ''));
     return null;
   }
   if (!unpacked || (opts.force && current !== release.version)) {

@@ -62,7 +62,8 @@ function fakeSource(t, version, { broken = false } = {}) {
   for (const f of ['LICENSE', 'NOTICE', 'install.ps1', 'install.sh', 'uninstall.ps1', 'doctor.ps1', 'scripts/common.ps1']) put(path.join(dir, f), '# ' + f + '\n');
   return dir;
 }
-const bundleOf = (t, version, o) => build({ root: fakeSource(t, version, o) }).bytes;
+// A release candidate's bundle ("2.2.0-rc.1") is built from the version it is a candidate for, with its tag.
+const bundleOf = (t, version, o) => build({ root: fakeSource(t, version.split('-')[0], o), tag: 'v' + version }).bytes;
 
 const sha = (buf) => crypto.createHash('sha256').update(buf).digest('hex');
 
@@ -96,7 +97,7 @@ async function releaseServer(t, rels, latest) {
   const cdn = http.createServer((req, res) => {
     cdnSeen.auth.push(req.headers.authorization || '');
     cdnSeen.paths.push(req.url);
-    const m = /^\/cdn\/v([\d.]+)\/(.+)$/.exec(req.url);
+    const m = /^\/cdn\/v([\w.-]+)\/(.+)$/.exec(req.url);
     const rel = m && rels[m[1]];
     if (!rel) { res.writeHead(404); res.end(); return; }
     const sums = rel.sums !== undefined ? rel.sums : sha(rel.bundle) + '  bridge-bundle-v' + m[1] + '.tar.gz\n';
@@ -120,13 +121,14 @@ async function releaseServer(t, rels, latest) {
       if (!r.noBundle) assets.push(asset(v, 'bridge-bundle-v' + v + '.tar.gz'));
       if (!r.noSums) assets.push(asset(v, 'SHA256SUMS'));
       if (!r.noSig) assets.push(asset(v, 'SHA256SUMS.sig'));
-      return { tag_name: r.tagName || 'v' + v, draft: !!r.draft, assets };
+      return { tag_name: r.tagName || 'v' + v, draft: !!r.draft, prerelease: /-rc\./.test(v), assets };
     };
     let m;
     if (req.url === '/repos/o/r/releases/latest') return latest ? json(200, describe(latest)) : json(404, {});
-    if ((m = /^\/repos\/o\/r\/releases\/tags\/v([\d.]+)$/.exec(req.url))) return rels[m[1]] ? json(200, describe(m[1])) : json(404, {});
-    if ((m = /^\/dl\/v([\d.]+)\/(.+)$/.exec(req.url))) { res.writeHead(302, { Location: cdnBase + '/cdn/v' + m[1] + '/' + m[2] }); res.end(); return; }
-    if ((m = /^\/assets\/v([\d.]+)\/(.+)$/.exec(req.url))) { res.writeHead(302, { Location: cdnBase + '/cdn/v' + m[1] + '/' + m[2] }); res.end(); return; }
+    if (req.url.startsWith('/repos/o/r/releases?')) return json(200, Object.keys(rels).map(describe));
+    if ((m = /^\/repos\/o\/r\/releases\/tags\/v([\w.-]+)$/.exec(req.url))) return rels[m[1]] ? json(200, describe(m[1])) : json(404, {});
+    if ((m = /^\/dl\/v([\w.-]+)\/(.+)$/.exec(req.url))) { res.writeHead(302, { Location: cdnBase + '/cdn/v' + m[1] + '/' + m[2] }); res.end(); return; }
+    if ((m = /^\/assets\/v([\w.-]+)\/(.+)$/.exec(req.url))) { res.writeHead(302, { Location: cdnBase + '/cdn/v' + m[1] + '/' + m[2] }); res.end(); return; }
     json(404, {});
   });
   await new Promise((r) => api.listen(0, '127.0.0.1', r));
@@ -798,4 +800,78 @@ test('start.js from a copy that is no git checkout starts the release in use', a
   assert.strictEqual(fs.realpathSync(fs.readFileSync(path.join(state, 'which.txt'), 'utf8')), fs.realpathSync(path.join(root, 'versions', '2.1.0', 'bridge')));
   assert.ok(await listens(port));
   } finally { await runStart(copy, env, '--stop'); }
+});
+
+// --- release candidates (pre-releases) ---
+
+test('a release candidate comes before its release, and after the release before', () => {
+  const { compare, parse, isCandidate } = require('./version.js');
+  assert.ok(compare('2.2.0-rc.1', '2.2.0') < 0);
+  assert.ok(compare('2.2.0-rc.2', '2.2.0-rc.1') > 0);
+  assert.ok(compare('2.2.0-rc.10', '2.2.0-rc.9') > 0);
+  assert.ok(compare('2.2.0-rc.1', '2.1.9') > 0);
+  assert.strictEqual(compare('v2.2.0-rc.3', '2.2.0-rc.3'), 0);
+  assert.strictEqual(compare('2.2.0', '2.2.0'), 0);
+  assert.ok(isCandidate('2.2.0-rc.1') && !isCandidate('2.2.0') && !isCandidate('banana'));
+  for (const bad of ['2.2.0-rc', '2.2.0-beta.1', '2.2.0-rc.1.2', '2.2-rc.1']) assert.strictEqual(parse(bad), null, bad);
+});
+
+test('--pre takes the newest pre-release; a plain update never takes one, and takes the release when it is out', async (t) => {
+  const root = tmp(t);
+  const rels = { '2.1.0': { bundle: bundleOf(t, '2.1.0') }, '2.2.0-rc.1': { bundle: bundleOf(t, '2.2.0-rc.1') }, '2.2.0-rc.2': { bundle: bundleOf(t, '2.2.0-rc.2') } };
+  const before = await releaseServer(t, rels, '2.1.0');
+  // Without --pre: the newest full release, though two candidates of a later version are published.
+  let r = await run(t, before, root);
+  assert.strictEqual(r.code, 0, r.out);
+  assert.strictEqual(releases.readPointer(root, 'current'), '2.1.0');
+  assert.match((await run(t, before, root, ['--check'])).out, /Up to date/);
+  // With it: the newest of either kind, in a folder of its own, saying which candidate it is.
+  assert.match((await run(t, before, root, ['--check', '--pre'])).out, /Newest release or pre-release: 2\.2\.0-rc\.2[\s\S]*--update --pre/);
+  r = await run(t, before, root, ['--pre']);
+  assert.strictEqual(r.code, 0, r.out);
+  assert.strictEqual(releases.readPointer(root, 'current'), '2.2.0-rc.2');
+  assert.strictEqual(releases.readPointer(root, 'previous'), '2.1.0');
+  const v = path.join(root, 'versions', '2.2.0-rc.2');
+  assert.strictEqual(fs.readFileSync(path.join(v, 'VERSION'), 'utf8').trim(), '2.2.0', 'the version it is a candidate for');
+  assert.strictEqual(fs.readFileSync(path.join(v, 'CANDIDATE'), 'utf8').trim(), 'rc.2');
+  assert.strictEqual(require('./version.js').bridgeCandidate(path.join(v, 'bridge')), 'rc.2');
+  assert.match(fs.readFileSync(path.join(root, 'start.js'), 'utf8'), /rc/, 'the launcher starts a candidate too');
+  // On a candidate, a plain update waits for the release and says how to get the next candidate.
+  r = await run(t, before, root);
+  assert.strictEqual(r.code, 0, r.out);
+  assert.match(r.out, /older than the installed 2\.2\.0-rc\.2[\s\S]*--update --pre/);
+  assert.strictEqual(releases.readPointer(root, 'current'), '2.2.0-rc.2');
+  assert.match((await run(t, before, root, ['--pre'])).out, /Already on 2\.2\.0-rc\.2/);
+  // The release is published: a plain update moves the candidate on to it.
+  const after = await releaseServer(t, { ...rels, '2.2.0': { bundle: bundleOf(t, '2.2.0') } }, '2.2.0');
+  r = await run(t, after, root);
+  assert.strictEqual(r.code, 0, r.out);
+  assert.strictEqual(releases.readPointer(root, 'current'), '2.2.0');
+  assert.ok(!fs.existsSync(path.join(root, 'versions', '2.2.0', 'CANDIDATE')));
+  // And --pre does not go back from a release to its candidates.
+  assert.match((await run(t, after, root, ['--pre'])).out, /Already on 2\.2\.0\./);
+});
+
+test('a candidate can be named, a draft is never taken, and a bundle that is another candidate is refused', async (t) => {
+  const root = tmp(t);
+  const rels = {
+    '2.1.0': { bundle: bundleOf(t, '2.1.0') },
+    '2.2.0-rc.1': { bundle: bundleOf(t, '2.2.0-rc.1') },
+    '2.2.0-rc.2': { bundle: bundleOf(t, '2.2.0-rc.1') }, // says rc.1 inside
+    '2.2.0-rc.3': { bundle: bundleOf(t, '2.2.0-rc.3'), draft: true },
+  };
+  const server = await releaseServer(t, rels, '2.1.0');
+  // --pre passes over the draft and finds rc.2, whose bundle is not what the release says: nothing installed.
+  let r = await run(t, server, root, ['--pre']);
+  assert.strictEqual(r.code, 1, r.out);
+  assert.match(r.out, /says it is version 2\.2\.0-rc\.1, but the release is 2\.2\.0-rc\.2/);
+  assert.strictEqual(releases.readPointer(root, 'current'), '');
+  // Named, with no --pre: asking for it by name is asking for a pre-release.
+  r = await run(t, server, root, ['--version', '2.2.0-rc.1']);
+  assert.strictEqual(r.code, 0, r.out);
+  assert.strictEqual(releases.readPointer(root, 'current'), '2.2.0-rc.1');
+  r = await run(t, server, root, ['--version', '2.2.0-rc.3']);
+  assert.strictEqual(r.code, 1);
+  assert.match(r.out, /still a draft/);
+  assert.match((await run(t, server, root, ['--version', '2.2.0-beta.1'])).out, /not a version/);
 });
