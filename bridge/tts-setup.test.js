@@ -14,10 +14,24 @@ const { spawnSync } = require('node:child_process');
 const SH = fs.readFileSync(path.join(__dirname, 'tts', 'setup.sh'), 'utf8').replace(/\r\n/g, '\n');
 const BASH = process.env.CUFF_TEST_BASH || (process.platform === 'win32' ? '' : 'bash');
 
+// A line where curl's output goes into a shell: after a "|", past any VAR=value words, the command is sh, bash or dash.
+function pipesCurlIntoShell(text) {
+  return text.split('\n').filter((line) => line.includes('curl')).some((line) => line.split('|').slice(1).some((part) => {
+    const words = part.trim().split(/\s+/);
+    while (words.length && words[0].includes('=')) words.shift();
+    return ['sh', 'bash', 'dash'].includes(words[0]);
+  }));
+}
+
 test('setup.sh pins the uv installer by SHA-256 and never pipes a download into a shell', () => {
   assert.match(SH, /^UV_VERSION=\d+\.\d+\.\d+$/m);
   assert.match(SH, /^UV_INSTALLER_SHA256=[0-9a-f]{64}$/m);
-  assert.ok(!/curl[^\n]*\|\s*(\S+=\S+\s+)*(ba|da)?sh\b/.test(SH), 'a curl output is piped into a shell');
+  assert.ok(!pipesCurlIntoShell(SH), 'a curl output is piped into a shell');
+  // The check itself: it catches the old form and lets a checksum pipe and the script's echo lines through.
+  assert.ok(pipesCurlIntoShell('curl -LsSf https://x/install.sh | UV_UNMANAGED_INSTALL=/usr/local/bin sh'));
+  assert.ok(pipesCurlIntoShell('curl -fsS https://x/a.sh | bash -s --'));
+  assert.ok(!pipesCurlIntoShell('curl -LsSf https://x/install.sh | sha256sum'));
+  assert.ok(!pipesCurlIntoShell('  echo "+ curl -LsSf -o <temporary folder>/install.sh $url"'));
   assert.match(SH, /install_uv \|\| exit 1/);
   assert.match(SH, /SHA-256 changes with UV_VERSION/);
 });
