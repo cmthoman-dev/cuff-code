@@ -438,7 +438,7 @@ test('the hook: a full set of answers is returned as the dialog\'s answers; a pe
     await new Promise((r) => fake.listen(port, '127.0.0.1', r));
     const printed = JSON.parse(await runHook({ ...b, port }, ask()).done);
     assert.deepStrictEqual(printed.hookSpecificOutput.decision.updatedInput.answers, { 'Which style?': 'Fancy', 'Which extras?': 'A, B' });
-    assert.strictEqual(fake.seen.hookVersion, 2, 'it says it can carry answers');
+    assert.strictEqual(fake.seen.hookVersion, 3, 'it says it can carry answers (2), and a permission prompt\'s own choices (3)');
     fake.close();
     const port2 = await freePort();
     const fake2 = stand({ answer: 'deny' });

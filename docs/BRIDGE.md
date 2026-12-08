@@ -1,6 +1,6 @@
 # The bridge
 
-`bridge/bridge.js` is a Node server in one file (plus the small `qr.js`, `tasks.js`, `chat-lines.js`, `decisions.js` and `answers.js` beside it) with no dependencies. It runs on the computer where
+`bridge/bridge.js` is a Node server in one file (plus the small `qr.js`, `tasks.js`, `chat-lines.js`, `decisions.js`, `answers.js` and `permissions.js` beside it) with no dependencies. It runs on the computer where
 Claude Code is installed and signed in, reads Claude Code's and the Claude desktop app's session
 files there, and runs the `claude` CLI for what the watch sends. How it fits with the watch, the
 phone and the speech servers: [ARCHITECTURE.md](ARCHITECTURE.md). Installing it:
@@ -795,10 +795,31 @@ To update the plugin, see [SETUP.md](SETUP.md#updating).
 When a session on the computer is about to ask for permission (to run a command, edit a file), the
 `PermissionRequest` hook asks the bridge, which sends the prompt to the watch through the phone.
 The watch shows a notification, "Allow <tool, folder>?", with the command or file name and **Allow**
-and **Deny** buttons ([Permission requests](GUIDE.md#permission-requests)).
+and **Deny** buttons ([Permission requests](GUIDE.md#permission-requests)). The prompt also shows in
+the chat it belongs to, where it can be answered too:
 
-- The prompt also shows on the computer. Whichever answers first wins; when it is answered at the
-  computer, the bridge has the watch take its notification down.
+- `GET /api/messages` of a chat blocked on a prompt carries `permission`: `{id, time, tool, text, where,
+  options, more}`, the oldest prompt of that session still waiting (`more`: how many wait behind it).
+  `options` are the prompt's own choices besides Allow and Deny, `[{label, detail}]` (below). It is read
+  from what the bridge holds, not from disk, so it adds nothing to the chat's look; the watch's held
+  request for the chat (`/api/sync`) hears of a new prompt, and of one gone, at the next look (under a
+  second).
+- The chat's status: the home list's sessions, a project's threads and the project itself carry
+  `permission: true` while one of their prompts waits, and the watch says *Waiting for permission*
+  there instead of *Working* (the turn is still open, so `busy` stays true).
+- The prompt's own choices: Claude Code gives the hook `permission_suggestions` (rules to add, a mode,
+  folders), the "Yes, and don't ask again" lines of its prompt. The bridge offers up to three of them,
+  each said plainly (`bridge/permissions.js`): a rule that allows (*Always allow* `Bash(npm test:*)` · this
+  project, or *Allow this session*), accepting edits for the session (*Allow all edits*), or folders to
+  allow. A rule that denies or asks, any other mode (bypassing permissions among them) and anything not
+  plainly shaped is not offered. They are offered only to a hook that says it can carry one back
+  (`hookVersion` 3, from this release); an older hook's prompts get Allow and Deny only. The answer
+  names a choice by its place in `options`; the hook then takes the suggestion at that place in **its own
+  input** (never one the bridge sends) and returns it to Claude Code as `updatedPermissions` with the allow,
+  so it is kept as if picked at the computer.
+- The prompt also shows on the computer. Whichever answers first wins. However it ends (answered at the
+  computer, in the chat, on the notification, or the hook gave up), the bridge has the watch take its
+  notification down, and the chat shows it gone at its next look.
 - The hook waits up to 8 hours. `CUFF_PERMISSION_WAIT` (seconds, in the environment the
   session runs in; the hook does not read `config.json` for it) changes that.
 - With no answer in time, or no bridge, the hook prints nothing and the prompt shows on the computer
@@ -813,8 +834,10 @@ and **Deny** buttons ([Permission requests](GUIDE.md#permission-requests)).
   ends with `[CUT: 1234 characters in all, only the first 300 are shown]`, so a long command can't
   pass for a short one: judge those at the computer.
 - `GET /api/permissions` lists the prompts still waiting; `POST /api/permission/answer` answers
-  one, and only `"allow": true` (a JSON true) allows; anything else denies. At most 50 prompts wait
-  at once: past that the oldest is let go and its prompt stays at the computer.
+  one, and only `"allow": true` (a JSON true) allows; anything else denies. With `"allow": true`,
+  `"option": n` (a whole number) picks the prompt's choice at place `n` of its `options`; one it does not
+  have is refused (400) and the prompt still waits. At most 50 prompts wait at once: past that the oldest
+  is let go and its prompt stays at the computer.
 - A question dialog (`AskUserQuestion`) reaches this hook too, but it is not a permission prompt: Allow
   would skip the question. It is never listed in `GET /api/permissions` and gets no Allow and Deny
   notification; it is told to the watch as a question instead ([below](#answering-a-sessions-question-from-the-watch)).
@@ -871,7 +894,7 @@ plugin's hook can tell the bridge from another program on the port before it sen
 | `POST /api/project/answer` | `{project, card, option}`: an option of one of those cards, sent to the coordinator as your words. 409 when the card no longer waits. |
 | `GET /api/tasks` | A session's task list and background jobs, read from its transcript ([above](#tasks-and-background-jobs)): `{tasks: [{text, state (0 waiting, 1 in progress, 2 done), owner, blocked}], jobs: [{kind (`agent` or `shell`), text, state (`running`, `done`, `failed`, `stopped`, `lost`), started, secs, running, and for an agent: agent, model, effort (each left out when not known)}], busy}`. Needs `project` and `session`. Empty for a session with no transcript. |
 | `GET /api/projects`, `/api/sessions` | Folders, and the sessions in one. |
-| `GET /api/messages` | A chat's messages, whether it is working, its model line and context use. With `agent=<id>`: a helper agent's own chat, read-only, with the model line it ran on. A chat stopped on a question dialog also has `ask` (the question as text) and, for one the watch can show as buttons, `pending` ([below](#answering-a-sessions-question-from-the-watch)). |
+| `GET /api/messages` | A chat's messages, whether it is working, its model line and context use. With `agent=<id>`: a helper agent's own chat, read-only, with the model line it ran on. A chat stopped on a question dialog also has `ask` (the question as text) and, for one the watch can show as buttons, `pending` ([below](#answering-a-sessions-question-from-the-watch)). A chat blocked on a permission prompt has `permission` ([Permission prompts](#permission-prompts)). |
 | `POST /api/send` | A message to a session (a new one without `session`). |
 | `POST /api/cloud/send` | A message to a coordinator or a project thread. |
 | `POST /api/stop` | Stops the turn a session is in. |
@@ -880,7 +903,7 @@ plugin's hook can tell the bridge from another program on the port before it sen
 | `GET /api/wait` | Held until a session's turn has ended or stopped to ask you something, or a coordinator has replied or posted a question card (reply notifications). Says when the reply was written (`time`), so the watch shows it once. |
 | `GET /api/news` | What Claude has said or asked you in any chat since a given time (the phone's backup check). |
 | `GET /api/push` | Held until there is a new reply or [question](#questions-as-notifications) in any chat; the bridge checks every minute (`CUFF_PUSH_SEC`, 60) while a phone is listening. Replies in a desktop session you had focused in the Claude app within 30 seconds before the reply, or any time after it, are skipped (`CUFF_FOCUS_QUIET_SEC`, 30; 0 skips only those focused after the reply). While the Claude app is the foreground window and you've used the keyboard or mouse within 2 minutes (`CUFF_IDLE_SEC`, 120), nothing is pushed, and replies from that time count as seen. A chat whose turn is still going at a check is looked at again from the same point at the next one, so a reply written meanwhile is not lost. |
-| `POST /api/permission/ask`, `GET /api/permissions`, `POST /api/permission/answer` | Permission prompts: the plugin's hook asks, the watch answers ([Permission prompts](#permission-prompts)). |
+| `POST /api/permission/ask`, `GET /api/permissions`, `POST /api/permission/answer` | Permission prompts: the plugin's hook asks, the watch answers from the notification or the chat (`{id, allow, option}`) ([Permission prompts](#permission-prompts)). |
 | `POST /api/session/answer` | `{project, session, tool, answers}`: the answer to the question dialog a session waits on ([below](#answering-a-sessions-question-from-the-watch)). 409 when that question no longer waits or can only be answered at the computer; 400 when the answer does not fit it. |
 | `POST /api/relay/setup` | Asks a project's coordinator for a Watch relay thread ([SETUP.md](SETUP.md#5-optional-the-watch-relay-thread)). |
 | `GET`/`POST /api/workers` | A chat's own background worker limits, or (`null`) back to the defaults. |
