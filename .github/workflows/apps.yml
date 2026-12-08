@@ -1,16 +1,17 @@
 name: Apps
 # The watch and phone apps: a release build of both and their unit and screen tests. Runs on a pull
-# request and on main when the apps or their build change. It uses no secrets and the token below can
+# request, and on main and staging, when the apps or their build change. It uses no secrets and the token below can
 # only read the repository, so a pull request's code cannot publish or change anything.
 on:
   push:
-    branches: [main]
+    branches: [main, staging]
     paths: &paths
       - 'app/**'
       - 'mobile/**'
       - 'gradle/**'
       - '*.gradle.kts'
       - 'gradle.properties'
+      - 'VERSION'
       - 'gradlew'
       - 'gradlew.bat'
       - '.github/workflows/apps.yml'

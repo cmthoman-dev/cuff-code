@@ -20,10 +20,6 @@ androidComponents {
     }
 }
 
-// Optional build-time defaults so you never have to type them on the watch:
-//   ./gradlew assembleDebug -PbridgeUrl=https://... -PbridgeToken=...
-fun prop(name: String) = (project.findProperty(name) as String? ?: "").replace("\\", "\\\\").replace("\"", "\\\"")
-
 android {
     namespace = "dev.cuffcode"
     compileSdk = 37
@@ -32,11 +28,9 @@ android {
         applicationId = "dev.cuffcode"
         minSdk = 26
         targetSdk = 36
-        // Both apps take the version from gradle.properties (or -PappVersionName / -PappVersionCode).
+        // Both apps take the version from the VERSION file (build.gradle.kts), or -PappVersionName / -PappVersionCode.
         versionCode = rootProject.property("appVersionCode").toString().toInt()
         versionName = rootProject.property("appVersionName").toString()
-        buildConfigField("String", "BRIDGE_URL", "\"${prop("bridgeUrl")}\"")
-        buildConfigField("String", "BRIDGE_TOKEN", "\"${prop("bridgeToken")}\"")
     }
     signingConfigs {
         releaseKeystore?.let { key ->
@@ -61,7 +55,6 @@ android {
     }
     buildFeatures {
         compose = true
-        buildConfig = true
     }
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_25
@@ -88,6 +81,8 @@ dependencies {
     implementation("androidx.wear:wear:1.4.0")
     // ...kept in front past the first minute by an ongoing activity while the reply is awaited.
     implementation("androidx.wear:wear-ongoing:1.1.0")
+    // Opening a link on the paired phone (the setup guide, from a "not set up" screen).
+    implementation("androidx.wear:wear-remote-interactions:1.1.0")
     implementation("com.google.android.gms:play-services-wearable:20.0.1")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.11.0")
     implementation("androidx.wear.tiles:tiles:1.6.2")

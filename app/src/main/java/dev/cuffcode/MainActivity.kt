@@ -115,12 +115,30 @@ import org.json.JSONObject
 
 sealed interface Screen {
     data object Home : Screen
+    /**
+     * A setting's answers, each on a row of its own, with a line saying what it does where that helps; the one in
+     * use is marked. A row in Settings opens this instead of changing on a tap, so it is plain what a tap chose.
+     * [working] is what the tapped row says while [pick] runs.
+     * [pick] makes the change: it returns a screen to show instead of going back (what is not installed), or null.
+     * [permission]: the Android permission an answer needs, asked for before [pick].
+     */
+    class Choice(
+        val title: String,
+        val options: List<Pair<String, String>>,
+        val current: Int,
+        val permission: (Int) -> String? = { null },
+        val working: String = "Saving…",
+        val pick: suspend (Int) -> Screen?,
+    ) : Screen
+
+    /** Something picked on the watch is not set up on the computer: says so, and offers the guide on the phone. */
+    data class NotSetUp(val what: Missing) : Screen
     data object Setup : Screen
     /**
      * Asks before the watch is pointed at a bridge by something that started the app (an adb command,
      * or any other app). [accept] saves the address and token it holds; the token is never shown.
      */
-    class PairConfirm(val address: BridgeUrl.Address, val accept: () -> Unit) : Screen
+    class PairConfirm(val link: BridgeUrl.Link, val accept: () -> Unit) : Screen
     /** Settings: the rings, chat text width, voices, archived chats and the bridge. */
     data object Display : Screen
     /** The colour schemes to pick from (a row of Settings). */
@@ -279,28 +297,30 @@ class MainActivity : ComponentActivity() {
     }
 
     /**
-     * Pairing from the shell: `adb shell am start ... --es url <url> --es token <token>`; both are
-     * required together. (Without adb the phone app sends them: see [DoneListener.onRequest].)
+     * Pairing from the shell: `adb shell am start ... --es link "'cuffcode://pair?url=...&token=...&pin=...'"`,
+     * the command the bridge's setup page and pair.ps1 give: the same pairing link the phone app scans,
+     * parsed the same way ([BridgeUrl.Link.parse]). (Without adb the phone app sends it: see
+     * [DoneListener.onRequest].) The address, token or pin on their own are not taken.
      *
-     * Any app on the watch can start this activity with those extras, so nothing is saved until the
-     * person has seen where the watch would be pointed and tapped Pair: a screen shows the address
-     * (never the token). The address must be a plain http or https one, with no user name in it.
-     * True when that screen was put up.
+     * Any app on the watch can start this activity with that extra, so nothing is saved until the
+     * person has seen where the watch would be pointed, and the start of the pin of the bridge's key,
+     * and tapped Pair (never the token). True when that screen was put up.
      */
     private fun askToPair(intent: Intent?): Boolean {
-        val url = intent?.getStringExtra("url")
-        val token = intent?.getStringExtra("token")?.trim()
-        if (url.isNullOrBlank() || token.isNullOrBlank()) return false
+        if (intent == null) return false
+        val text = intent.getStringExtra("link")
+        // An older command gave the parts on their own: say to copy the new one.
+        val parts = listOf("url", "token", "pin").any { intent.hasExtra(it) }
+        if (text == null && !parts) return false
         // The intent stays with the activity: don't leave the token in it.
-        intent?.removeExtra("token")
-        val address = BridgeUrl.parse(url)
-        if (address == null) {
-            android.widget.Toast.makeText(this, "That is not a bridge address, so the watch was not paired.", android.widget.Toast.LENGTH_LONG).show()
+        for (extra in listOf("link", "url", "token", "pin")) intent.removeExtra(extra)
+        val link = BridgeUrl.Link.parse(text)
+        if (link == null) {
+            android.widget.Toast.makeText(this, "Not paired: that needs the bridge's pairing link, with its https address, token and pin (copy the command from its setup page again).", android.widget.Toast.LENGTH_LONG).show()
             return false
         }
-        val ask = Screen.PairConfirm(address) {
-            settings.url = address.origin
-            settings.token = token
+        val ask = Screen.PairConfirm(link) {
+            settings.pair(link)
             stack.clear()
             stack.add(Screen.Home)
         }
@@ -379,6 +399,8 @@ private val readFromUsed = HashSet<String>()
  */
 @Composable
 fun WatchApp(stack: SnapshotStateList<Screen>, api: Api, settings: Settings, exit: () -> Unit) {
+    // A watch updated from before Dictation was a setting: decided when the app opens, and again once it is paired.
+    LaunchedEffect(Paired.count) { DictationUpgrade.run(settings, api) }
     MaterialTheme(colors = CuffThemes.current.colors) {
         val go: (Screen) -> Unit = { next ->
             // A helper agent's chat opened from its parent chat (its tasks page) leaves the parent on
@@ -654,12 +676,14 @@ fun UsageRings(weekly: Int, context: Int) {
 fun Render(screen: Screen, api: Api, settings: Settings, homePager: PagerState, go: (Screen) -> Unit, back: () -> Unit) {
     when (screen) {
         Screen.Home -> HomeScreen(api, homePager, go)
-        Screen.Setup -> SetupScreen(settings, back)
+        Screen.Setup -> SetupScreen(settings, go, back)
         is Screen.PairConfirm -> PairConfirmScreen(screen, back)
         Screen.Display -> DisplayScreen(settings, api, go)
         Screen.Themes -> ThemesScreen(settings)
         Screen.Licences -> LicencesScreen()
         Screen.Voices -> VoicesScreen(api)
+        is Screen.NotSetUp -> NotSetUpScreen(screen.what, back)
+        is Screen.Choice -> ChoiceScreen(screen, go, back)
         is Screen.Archive -> ArchiveScreen(api, screen, back)
         Screen.Archived -> ArchivedScreen(api)
         Screen.Accounts -> AccountsScreen(api, go)
@@ -704,6 +728,7 @@ fun rememberVoiceInput(onText: (String) -> Unit, fallback: () -> Unit, onClose: 
     val closed by rememberUpdatedState(onClose)
     val context = LocalContext.current
     val system = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
+        Showing.dictating = false
         closed()
         val text = result.data?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)?.firstOrNull()?.trim()
         if (!text.isNullOrEmpty()) current(text)
@@ -711,7 +736,9 @@ fun rememberVoiceInput(onText: (String) -> Unit, fallback: () -> Unit, onClose: 
     val openSystem = {
         val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
             .putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
-        try { system.launch(intent) } catch (e: ActivityNotFoundException) { closed(); fallback() }
+        // Dictating, as on the computer's screen (VoiceActivity): the "waiting" notice and the step back from a
+        // dimmed screen leave the app alone while the watch's microphone is open.
+        try { system.launch(intent); Showing.dictating = true } catch (e: ActivityNotFoundException) { Showing.dictating = false; closed(); fallback() }
     }
     val whisper = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
         if (result.resultCode == VoiceActivity.RESULT_FALLBACK) {
@@ -724,7 +751,13 @@ fun rememberVoiceInput(onText: (String) -> Unit, fallback: () -> Unit, onClose: 
     }
     // [auto]: opened by itself after a reply was read; closes if nothing is said (VoiceActivity.EXTRA_AUTO).
     // In conversation mode the screen is left dim for it (VoiceActivity.EXTRA_DIM).
-    return { auto -> whisper.launch(Intent(context, VoiceActivity::class.java).putExtra(VoiceActivity.EXTRA_AUTO, auto).putExtra(VoiceActivity.EXTRA_DIM, Voice.on)) }
+    // Where it is turned into text is a setting (Settings, Dictation): the watch's own dictation unless the computer
+    // was chosen. Chosen, the screen still checks and starts the speech server, and comes back here for the watch's
+    // (RESULT_FALLBACK) when the computer cannot do it.
+    return { auto ->
+        if (!Settings(context).computerDictation) openSystem()
+        else whisper.launch(Intent(context, VoiceActivity::class.java).putExtra(VoiceActivity.EXTRA_AUTO, auto).putExtra(VoiceActivity.EXTRA_DIM, Voice.on))
+    }
 }
 
 @Composable
@@ -1097,7 +1130,104 @@ fun VoicesScreen(api: Api) {
     }
 }
 
-/** The rings, how wide chat text runs, and how often the rings update. Each row changes on a tap. */
+/** Work a setting starts that must not end with the screen it was started from (telling the bridge, loading a server). */
+object Background : CoroutineScope by CoroutineScope(SupervisorJob() + Dispatchers.Main)
+
+/**
+ * The computer's speech server being started because dictation was just switched to it, so the first dictation
+ * does not wait for it. Settings shows [starting] on the Dictation row.
+ */
+object SpeechWarm {
+    var starting by mutableStateOf(false)
+    private var job: Job? = null
+
+    fun start(api: Api) {
+        job?.cancel()
+        starting = true
+        job = Background.launch {
+            try {
+                val until = System.currentTimeMillis() + 90_000
+                while (System.currentTimeMillis() < until) {
+                    val server = api.speechServer()
+                    if (server.optBoolean("ready") || server.optString("state") != "starting") break
+                    delay(2_000)
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                // Not reachable now: a dictation checks again, and uses the watch's if it must.
+            } finally {
+                starting = false
+            }
+        }
+    }
+
+    fun stop() {
+        job?.cancel()
+        starting = false
+    }
+}
+
+/** [choice]'s answers, one a row; the one in use stands out. A tap makes the change and goes back to Settings. */
+@Composable
+fun ChoiceScreen(choice: Screen.Choice, go: (Screen) -> Unit, back: () -> Unit) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var busy by remember { mutableIntStateOf(-1) }
+    var asked by remember { mutableIntStateOf(-1) }
+    val choose: (Int) -> Unit = { i ->
+        if (busy < 0) {
+            busy = i
+            scope.launch {
+                val next = try { choice.pick(i) } finally { busy = -1 }
+                if (next != null) go(next) else back()
+            }
+        }
+    }
+    val ask = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        val i = asked
+        asked = -1
+        if (granted && i >= 0) choose(i)
+    }
+    ListScreen {
+        item { Header(choice.title) }
+        choice.options.forEachIndexed { i, (name, about) ->
+            item {
+                val line = if (busy == i) choice.working else if (i == choice.current) "✓ " + about.ifEmpty { "In use" } else about.ifEmpty { null }
+                RowChip(name, line, primary = i == choice.current) {
+                    val need = choice.permission(i)
+                    if (need != null && context.checkSelfPermission(need) != android.content.pm.PackageManager.PERMISSION_GRANTED) { asked = i; ask.launch(need) } else choose(i)
+                }
+            }
+        }
+    }
+}
+
+/**
+ * [what] is not set up on the computer: a line saying so, the setup guide on the phone, and OK. Shown only when
+ * a setting is switched to something that cannot work without it, so nothing closes or changes unexplained. Conversation mode itself never
+ * shows it: there the watch's dictation and voice simply take over.
+ */
+@Composable
+fun NotSetUpScreen(what: Missing, back: () -> Unit) {
+    val context = LocalContext.current
+    var note by remember { mutableStateOf("") }
+    Column(Modifier.fillMaxSize().padding(horizontal = 18.dp), verticalArrangement = Arrangement.Center, horizontalAlignment = Alignment.CenterHorizontally) {
+        Text(what.text, fontSize = 13.sp, textAlign = TextAlign.Center)
+        if (note.isNotEmpty()) Text(note, fontSize = 11.sp, color = Color.Gray, textAlign = TextAlign.Center, modifier = Modifier.padding(top = 4.dp))
+        Spacer(Modifier.height(8.dp))
+        Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+            // Named for what it opens: the install steps, on the phone, where there is room to read them.
+            androidx.wear.compose.material.CompactChip(
+                onClick = { note = "Opening…"; SetupGuide.openOnPhone(context, what) { ok -> note = if (ok) SetupGuide.OPENED else SetupGuide.NO_PHONE } },
+                label = { Text(SetupGuide.BUTTON, fontSize = 12.sp, maxLines = 1) },
+            )
+            androidx.wear.compose.material.CompactChip(onClick = back, label = { Text("OK", fontSize = 12.sp) }, colors = androidx.wear.compose.material.ChipDefaults.secondaryChipColors())
+        }
+    }
+}
+
+/** Settings. A row names what is in use; a tap opens its answers on a screen of their own ([Screen.Choice]). */
 @Composable
 fun DisplayScreen(settings: Settings, api: Api, go: (Screen) -> Unit) {
     val context = LocalContext.current
@@ -1107,13 +1237,15 @@ fun DisplayScreen(settings: Settings, api: Api, go: (Screen) -> Unit) {
     // in the rows these were asked for again (and a note like "Not saved" lost) each time they came back.
     var match by remember { mutableStateOf<Api.VoiceMatch?>(null) }
     var note by remember { mutableStateOf("Looking…") }
-    var levelNote by remember { mutableStateOf<String?>(null) }
     LaunchedEffect(Unit) {
         note = try { api.voiceMatch().also { match = it }.let { if (!it.enrolled) "Off · tap to record your voice" else if (it.on) "On · only your voice" else "Off" } }
         catch (e: CancellationException) { throw e } catch (e: Exception) { "Not reachable" }
     }
     var voiceLabel by remember { mutableStateOf("Looking…") }
     var voiceHas by remember { mutableStateOf(false) }
+    // What is set up on the computer (null: an older bridge, or not reachable: nothing is said then).
+    var setup by remember { mutableStateOf<Api.SetupInfo?>(null) }
+    LaunchedEffect(Unit) { setup = api.setup() }
     LaunchedEffect(Unit) {
         voiceLabel = try {
             val got = api.voices()
@@ -1133,52 +1265,92 @@ fun DisplayScreen(settings: Settings, api: Api, go: (Screen) -> Unit) {
         }
         item {
             RowChip("Weekly usage ring", if (Rings.showWeekly) "On, app and tile" else "Off") {
-                settings.weeklyRing = !Rings.showWeekly
-                Rings.showWeekly = settings.weeklyRing
-                TileService.getUpdater(context).requestUpdate(SessionsTileService::class.java)
+                go(Screen.Choice("Weekly usage ring", listOf("On" to "App and tile", "Off" to "No ring"), if (Rings.showWeekly) 0 else 1) { i ->
+                    settings.weeklyRing = i == 0
+                    Rings.showWeekly = settings.weeklyRing
+                    TileService.getUpdater(context).requestUpdate(SessionsTileService::class.java)
+                    null
+                })
             }
         }
         item {
             RowChip("Context ring", if (Rings.showContext) "On, in chats" else "Off") {
-                settings.contextRing = !Rings.showContext
-                Rings.showContext = settings.contextRing
+                go(Screen.Choice("Context ring", listOf("On" to "In chats", "Off" to "No ring"), if (Rings.showContext) 0 else 1) { i ->
+                    settings.contextRing = i == 0
+                    Rings.showContext = settings.contextRing
+                    null
+                })
             }
         }
         item {
             RowChip("Chat text width", TEXT_WIDTHS[Rings.textWidth].first) {
-                settings.textWidth = (Rings.textWidth + 1) % TEXT_WIDTHS.size
-                Rings.textWidth = settings.textWidth
+                go(Screen.Choice("Chat text width", TEXT_WIDTHS.map { it.first to "" }, Rings.textWidth) { i ->
+                    settings.textWidth = i
+                    Rings.textWidth = i
+                    null
+                })
             }
         }
         item {
             RowChip("Ring updates", if (Rings.passiveSec > 0) "Every ${span(Rings.passiveSec)}" else "Off") {
-                settings.ringPassive = next(PASSIVE_CHOICES, Rings.passiveSec)
-                Rings.passiveSec = settings.ringPassive
+                go(Screen.Choice("Ring updates", PASSIVE_CHOICES.map { (if (it > 0) "Every ${span(it)}" else "Off") to "" }, PASSIVE_CHOICES.indexOf(Rings.passiveSec)) { i ->
+                    settings.ringPassive = PASSIVE_CHOICES[i]
+                    Rings.passiveSec = settings.ringPassive
+                    null
+                })
             }
         }
         item {
             RowChip("Ring updates on use", if (Rings.onUseSec > 0) "At most every ${span(Rings.onUseSec)}" else "Off") {
-                settings.ringOnUse = next(ON_USE_CHOICES, Rings.onUseSec)
-                Rings.onUseSec = settings.ringOnUse
+                go(Screen.Choice("Ring updates on use", ON_USE_CHOICES.map { (if (it > 0) "Every ${span(it)}" else "Off") to "" }, ON_USE_CHOICES.indexOf(Rings.onUseSec)) { i ->
+                    settings.ringOnUse = ON_USE_CHOICES[i]
+                    Rings.onUseSec = settings.ringOnUse
+                    null
+                })
             }
         }
         item { Header("Dictation") }
         item {
+            // Watch (the default) or Computer, chosen on a screen of its own. Choosing the computer asks the bridge first:
+            // with no speech server installed there, it says so and stays on Watch. With one, the server is started
+            // now, so the first dictation does not wait for it to load.
+            val onComputer = settings.computerDictation
+            RowChip("Dictation", if (!onComputer) "Watch" else if (SpeechWarm.starting) "Computer · starting…" else "Computer") {
+                go(Screen.Choice("Dictation", listOf("Watch" to "No setup needed", "Computer" to "Your speech server"), if (onComputer) 1 else 0, working = "Checking…") { i ->
+                    if (i == 0) {
+                        settings.computerDictation = false
+                        SpeechWarm.stop()
+                        null
+                    } else if (api.setup()?.dictation == false) {
+                        Screen.NotSetUp(Missing.DICTATION)
+                    } else {
+                        settings.computerDictation = true
+                        SpeechWarm.start(api)
+                        null
+                    }
+                })
+            }
+        }
+        item {
             // How long you can stop to think before the transcript starts a new sentence (a part the
             // PC has finished reading). Used by the next voice message.
-            var pause by remember { mutableStateOf(settings.voicePause) }
-            RowChip("Pause before new sentence", "${pause}s · tap to change") {
-                pause = VOICE_PAUSES[(VOICE_PAUSES.indexOf(pause) + 1) % VOICE_PAUSES.size]
-                settings.voicePause = pause
+            val pause = settings.voicePause
+            RowChip("Pause before new sentence", "${pause}s") {
+                go(Screen.Choice("Pause before new sentence", VOICE_PAUSES.map { (if (it == 1) "1 second" else "$it seconds") to "" }, VOICE_PAUSES.indexOf(pause)) { i ->
+                    settings.voicePause = VOICE_PAUSES[i]
+                    null
+                })
             }
         }
         item {
             // Stop talking this long and the voice message sends itself, without tapping Send. The
             // Send button counts down the last 3 seconds; tap it then to keep thinking.
-            var auto by remember { mutableStateOf(settings.voiceAutoSend) }
-            RowChip("Send after a pause", if (auto > 0) "After ${auto}s quiet · tap to change" else "Off · tap to change") {
-                auto = VOICE_AUTO_SENDS[(VOICE_AUTO_SENDS.indexOf(auto) + 1) % VOICE_AUTO_SENDS.size]
-                settings.voiceAutoSend = auto
+            val auto = settings.voiceAutoSend
+            RowChip("Send after a pause", if (auto > 0) "After ${auto}s quiet" else "Off") {
+                go(Screen.Choice("Send after a pause", VOICE_AUTO_SENDS.map { (if (it > 0) "$it seconds" else "Off") to "" }, VOICE_AUTO_SENDS.indexOf(auto)) { i ->
+                    settings.voiceAutoSend = VOICE_AUTO_SENDS[i]
+                    null
+                })
             }
         }
         item { Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -1199,50 +1371,58 @@ fun DisplayScreen(settings: Settings, api: Api, go: (Screen) -> Unit) {
                     } catch (e: CancellationException) { throw e } catch (e: Exception) { note = e.message ?: "Not reachable" }
                 }
             }
-            RowChip("Voice match", note, onLong = startRecording) {
+            RowChip("Voice match", note, onLong = { if (setup?.dictation == false) go(Screen.NotSetUp(Missing.VOICE_MATCH)) else startRecording() }) {
+                if (setup?.dictation == false) { go(Screen.NotSetUp(Missing.VOICE_MATCH)); return@RowChip }
                 val now = match ?: return@RowChip
                 if (!now.enrolled) startRecording()
-                else scope.launch {
-                    try { match = api.setVoiceMatch(!now.on).also { note = if (it.on) "On · only your voice" else "Off" } }
-                    catch (e: CancellationException) { throw e } catch (e: Exception) { note = e.message ?: "Not reachable" }
-                }
+                else go(Screen.Choice("Voice match", listOf("On" to "Only your voice", "Off" to "Every voice"), if (now.on) 0 else 1) { i ->
+                    try { api.setVoiceMatch(i == 0) } catch (e: CancellationException) { throw e } catch (e: Exception) { }
+                    null
+                })
             }
-            // Strictness: how alike to your voiceprint speech must be to be kept. Tap for the next one;
-            // looser keeps more of what you say, and more of other people.
+            // Strictness: how alike to your voiceprint speech must be to be kept. Looser keeps more of what you
+            // say, and more of other people.
             val m = match
             if (m != null && m.enrolled && m.levels.isNotEmpty()) {
                 val names = listOf("Strict", "Normal", "Loose", "Very loose")
                 val at = m.levels.indexOfFirst { kotlin.math.abs(it - m.level) < 0.001 }.coerceAtLeast(0)
-                RowChip("Match strictness", levelNote ?: names.getOrElse(at) { "%.2f".format(m.level) }) {
-                    val next = m.levels[(at + 1) % m.levels.size]
-                    scope.launch {
-                        try { match = api.setVoiceMatchLevel(next); levelNote = null }
-                        catch (e: CancellationException) { throw e } catch (e: Exception) { levelNote = e.message ?: "Not reachable" }
-                    }
+                RowChip("Match strictness", names.getOrElse(at) { "%.2f".format(m.level) }) {
+                    go(Screen.Choice("Match strictness", m.levels.mapIndexed { i, level -> names.getOrElse(i) { "%.2f".format(level) } to "" }, at) { i ->
+                        try { api.setVoiceMatchLevel(m.levels[i]) } catch (e: CancellationException) { throw e } catch (e: Exception) { }
+                        null
+                    })
                 }
             }
         } }
         item { Header("Conversation mode") }
         item {
-            // Off: the watch's own voice reads, and the bridge unloads its voice model and leaves it so.
-            val scope = rememberCoroutineScope()
+            // Off: the watch voice reads, and the bridge unloads its voice model and leaves it so. On, with no voice
+            // server installed on the computer, says so and stays off.
             RowChip("Use computer voice", if (Voice.computer) "On" else "Off · model stays unloaded") {
-                Voice.computer = !Voice.computer
-                settings.computerVoice = Voice.computer
-                Voice.reader(context, api).stop()
-                // Off unloads the voice model; on only loads it when conversation mode is on.
-                scope.launch { runCatching { if (!Voice.computer) api.voice(false) else if (Voice.on) api.voice(true) } }
+                go(Screen.Choice("Use computer voice", listOf("On" to "Computer reads replies", "Off" to "Watch voice reads"), if (Voice.computer) 0 else 1, working = "Checking…") { i ->
+                    if (i == 0 && api.setup()?.voice == false) return@Choice Screen.NotSetUp(Missing.VOICE)
+                    Voice.computer = i == 0
+                    settings.computerVoice = Voice.computer
+                    Voice.reader(context, api).stop()
+                    // Off unloads the voice model; on only loads it when conversation mode is on.
+                    Background.launch { runCatching { if (!Voice.computer) api.voice(false) else if (Voice.on) api.voice(true) } }
+                    null
+                })
             }
         }
         item {
             // The computer's voice and speaking style, when the bridge has its speech server.
-            RowChip("Computer voice", if (Voice.computer) voiceLabel else "Off", enabled = voiceHas && Voice.computer) { go(Screen.Voices) }
+            // Chosen (Use computer voice is on) but not set up on the computer: the tap says so.
+            val missing = Voice.computer && setup?.voice == false
+            RowChip("Computer voice", if (Voice.computer) voiceLabel else "Off", enabled = missing || (voiceHas && Voice.computer)) {
+                go(if (missing) Screen.NotSetUp(Missing.VOICE) else Screen.Voices)
+            }
         }
         item {
-            // Each tap moves to the next voice and reads a line in it.
+            // The watch's voices, numbered. Picking one reads a line in it.
             val speaker = remember { Voice.speaker(context) }
             LaunchedEffect(Unit) { speaker.warm() }
-            var picked by remember { mutableStateOf(settings.voice) }
+            val picked = settings.voice
             val all = if (speaker.ready) speaker.choices() else emptyList()
             val at = all.indexOfFirst { it.name == picked.ifEmpty { speaker.current } }.coerceAtLeast(0)
             val label = when {
@@ -1251,75 +1431,68 @@ fun DisplayScreen(settings: Settings, api: Api, go: (Screen) -> Unit) {
                 else -> "${at + 1} of ${all.size}" + if (all[at].isNetworkConnectionRequired) " · online" else ""
             }
             RowChip("Watch voice", label) {
-                if (all.isNotEmpty()) {
-                    val next = all[(at + 1) % all.size]
-                    picked = next.name
-                    settings.voice = next.name
-                    speaker.use(next.name)
+                if (all.isNotEmpty()) go(Screen.Choice("Watch voice", all.mapIndexed { i, v -> "Voice ${i + 1}" to if (v.isNetworkConnectionRequired) "Online" else "" }, at) { i ->
+                    settings.voice = all[i].name
+                    speaker.use(all[i].name)
                     speaker.stop()
                     speaker.say("This is how I sound when I read a reply to you.")
-                }
+                    null
+                })
             }
         }
         item { Header("Notifications") }
         item {
             // A notification when Claude has answered and the chat is no longer open; the phone does the waiting.
-            var on by remember { mutableStateOf(settings.notify) }
-            val scope = rememberCoroutineScope()
-            val ask = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
-                settings.notify = granted
-                on = granted
-            }
+            val on = settings.notify
             RowChip("Reply notifications", if (!on) "Off" else if (settings.viaPhone) "On, through the phone" else "Needs the phone connection") {
-                if (on) {
-                    settings.notify = false
-                    on = false
-                } else if (android.os.Build.VERSION.SDK_INT >= 33 &&
-                    context.checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS) != android.content.pm.PackageManager.PERMISSION_GRANTED
-                ) {
-                    ask.launch(android.Manifest.permission.POST_NOTIFICATIONS)
-                } else {
-                    settings.notify = true
-                    on = true
-                }
-                scope.launch { api.syncPoll() }
+                go(Screen.Choice(
+                    "Reply notifications", listOf("On" to "When Claude has answered", "Off" to "None"), if (on) 0 else 1,
+                    permission = { i -> if (i == 0 && android.os.Build.VERSION.SDK_INT >= 33) android.Manifest.permission.POST_NOTIFICATIONS else null },
+                ) { i ->
+                    settings.notify = i == 0
+                    Background.launch { runCatching { api.syncPoll() } }
+                    null
+                })
             }
         }
         item {
             // The computer checks every minute and pushes new replies in any chat over a request the phone keeps open.
-            var push by remember { mutableStateOf(settings.push) }
-            val scope = rememberCoroutineScope()
+            val push = settings.push
             RowChip("Push new replies", if (push) "On · within a minute or so" else "Off") {
-                push = !push
-                settings.push = push
-                scope.launch { api.syncPoll() }
+                go(Screen.Choice("Push new replies", listOf("On" to "Within about a minute", "Off" to "Backup check only"), if (push) 0 else 1) { i ->
+                    settings.push = i == 0
+                    Background.launch { runCatching { api.syncPoll() } }
+                    null
+                })
             }
         }
         item {
             // The backup: the phone asks the bridge itself this often, for what a paused push missed.
-            var minutes by remember { mutableIntStateOf(settings.poll) }
-            val scope = rememberCoroutineScope()
+            val minutes = settings.poll
             RowChip("Backup check", if (minutes == 0) "Never" else "Every $minutes min, by the phone") {
                 val steps = listOf(0, 5, 15, 30, 60)
-                minutes = steps[(steps.indexOf(minutes) + 1) % steps.size]
-                settings.poll = minutes
-                scope.launch { api.syncPoll() }
+                go(Screen.Choice("Backup check", steps.map { (if (it == 0) "Never" else "Every $it min") to "" }, steps.indexOf(minutes)) { i ->
+                    settings.poll = steps[i]
+                    Background.launch { runCatching { api.syncPoll() } }
+                    null
+                })
             }
         }
         item { Header("Chats and projects") }
         item { RowChip("Archived chats", "Tap one to bring it back") { go(Screen.Archived) } }
         item {
             // Off: project chats are read with the computer's own login only, which costs nothing.
-            var fallback by remember { mutableStateOf(settings.relayFallback) }
-            val scope = rememberCoroutineScope()
+            val fallback = settings.relayFallback
             RowChip("Haiku relay fallback", if (fallback) "On · uses Haiku turns" else "Off") {
-                fallback = !fallback
-                settings.relayFallback = fallback
-                scope.launch { runCatching { api.relayFallback(fallback) } }
+                go(Screen.Choice("Haiku relay fallback", listOf("On" to "May use Haiku turns", "Off" to "Computer login only"), if (fallback) 0 else 1) { i ->
+                    settings.relayFallback = i == 0
+                    Background.launch { runCatching { api.relayFallback(i == 0) } }
+                    null
+                })
             }
         }
         item { Header("Background workers") }
-        workerLimitRows(workers)
+        workerLimitRows(workers, go)
         item { Header("Bridge") }
         item { RowChip("Accounts", "Signed in on the computer, weekly usage") { go(Screen.Accounts) } }
         item { RowChip("Bridge setup", if (settings.viaPhone) "Through phone" else "Watch Wi-Fi / LTE") { go(Screen.Setup) } }
@@ -1330,7 +1503,7 @@ fun DisplayScreen(settings: Settings, api: Api, go: (Screen) -> Unit) {
 
 /**
  * The limits on helper agents Claude starts: how many at once, and the strongest model and effort
- * one gets unless you ask Claude for more. Kept on the bridge; a tap steps on. [chat]: a chat's own
+ * one gets unless you ask Claude for more. Kept on the bridge; a tap opens a row's answers. [chat]: a chat's own
  * limits over the defaults (on its Model screen). Read with [workerLimitRows], a row per list item
  * (one tall item at the end of a list can't scroll fully into view).
  */
@@ -1343,6 +1516,14 @@ class WorkerLimitsState(private val api: Api, val chat: Pair<String, String>?, p
         try {
             if (chat == null) w = api.workers() else api.chatWorkers(chat.first, chat.second).let { w = it.first; own = it.second }
         } catch (e: CancellationException) { throw e } catch (e: Exception) { failed = true }
+    }
+
+    /** Saves [next] and waits for the bridge: for a screen of answers, which outlives the list this state belongs to. */
+    suspend fun save(next: Api.Workers) {
+        try {
+            if (chat == null) w = api.setWorkers(next)
+            else api.setChatWorkers(chat.first, chat.second, next).let { w = it.first; own = it.second }
+        } catch (e: CancellationException) { throw e } catch (e: Exception) { }
     }
 
     fun change(next: Api.Workers?) {
@@ -1365,16 +1546,20 @@ fun rememberWorkerLimits(api: Api, chat: Pair<String, String>? = null): WorkerLi
     return state
 }
 
-fun ScalingLazyListScope.workerLimitRows(s: WorkerLimitsState) {
-    fun <T> step(list: List<T>, v: T) = list[(list.indexOf(v) + 1) % list.size]
+fun ScalingLazyListScope.workerLimitRows(s: WorkerLimitsState, go: (Screen) -> Unit) {
     val cap = { t: String -> t.replaceFirstChar { it.uppercase() } }
+    val counts = listOf(1, 2, 3, 4, 6)
+    val models = listOf("haiku", "sonnet", "opus", "fable")
+    val efforts = listOf("low", "medium", "high", "xhigh", "max")
     item {
         val now = s.w
         if (now == null) Note(if (s.failed) "Can't reach the bridge" else "Loading…")
-        else RowChip("At once", "Up to ${now.max} running") { s.change(now.copy(max = step(listOf(1, 2, 3, 4, 6), now.max))) }
+        else RowChip("At once", "Up to ${now.max} running") {
+            go(Screen.Choice("At once", counts.map { (if (it == 1) "1 helper" else "$it helpers") to "" }, counts.indexOf(now.max)) { i -> s.save(now.copy(max = counts[i])); null })
+        }
     }
-    item { s.w?.let { now -> RowChip("Strongest model", cap(now.model)) { s.change(now.copy(model = step(listOf("haiku", "sonnet", "opus", "fable"), now.model))) } } }
-    item { s.w?.let { now -> RowChip("Highest effort", cap(now.effort)) { s.change(now.copy(effort = step(listOf("low", "medium", "high", "xhigh", "max"), now.effort))) } } }
+    item { s.w?.let { now -> RowChip("Strongest model", cap(now.model)) { go(Screen.Choice("Strongest model", models.map { cap(it) to "" }, models.indexOf(now.model)) { i -> s.save(now.copy(model = models[i])); null }) } } }
+    item { s.w?.let { now -> RowChip("Highest effort", cap(now.effort)) { go(Screen.Choice("Highest effort", efforts.map { cap(it) to "" }, efforts.indexOf(now.effort)) { i -> s.save(now.copy(effort = efforts[i])); null }) } } }
     if (s.chat != null) item {
         if (s.w == null) return@item
         if (s.own) RowChip("Use default", "Settings › Background workers") { s.change(null) }
@@ -2235,6 +2420,8 @@ fun ChatScreen(api: Api, chat: Screen.Chat, go: (Screen) -> Unit) {
     // Back from another screen (its details, its model, a helper): the chat as last fetched shows at
     // once while it is fetched again, in place of an empty screen.
     val kept = remember { chat.session?.let { api.cachedThread(chat.project, it, chat.agent) } }
+    // Pictures that couldn't be had last time are asked for again, once, each time the chat opens.
+    LaunchedEffect(Unit) { api.retryPictures() }
     var messages by remember { mutableStateOf(kept?.messages ?: emptyList()) }
     var loading by remember { mutableStateOf(chat.session != null && kept == null) }
     val owner = context as? LifecycleOwner
@@ -2790,7 +2977,7 @@ fun ChatScreen(api: Api, chat: Screen.Chat, go: (Screen) -> Unit) {
                                 if (newest && ask.isNotEmpty() && card.kind == "question") continue
                                 // The newest message's buttons answer it, when a reply can go in.
                                 val canReply = newest && card.kind == "next" && !readOnly && !sending && (cloud || !busy)
-                                CardView(card, if (canReply) say else null) { api.picture(it) }
+                                CardView(card, if (canReply) say else null) { id, v -> api.picture(id, v) }
                             }
                         }
                     }
@@ -2939,48 +3126,61 @@ fun Bubble(message: Message, maxLines: Int = Int.MAX_VALUE) {
     }
 }
 
-/** Asks before pairing with the bridge an adb command (or another app) named: its address, never the token. */
+/**
+ * Asks before pairing with the bridge an adb command (or another app) named: its address and the start
+ * of the pin of its key (as the bridge's setup page shows it under Checks), never the token.
+ */
 @Composable
 fun PairConfirmScreen(ask: Screen.PairConfirm, cancel: () -> Unit) {
     ListScreen {
         item { Header("Pair?") }
-        item { Note("Pair with ${ask.address.hostPort}?") }
-        BridgeUrl.warningFor(ask.address.origin)?.let { warning -> item { Note(warning) } }
+        item { Note("Pair with ${ask.link.address.hostPort}?") }
+        item { Note("Key ${ask.link.pinStart}…: the same as on the bridge's setup page?") }
         item { Note("Only if you just started this: it points the watch at that bridge.") }
         item { RowChip("Pair", primary = true, onClick = ask.accept) }
         item { RowChip("Cancel", onClick = cancel) }
     }
 }
 
+/**
+ * Where the watch reaches the bridge. The address, token and pin are never typed here: they come only
+ * from pairing (the phone app scans the code on the bridge's setup page, or the adb command it gives),
+ * and this screen says which bridge the watch is paired with, or how to pair it.
+ */
 @Composable
-fun SetupScreen(settings: Settings, done: () -> Unit) {
-    var url by remember { mutableStateOf(settings.url) }
-    var token by remember { mutableStateOf(settings.token) }
-    var viaPhone by remember { mutableStateOf(settings.viaPhone) }
-    val editUrl = rememberTextInput("Bridge URL") { settings.url = it; url = settings.url }
-    val editToken = rememberTextInput("Bridge token") { settings.token = it; token = settings.token }
-    // First run: the phone app may send the address and token (Paired); leave once they are in.
+fun SetupScreen(settings: Settings, go: (Screen) -> Unit, done: () -> Unit) {
+    var paired by remember { mutableStateOf(settings.configured) }
+    var where by remember { mutableStateOf(BridgeUrl.parse(settings.url)?.hostPort.orEmpty()) }
+    val viaPhone = settings.viaPhone
+    // Not paired yet: the phone app sends the address, token and pin (Paired); leave once they are in.
     val firstRun = remember { !settings.configured }
     LaunchedEffect(Paired.count) {
         if (Paired.count == 0) return@LaunchedEffect
-        url = settings.url
-        token = settings.token
-        if (firstRun && settings.configured) done()
+        paired = settings.configured
+        where = BridgeUrl.parse(settings.url)?.hostPort.orEmpty()
+        if (firstRun && paired) done()
     }
     ListScreen {
         item { Header("Bridge setup") }
-        if (firstRun) item { Note("Easiest: open Cuff Code on the phone and scan the pairing code from the bridge's setup page.") }
-        item { RowChip("Bridge URL", url.ifEmpty { "Not set" }, onClick = editUrl) }
-        // The bridge is plain http on the home network; away from it the token would cross the internet in clear.
-        BridgeUrl.warningFor(url, if (viaPhone) "http" else "https")?.let { warning -> item { Note(warning) } }
-        item { RowChip("Token", if (token.isEmpty()) "Not set" else "Set", onClick = editToken) }
+        item { Note(if (paired) "Paired with $where" else "Not paired") }
+        item {
+            Note(
+                when {
+                    settings.pairedBeforeHttps && !paired -> "Paired before the bridge used https: pair again. Open Cuff Code on the phone and scan the pairing code on the bridge's setup page."
+                    !paired -> "To pair: open Cuff Code on the phone and scan the pairing code on the bridge's setup page."
+                    else -> "To change it, pair again: scan the code on the bridge's setup page with the phone app."
+                }
+            )
+        }
         item {
             RowChip("Connection", if (viaPhone) "Through phone" else "Watch Wi-Fi / LTE") {
-                settings.viaPhone = !viaPhone
-                viaPhone = settings.viaPhone
+                go(Screen.Choice("Connection", listOf("Through phone" to "The phone reaches the computer", "Watch Wi-Fi / LTE" to "The watch reaches it itself"), if (viaPhone) 0 else 1) { i ->
+                    settings.viaPhone = i == 0
+                    null
+                })
             }
         }
-        item { RowChip("Done", primary = true, enabled = url.isNotEmpty() && token.isNotEmpty(), onClick = done) }
+        item { RowChip("Done", primary = true, enabled = paired, onClick = done) }
     }
 }
 
@@ -3116,7 +3316,7 @@ fun ModelScreen(api: Api, screen: Screen.Model, go: (Screen) -> Unit) {
         if (screen.helpers > 0) {
             item { RowChip("Helpers", count(screen.helpers, "helper", "helpers")) { go(Screen.Helpers(screen.project, screen.session, screen.title)) } }
         }
-        if (!now.thread) workerLimitRows(workers)
+        if (!now.thread) workerLimitRows(workers, go)
     }
 }
 

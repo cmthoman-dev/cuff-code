@@ -1,0 +1,172 @@
+name: Staging
+# The way a change reaches a release ("Releases" in docs/SETUP.md). Pull requests are merged into `staging`, never
+# straight into `main`; what is on staging is tested as release candidates; merging staging into main is the release.
+#
+#   A push to staging    works out the next release's version from the pull requests merged since the last release
+#                        (scripts/next-version.js: a feature is a minor release, a fix a patch, the `breaking` label a
+#                        major one) and says so in the run's summary and in the title of the staging-to-main pull
+#                        request, if one is open. It changes nothing in the repository.
+#   Run workflow         (Actions, Staging, Run workflow, on the staging branch) cuts a release candidate: it writes
+#                        that version to VERSION and the plugin on staging if they do not say it yet, tags staging
+#                        vX.Y.Z-rc.N (N counts up for that version) and starts the Release workflow on the tag,
+#                        which builds and signs it and publishes it as a pre-release (--update --pre).
+#   A push to main       tags main vX.Y.Z when its VERSION is newer than the last release, starts the Release
+#                        workflow on the tag, and moves staging up to main when it can.
+#
+# Never triggered by a pull request: the jobs that write run only for the two branches and for a run you start. A
+# tag or commit pushed with this workflow's token starts no other workflow by itself, which is why the Release, Apps
+# and Bridge workflows are started here by name.
+on:
+  push:
+    branches: [staging, main]
+  workflow_dispatch:
+
+# One at a time, in order: a candidate is never cut from a branch another run is writing to.
+concurrency:
+  group: staging
+  cancel-in-progress: false
+
+# Read-only by default; each job gets what it needs.
+permissions:
+  contents: read
+
+jobs:
+  # What the next release would be, after each merge into staging.
+  next:
+    if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/staging' }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pull-requests: write # the title of the staging-to-main pull request
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      # Actions are pinned to a full commit SHA (the tag is in the comment); update both together.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0 # the merges since the last release's tag
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 26
+      - name: Work out the next version
+        run: |
+          set -eu
+          node scripts/next-version.js > "$RUNNER_TEMP/next" 2> "$RUNNER_TEMP/notes" || { cat "$RUNNER_TEMP/notes" >&2; exit 1; }
+          cat "$RUNNER_TEMP/next" "$RUNNER_TEMP/notes"
+          version="$(sed -n 's/^version=//p' "$RUNNER_TEMP/next")"
+          previous="$(sed -n 's/^previous=//p' "$RUNNER_TEMP/next")"
+          level="$(sed -n 's/^level=//p' "$RUNNER_TEMP/next")"
+          pulls="$(sed -n 's/^pulls=//p' "$RUNNER_TEMP/next")"
+          if [ "$(sed -n 's/^release=//p' "$RUNNER_TEMP/next")" != "true" ]; then
+            echo "Nothing on staging asks for a release yet (last release: $previous)." >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          {
+            echo "### The next release is $version"
+            echo "Last release: $previous. Highest change since: $level. Pull requests: ${pulls:-none}."
+            cat "$RUNNER_TEMP/notes"
+            echo
+            echo "To test it as a whole, cut a release candidate: Actions, Staging, Run workflow, on the staging branch."
+          } >> "$GITHUB_STEP_SUMMARY"
+          number="$(gh pr list --base main --head staging --state open --json number --jq '.[0].number // empty')"
+          if [ -n "$number" ]; then gh pr edit "$number" --title "Release $version"; fi
+
+  # A release candidate of what is on staging now.
+  candidate:
+    if: ${{ github.event_name == 'workflow_dispatch' }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write # the version commit on staging, and the tag
+      actions: write # to start the Release workflow on the tag
+      pull-requests: read # each merged pull request's branch and labels
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - name: Only from staging
+        env:
+          REF: ${{ github.ref }}
+        run: |
+          [ "$REF" = "refs/heads/staging" ] || { echo "::error::A release candidate is cut from staging: choose the staging branch under 'Use workflow from'."; exit 1; }
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 26
+      - name: Write the version, tag the candidate and start its build
+        run: |
+          set -eu
+          fail() { echo "::error::$1" >&2; exit 1; }
+          node scripts/next-version.js --write > "$RUNNER_TEMP/next"
+          cat "$RUNNER_TEMP/next"
+          version="$(sed -n 's/^version=//p' "$RUNNER_TEMP/next")"
+          [ "$(sed -n 's/^release=//p' "$RUNNER_TEMP/next")" = "true" ] || fail "Nothing on staging asks for a release: only docs, tests or chores were merged since $(sed -n 's/^previous=//p' "$RUNNER_TEMP/next")."
+          node scripts/check-version.js
+          changed=false
+          if ! git diff --quiet; then
+            git config user.name "github-actions[bot]"
+            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+            git commit -q -am "Version $version"
+            git push origin HEAD:refs/heads/staging
+            changed=true
+          fi
+          # The candidate's number: one more than the highest there is for this version.
+          last="$(git tag -l "v$version-rc.*" | sed -n 's/^.*-rc\.\([0-9][0-9]*\)$/\1/p' | sort -n | tail -n 1)"
+          tag="v$version-rc.$(( ${last:-0} + 1 ))"
+          git tag "$tag"
+          git push origin "refs/tags/$tag"
+          gh workflow run release.yml --ref "$tag"
+          # The version commit was pushed with this run's token, so nothing tested it: start the tests on it.
+          if [ "$changed" = "true" ]; then
+            gh workflow run bridge.yml --ref staging
+            gh workflow run apps.yml --ref staging
+          fi
+          {
+            echo "### Release candidate $tag"
+            echo "Commit $(git rev-parse HEAD) on staging. The Release workflow is building it: when it ends, the candidate is a published pre-release under Releases (node bridge/bridge.js --update --pre installs it)."
+          } >> "$GITHUB_STEP_SUMMARY"
+
+  # The release itself: staging has been merged into main.
+  release:
+    if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write # the tag, and moving staging up to main
+      actions: write # to start the Release workflow on the tag
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 26
+      - name: Tag the release and start its build
+        run: |
+          set -eu
+          version="$(tr -d '[:space:]' < VERSION)"
+          tag="v$version"
+          previous="$(git tag -l 'v*' --sort=-v:refname | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | head -n 1 || true)"
+          if git rev-parse -q --verify "refs/tags/$tag" > /dev/null; then
+            echo "main is still at $version, which is released already: nothing to tag." >> "$GITHUB_STEP_SUMMARY"
+          elif ! node scripts/check-version.js --tag "$tag" --previous "$previous"; then
+            echo "::warning::main's VERSION ($version) is not a version newer than the last release ($previous): nothing was tagged."
+          else
+            git tag "$tag"
+            git push origin "refs/tags/$tag"
+            gh workflow run release.yml --ref "$tag"
+            echo "Tagged $tag. The Release workflow is building it: when it ends, the release is a draft under Releases, for you to read and publish." >> "$GITHUB_STEP_SUMMARY"
+          fi
+      # staging starts the next release from what was released. Only ever a fast-forward: when main holds something
+      # staging does not descend from (a squashed merge, a hotfix), merge main into staging with a pull request.
+      - name: Move staging up to main
+        run: |
+          set -eu
+          if git merge-base --is-ancestor origin/staging HEAD; then
+            git push origin HEAD:refs/heads/staging
+            echo "staging is at main." >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "::warning::staging has commits that are not on main, so it was not moved. Merge main into staging with a pull request."
+          fi

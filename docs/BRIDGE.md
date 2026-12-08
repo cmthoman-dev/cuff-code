@@ -9,7 +9,9 @@ phone and the speech servers: [ARCHITECTURE.md](ARCHITECTURE.md). Installing it:
 ## Contents
 
 - [Starting and stopping](#starting-and-stopping)
+- [Versions and updating](#versions-and-updating)
 - [Setup page](#setup-page)
+- [https on the home network](#https-on-the-home-network)
 - [Settings](#settings)
 - [The Claude CLI's saved login](#the-claude-clis-saved-login)
 - [Chats as background sessions (Remote Control)](#chats-as-background-sessions-remote-control)
@@ -19,6 +21,7 @@ phone and the speech servers: [ARCHITECTURE.md](ARCHITECTURE.md). Installing it:
   - [Permission prompts](#permission-prompts)
 - [Files it keeps](#files-it-keeps)
 - [What it serves](#what-it-serves)
+  - [Pictures](#pictures)
   - [A coordinator's question cards](#a-coordinators-question-cards)
   - [Questions as notifications](#questions-as-notifications)
   - [Answering a session's question from the watch](#answering-a-sessions-question-from-the-watch)
@@ -31,6 +34,8 @@ phone and the speech servers: [ARCHITECTURE.md](ARCHITECTURE.md). Installing it:
 | Start in the background, if not running | `.\bridge\start.ps1` |
 | Stop | `.\bridge\start.ps1 -Stop` |
 | Restart (after `git pull`, or a settings change) | `.\bridge\start.ps1 -Restart` |
+| Update to the newest release (signature checked), restarting the bridge ([below](#versions-and-updating)) | `node bridge\bridge.js --update` (check first: `--check-update`) or `.\bridge\start.ps1 -Update` |
+| Back to the version before the last update | `node bridge\bridge.js --rollback` or `.\bridge\start.ps1 -Rollback` |
 | Restart Claude Code's background services and sessions too ([below](#restarting-the-background-sessions)) | `node bridge\restart-sessions.js` |
 | Run in the foreground, to watch its output | `node bridge\bridge.js` |
 | Check the installation (reads only; OK, WARN or FAIL per check; `--fast`, `--json`) | `node bridge\start.js --doctor` or `.\doctor.ps1` |
@@ -62,8 +67,11 @@ like. The `cuff-code` plugin runs it each time a Claude session starts
 On macOS or Linux, `node bridge/start.js` does the same as `start.ps1` (`--stop`, `--restart`; it
 reads `node` from `config.json` too), and `node bridge/bridge.js` runs it in the foreground. For
 starting at login, use your own login item, launchd job, systemd user service or autostart entry
-that runs `node bridge/start.js`. The speech servers, picture thumbnails and the notification-area
-icon are Windows-only. The `cuff-code` plugin's hooks are plain `sh` and Node.js and should work
+that runs `node bridge/start.js`. The speech servers and the notification-area icon are
+Windows-only. Pictures in chats show there too: with [ImageMagick](https://imagemagick.org)
+installed (`magick` or `convert` on the PATH) the bridge makes them small as on Windows; without it,
+it sends each picture as it is, up to 1 MB, and the watch makes it small ([Pictures](#pictures)).
+The `cuff-code` plugin's hooks are plain `sh` and Node.js and should work
 there, but neither they nor the bridge itself have been tested on macOS or Linux
 ([what each system needs](SETUP.md#what-each-system-needs)).
 
@@ -93,6 +101,164 @@ as working, and they take messages again when they're done. A chat that was cut 
 reboot or a crash, no longer reads as working, and a message picks it up where it stopped. Stop on
 the watch clears one that still does.
 
+## Versions and updating
+
+Cuff Code has **one version**: the number in the `VERSION` file at the root of the repository. The
+watch app, the phone app, the bridge, the `cuff-code` plugin (`.claude-plugin/plugin.json`) and the
+release tag are all that number, and a release ships all of them together (the apps' `versionCode` is
+`major*10000 + minor*100 + patch`; [Releases](SETUP.md#releases-for-maintainers) says how a version is
+made). The bridge tells its own:
+
+- in its log's first line (`Cuff Code bridge 2.1.0 listening on ...`) and on the setup page's checklist; a release
+  candidate's copy says which candidate it is there (`2.1.0-rc.3`), and as `candidate` (`rc.3`) beside `version`
+  below, which stays the version it is a candidate for, so the apps compare as they would with the release;
+- as `version` in the answer of `GET /api/settings` (the token is needed, as for everything but
+  `/api/identity`), with `channel`: `release` for a copy installed from a release bundle, `git` for a git
+  checkout. The phone app reads both when it pairs the watch. When the app's version is not the
+  bridge's, it says so in one line under the pairing result (nothing stops working: the two just work best
+  at the same version), with advice that fits the channel: `bridge.js --update` for a release install,
+  `git pull` for a checkout, and nothing at all for a checkout that is ahead of the app (main's next version,
+  which has no apps yet). A bridge older than 2.1.0 reports neither, which reads as older too.
+
+**Updating from a release.** A release has a *bridge bundle* (`bridge-bundle-vX.Y.Z.tar.gz`: the bridge,
+the plugin and the installer scripts, without tests or apps), a `SHA256SUMS` file and its signature,
+`SHA256SUMS.sig`. The bridge installs it itself:
+
+```powershell
+node bridge\bridge.js --update                 # the newest published release
+node bridge\bridge.js --check-update          # what is installed and what is newest; changes nothing
+node bridge\bridge.js --update --version 2.1.0   # one particular release, an older one too
+node bridge\bridge.js --update --pre          # the newest release or pre-release (a release candidate, 2.2.0-rc.1)
+# Run these from an ordinary PowerShell window. From a terminal inside a packaged app (the Claude desktop app is
+# one) Windows would keep the install in that app's own folder; the update notices and stops before installing.
+node bridge\bridge.js --rollback              # back to the version before the last update
+```
+
+These options make `bridge.js` run the updater (`update.js`) and exit: no server is started, no token made, nothing
+in `~/.cuffcode` touched, so it never clashes with the bridge that is running, which it restarts at the end. (`node bridge/start.js --update`
+and `.\bridge\start.ps1 -Update` are aliases; `-Rollback`, `-Check` and `-Version 2.1.0` are the PowerShell
+spellings of the options; `node bridge/update.js` is the same thing run directly.) Other options: `--no-restart`
+(switch, but restart the bridge yourself; nothing is deleted then), `--force` (do it though that version is the
+current one), `--root DIR`, and `--switch-to-releases` (below).
+
+In order, it: asks GitHub for the release (no token or account is needed: the repository is public); downloads the bundle,
+`SHA256SUMS` and `SHA256SUMS.sig`; **checks the signature** (below), and stops there if it is missing or bad; checks the
+bundle's SHA-256 against the now-trusted `SHA256SUMS`; unpacks the bundle into a new folder; checks that the folder says it is
+the release's version; points `current` at it; and restarts the bridge with `start.js --restart`. Nothing is
+changed before the checks pass, and a version already unpacked is not touched.
+
+**The health check.** After the restart it asks the bridge's port (`CUFF_PORT`, or the one in `config.json`) for
+`/api/identity` for up to 15 seconds (`CUFF_UPDATE_HEALTH_SEC`), wants the proof that the bridge knows the token, and
+wants the bridge that answers to be the new version (the bridge notes which copy runs in `running.json` in its folder).
+If it does not come up, the update undoes itself: `current` and `previous` go back to what they were, the version
+before is restarted (and checked the same way), and the command says so and exits with 1. The new version stays
+unpacked for a look.
+
+**What is deleted, and when.** Only after a restart that the health check confirmed: then every version but the current
+one, the previous one (for `--rollback`; running it again goes forward again) and the one the running bridge was started
+from is deleted. So `--no-restart`, however often, never deletes the version that still runs. A folder is first renamed
+to `versions/.trash-*` and then deleted: if Windows keeps a file in it locked, what is left is that `.trash-*` folder (the
+next update deletes it), never half a version under its real name. `--force` over a version that is there renames the old
+folder aside the same way first, and refuses the version the bridge runs now.
+
+**Signatures.** The release workflow signs `SHA256SUMS` twice, with two different kinds of key, and the updater wants
+both: an **Ed25519** key (the established standard) and an **ML-DSA-65** key (NIST's *post-quantum* signature, FIPS 204,
+which a future quantum computer is not expected to break; Ed25519 is what such a computer would break). Signing with both
+is called hybrid: a forger would have to break both. The private halves are held only by the repository's secret store
+(`RELEASE_SIGNING_KEY`, one secret with both). The public halves are in [`bridge/release-key.pub`](../bridge/release-key.pub),
+committed in the repository and shipped inside every bundle; `SHA256SUMS.sig` has one line per signature
+(`<algorithm> <key id> <signature>`). The updater checks them with Node's own `crypto` against the keys in the
+`release-key.pub` **of the copy that is running** (never one from the download), before it believes any hash in
+`SHA256SUMS`:
+
+- the Ed25519 signature must always verify;
+- the ML-DSA signature must verify too on **Node.js 24.6.0 or later** (the first release with ML-DSA in `crypto`; Node 18
+  to 22 do not have it). **The hybrid check is enforced there, and only there.** A release with no ML-DSA signature is
+  refused then, and so is any update when such a Node's ML-DSA fails to start (it is never quietly dropped);
+- on an older Node.js the ML-DSA signature cannot be checked, so the Ed25519 signature alone is accepted, and the updater
+  prints a warning that says to upgrade Node.js for the post-quantum check. But once an install has checked an ML-DSA
+  signature, it notes that (`<install folder>/pq-verified`) and from then on refuses to drop to Ed25519 alone: run the
+  update with a newer Node.js (or delete that file, if you mean to);
+- a signature that is present for a key this copy trusts and does not verify is always a refusal, of either kind;
+- there is no switch to skip any of it. An unsigned release, one signed by other keys, or one changed after signing is refused.
+
+`release-key.pub` may list several keys and the `.sig` several lines, so keys can be replaced without stranding anyone:
+signatures by keys this copy does not know yet are ignored, and a release signed by both the old and the new keys is
+accepted by a copy that knows either ([the maintainer's steps](SETUP.md#the-signing-key-once)). A copy whose
+`release-key.pub` is still the placeholder (a clone from before the first keys were made) cannot verify anything and says
+so: update it with `git pull`, or unpack a bundle you have [checked by hand](SETUP.md#verifying-a-download). The build
+attestation is a further check by hand: it shows which commit and workflow built the files. What the signatures do not
+protect against (being held back on an older signed release, a takeover of the maintainer's GitHub account):
+[SECURITY.md](../SECURITY.md#updates-what-the-signatures-protect-and-what-they-do-not).
+
+Where it keeps the versions (the *install folder*; the bridge's own folder `~/.cuffcode` with the token,
+settings and logs is never touched, and neither are your chats):
+
+```
+<install folder>/versions/2.1.0/    one release, unpacked: bridge/, hooks/, .claude-plugin/, VERSION, install.ps1 ...
+<install folder>/versions/2.0.2/    the one before, for --rollback
+<install folder>/current            a text file: "2.1.0"
+<install folder>/previous           a text file: "2.0.2"
+<install folder>/stt/               the dictation setup: the speech server's .venv and its models/ (install.ps1 -Dictation)
+<install folder>/start.js, start.ps1   launchers that start the version in use (a logon task points at start.ps1)
+<install folder>/switched-from      git checkouts moved over with --switch-to-releases
+<install folder>/pq-verified        an ML-DSA signature was checked here once: Ed25519 alone is refused from then on
+```
+
+**The dictation setup is shared by every version.** It is several GB, so `install.ps1 -Dictation` makes it once, in
+`<install folder>\stt` (beside the versions, never inside one), and every version's bridge, the doctor and the installer
+look for it there (`CUFF_STT_HOME` names another folder). An update keeps it, a pruned version takes nothing of it
+along, and the speech server is started from the new version's `server.py` with that environment. A git checkout keeps
+its own in `bridge\stt` as before.
+
+The folder is `%LOCALAPPDATA%\cuff-code` on Windows and `$XDG_DATA_HOME/cuff-code` (default
+`~/.local/share/cuff-code`) elsewhere; `CUFF_INSTALL_DIR` or `--root` names another, and an `update.js`
+that runs from `<install folder>/versions/<v>/bridge` uses its own. The pointers are text files because a link
+needs rights on Windows that an ordinary account may not have. `start.js` and `start.ps1` read `current`:
+run from any copy that is not a git checkout (the bundle you unpacked, the plugin's copy), they start the
+release in use, and say so (`--here` / `-Here` starts the copy you ran instead). So the plugin's hook, a logon
+task and the setup page's Restart button all start the version you updated to.
+
+To start from a release (the [quick start](SETUP.md#quick-start) does this): download `bridge-bundle-vX.Y.Z.tar.gz`,
+`SHA256SUMS` and `SHA256SUMS.sig` from the release, [check them](SETUP.md#verifying-a-download), unpack the bundle
+anywhere, and run `node bridge/bridge.js --update` from the unpacked folder (it installs the newest release into the
+install folder, checked again with the keys of the copy you checked by hand; the unpacked copy can then go).
+
+**A git checkout is developer mode.** It is updated with `git pull` and
+`node bridge/start.js --restart`; `--update` run in one says so and does nothing (unless you name an install
+folder with `--root` or `CUFF_INSTALL_DIR`), and `start.js` in a checkout always runs itself. From a checkout
+you cannot `--rollback`; use `git`.
+
+**Moving a checkout over to releases** (an install made from a clone, as the docs used to describe):
+
+```powershell
+node bridge\bridge.js --update --switch-to-releases     # or: .\bridge\start.ps1 -SwitchToReleases
+```
+
+It installs the newest release into the install folder (checked with the checkout's own `release-key.pub`, which needs
+a `git pull` first if it is still the placeholder), notes the checkout in `switched-from` (from then on the checkout's
+`start.js` and `start.ps1`, and so a plugin or logon task that runs them, start the release; `--here` / `-Here` still runs
+the checkout itself), restarts the bridge on the release and runs the health check. Only if that passes does it go on:
+it stops the speech server and moves the dictation setup (`bridge\stt\.venv` and `bridge\stt\models`) to
+`<install folder>\stt`, and points the logon task "Cuff Code bridge", if it starts the checkout's `start.ps1`, at
+`<install folder>\start.ps1`. It prints the commands that move the plugin's marketplace from the checkout to GitHub. If
+the release does not come up, the switch is undone and the checkout runs as before. A folder it cannot move (a file
+open, another drive) is said, with what to do; running the command again finishes the job. To go back to the checkout,
+delete its line from `switched-from` (and move `stt\.venv` back if you want dictation from it).
+
+The downloader accepts https only (plain http only for this computer's own address, which the tests use), reads the
+bundle with its own small tar reader that refuses links, devices, absolute paths and `..`, and caps the sizes.
+`GITHUB_TOKEN` (or `GH_TOKEN`), if set, is sent to GitHub's API only, and only to raise its rate limit; nothing needs it.
+`CUFF_UPDATE_API` (default `https://api.github.com/repos/cmthoman-dev/cuff-code`) points it at another release source,
+and `CUFF_RELEASE_KEY_FILE` at another key file, but only for a source on this computer's own address (the tests use both).
+Dictation, the computer voice and the rest of the bridge still run on Node.js 18 or later; only the post-quantum check of an update needs 24.6.0.
+
+What an update does not do: it does not update the plugin Claude Code has installed (the plugin follows releases on its
+own channel: `claude plugin marketplace update cuff-code` then `claude plugin update cuff-code@cuff-code` fetch the
+published release's, or auto-update does), the packages of the dictation or voice setup (the setup itself is kept; run
+the installer of the new version with `-Dictation` / `-Tts` when a release changes their package lists), or the apps
+(install the release's APKs).
+
 ## Setup page
 
 On the bridge computer, double-click the Cuff Code icon in the notification area (Windows), or run
@@ -112,8 +278,10 @@ has to be opened again, as the new bridge has a new key.
 **Checks** shows, with a tick or a warning each: whether the Claude Code CLI is signed in (at least
 one account), whether the Claude desktop app's data was found (a warning here is only the app being
 absent: its Projects and sessions then do not show), whether the bridge is reachable from the network
-or only from this computer, a warning when it listens on every network interface over plain HTTP,
-and the Node.js version.
+or only from this computer, whether the phone and watch get https (with the first characters of the
+pin), a warning when it listens on every network interface, a warning naming the address of the last
+plain-http request for the phone and watch's API that was refused (a phone or watch paired before
+the bridge used https, or a route of your own that sends plain http), and the Node.js version.
 
 **Settings** lists the settings of the [table below](#settings) that are worth editing on a page,
 with their defaults and a line about each (and `node` for `start.ps1`). The rest are left to
@@ -134,16 +302,110 @@ bridge and refuses a malformed or out-of-range one with the reason ([CPU lists](
 example one copied into `config.json` from a bigger PC. These two are bridge settings only: the
 watch's own Settings screen does not show them. Restart the bridge after saving.
 
-**Pairing** needs no adb. **Show pairing code** draws a QR code (and a link) holding the bridge's
-address and token, which the phone app scans and passes to the watch over the Wear OS link
-([Pair the watch](SETUP.md#pair-the-watch-no-adb)). The code is fetched from `GET /setup/pairing`
+**Pairing** needs no adb. **Show pairing code** draws a QR code (and a link,
+`cuffcode://pair?url=...&token=...&pin=...`) holding the bridge's address, token and the pin of its
+https key, which the phone app scans and passes to the watch over the Wear OS link
+([Pair the watch](SETUP.md#pair-the-watch-no-adb)). The address is `https://` and this computer's
+own by default; whatever address you give (a route of your own included), the code holds the pin,
+as the apps check the bridge's key on every route. A plain `http://` address is refused, even this
+computer's, as the apps would refuse such a code. The code is fetched from `GET /setup/pairing`
 only when you press the button, is hidden again after two minutes, and, like the rest of the page,
-is never served to another computer or to a program that doesn't hold the page's cookie. Under **With adb instead** the page shows the older command
-that starts the watch app with the address and token. That command has the token in it (as an adb argument, visible to programs that list processes and to any command log); the bridge never logs it, and the page only puts it on the clipboard when you press Copy command.
+is never served to another computer or to a program that doesn't hold the page's cookie. Under **With adb instead** the page shows the command
+that starts the watch app with that same pairing link (`--es link`), which the watch parses as the
+phone app does; the watch takes no address, token or pin on their own, and asks before saving,
+showing the address and the start of the pin. That command has the token in it (as an adb argument, visible to programs that list processes and to any command log); the bridge never logs it, and the page only puts it on the clipboard when you press Copy command.
 
 On Windows the bridge also puts an icon in the notification area while it runs: double-click it
 for the setup page, or right-click to open the log, restart or stop the bridge. `CUFF_TRAY=0`
 turns the icon off.
+
+## https on the home network
+
+The phone, and the watch when it goes by its own Wi-Fi, reach the bridge over https only, held to
+its key whatever the route; plain http is for the computer's own tools, on the computer itself.
+
+- **One port, both protocols** (`bridge/listen.js`). Each listener is a plain TCP server that looks at
+  the first byte of a new connection: a TLS handshake starts with `0x16`, an http request with a
+  letter. TLS goes to Node's https server, plain http to its http server, both with the same request
+  handler and token check. The byte is put back for whichever takes the connection, so this costs no
+  round trip, and `CUFF_PORT` and the firewall rule stay as they were. Limits keep connections that
+  do nothing from piling up, none of which the apps come near: a new connection must send its first
+  byte within 10 seconds (the apps send theirs at once), a TLS handshake must finish within 10
+  seconds (Node's default is 120), a refused plain-http connection is closed 5 seconds after its
+  answer however much it keeps sending, and each listener holds at most 256 connections at once
+  (the watch and phone use a few: a kept connection and the held sync and push requests, which
+  are not timed out once their request has started).
+- **Plain http only for the computer's own tools, only from loopback.** A plain-http connection from
+  anywhere but `127.0.0.1`/`::1` gets `426 Upgrade Required` with `{"error": "The bridge uses https
+  now: pair the watch again ...", "https": true}`, which the watch shows, and is closed; the request
+  (and the token in it) is read and dropped, never parsed or checked. On loopback, plain http is
+  answered only for what the computer's own tools ask (`localTool` in `bridge.js`): the setup page
+  (`/setup` and `/setup/...`, which the tray icon and `start.js --setup` open), `GET /api/identity`
+  (the hook's and the doctor's "are you the bridge?") and `POST /api/permission/ask` (the plugin's
+  permission hook). Everything else, the whole API the phone and watch use, gets the same 426 over
+  plain http on loopback too, before the token is looked at: a tunnel or proxy on the computer
+  pointed at `http://localhost:8477` does not get around https. The split is by endpoint, not by
+  listener, because the tools and a route of your own both arrive on loopback; the tools stay on
+  plain http so the hook (which runs in every session, with no pin to check) needs no change. The
+  bridge logs a refusal (once per address every ten minutes; the list of addresses it has logged is
+  pruned as it goes) and the setup page names the address. When one came from another machine (an
+  app from before https, which sent its token in plain http with it), the setup page also says to
+  change the token ([SETUP.md](SETUP.md#updating-to-https-on-the-home-network)).
+- **A route that forwards to `localhost` looks local.** The bridge tells this computer from others by
+  the address a connection comes from. A tunnel, proxy or port forward that runs on this computer
+  and connects onward to `127.0.0.1:8477` (or `localhost`) makes every client that comes through it
+  look like this computer. The app API still needs https and the token there, but the computer's own
+  plain-http endpoints (the setup page is also held to its cookie and `Host`, the hook's question to
+  the token) are then reachable from wherever the route reaches, and the refusals in the log name
+  `127.0.0.1` rather than the real client. Where your route allows it, point its passthrough at the
+  computer's network address (for example `192.168.1.20:8477`, with `CUFF_HOST` set to it) rather
+  than at `localhost`, so the bridge sees those connections as coming from outside.
+  There is no setting to serve the phone and watch in plain http (`CUFF_LAN_HTTP` is gone: the apps
+  refuse plain http anyway).
+- **Its own certificate** (`bridge/tls-cert.js`). Node can make keys and sign but cannot write an
+  X.509 certificate, and the bridge takes no npm packages and does not ask for openssl, so the file
+  writes the few DER structures a self-signed certificate needs itself, and signs it with
+  `crypto.sign`: an ECDSA P-256 key (every Android version the apps support accepts it; Ed25519
+  certificates are not accepted by Android's TLS stack everywhere), `O=Cuff Code, CN=Cuff Code
+  bridge`, not a CA, for server authentication, valid 825 days. It is made the first time the bridge
+  starts (`tls-key.pem`, `tls-cert.pem` in the state folder, `CUFF_STATE_DIR` respected). The
+  certificate is made again **for the same key** when it has fewer than 30 days left, is unreadable,
+  or does not match the key: checked at each start, and once a day while the bridge runs (a renewal
+  then takes effect for new connections at once). Node's own `X509Certificate` reads it back in the
+  tests, and so does openssl.
+- **The key is never replaced by accident.** A new key is made only when there is no key file at all
+  (`ENOENT`). It is written with exclusive create and read back, so two bridges starting at once
+  settle on one key. A key file that is there but can't be read (`EBUSY` or `EPERM` from a virus scan
+  or backup, access denied, a folder in its place) is left untouched: the bridge runs without https,
+  and says why in its log and under **Checks** on the setup page, until a restart can read it. One that
+  reads but holds no usable key, still after a short wait (another bridge may be writing it), is
+  renamed to `tls-key.pem.bad-<time>` (never deleted) and a new key made, with a warning in the log
+  and on the setup page that every phone and watch has to pair again.
+- **Pinned, not trusted.** No certificate authority vouches for the certificate, and its name and
+  dates do not matter: the pairing code carries the **pin**, base64url (no padding) of the SHA-256 of
+  the key's SubjectPublicKeyInfo, and the apps (`BridgeTls.kt`, the same file in both) accept a server
+  that shows that key and nothing else. Their trust manager compares the pin, their host-name check
+  compares it again (the address is an IP that no certificate names), and a mismatch fails the
+  handshake before the token is sent. Pinning the key, not the certificate, is why a renewal needs no
+  new pairing. There is no other way in: no pin, or a plain http address, is refused before
+  anything is opened, and a certificate a public authority signed counts for nothing without the
+  pin. So a route of your own (a VPN, a tunnel, a forwarded port) must pass the bridge's https
+  through untouched (TCP passthrough to port 8477); one that answers https itself fails the pin.
+  `node bridge/tls-cert.js --pin <state folder>` prints the pin (what `pair.ps1` uses).
+- **Latency.** The https server keeps a connection open 65 seconds between requests (Node's default
+  is 5), so the requests the watch makes every few seconds while Claude works ride one connection
+  with no new handshake, and TLS 1.3 session tickets let a new connection resume without the full
+  handshake. The apps keep one socket factory per pin, which Android needs to reuse a connection and
+  to resume a session. Measured on one computer over loopback (Node 26, OpenSSL 3.5, 300 requests
+  each, `GET /api/permissions`, medians, measured while the API still answered plain http on loopback): plain http on a kept connection 0.22 ms, before and after
+  the listener started looking at the first byte; https on a kept connection 0.22 ms; a new https
+  connection with a resumed session 2.1 ms, with a full handshake 2.3 ms (1.7 and 2.1 ms with
+  X25519 alone); a new plain http connection 0.6 ms. On Wi-Fi a new TLS 1.3 connection also adds one
+  round trip, which the kept connection avoids.
+- **Key exchange.** Where Node's OpenSSL has it (3.5 and later), the bridge offers the hybrid
+  post-quantum group `X25519MLKEM768` first, then `X25519`, `P-256` and `P-384`; older ones get the
+  same list without it. A client picks what it supports: Node 26 negotiates `X25519MLKEM768`; Android
+  uses it only where its own TLS stack (Conscrypt) offers it, and otherwise `X25519`.
 
 ## Settings
 
@@ -167,8 +429,8 @@ Restart the bridge after a change.
 
 | Setting | Default | Purpose |
 | --- | --- | --- |
-| `CUFF_HOST` | `127.0.0.1` | Listen address. `0.0.0.0` lets your home network reach it, over plain HTTP and on every interface: the setup page warns about that. Prefer this computer's one home-network address ([SETUP.md](SETUP.md#1-settings-for-your-home-network)): with one specific address the bridge also listens on `127.0.0.1` (the same handler and token check), which the setup page, permission hook, tray icon and `start.js` use; `0.0.0.0` and `127.0.0.1` behave as they always did. The setup page is only served to a request that arrived on the loopback address. |
-| `CUFF_PORT` | `8477` | Listen port. |
+| `CUFF_HOST` | `127.0.0.1` | Listen address. `0.0.0.0` lets your home network reach it, on every interface: the setup page warns about that. The network gets https only ([https on the home network](#https-on-the-home-network)); plain http is served on loopback. Prefer this computer's one home-network address ([SETUP.md](SETUP.md#1-settings-for-your-home-network)): with one specific address the bridge also listens on `127.0.0.1` (the same handler and token check), which the setup page, permission hook, tray icon and `start.js` use; `0.0.0.0` and `127.0.0.1` behave as they always did. The setup page is only served to a request that arrived on the loopback address. |
+| `CUFF_PORT` | `8477` | Listen port, for https and plain http alike. |
 | `CUFF_TOKEN` | generated | Overrides the access token. At least 16 characters: a shorter one stops the bridge from starting, with a message saying so. The permission hook reads the token from `token` in the state folder, not from this variable, so keep that file in step with it if you set this. |
 | `CUFF_CLAUDE_BIN` | `claude` | The Claude Code CLI to run. |
 | `CUFF_MODEL` | Claude Code's default | Model for bridge-run sessions that have no choice of their own. Chats started from the watch always have one. |
@@ -194,6 +456,7 @@ Restart the bridge after a change.
 | `CUFF_FOCUS_QUIET_SEC` / `CUFF_IDLE_SEC` | `30` / `120` | When pushing is held back because you are at the computer: see `GET /api/push` [below](#what-it-serves). |
 | `CUFF_PERMISSION_WAIT` | `28800` | Seconds the permission hook waits for an answer. Read by the hook from the environment, not from `config.json` ([Permission prompts](#permission-prompts)). More than 28800 gains nothing: the plugin tells Claude Code to end the hook at 28900 seconds. |
 | `CUFF_TRAY` | on | `0` turns off the notification-area icon (Windows). |
+| `CUFF_PICTURE_TOOL` | Windows, else ImageMagick | `raw` sends pictures as they are, for the watch to make small ([Pictures](#pictures)); the tests use it. |
 | `CUFF_STT_PORT` | `8791` | Port of the dictation speech server (localhost only). It answers only the bridge: every connection must carry proof of a key the bridge makes each time it starts the server (`stt-secret`), so another program on the computer can neither send it audio nor replace your voiceprint. The bridge ends a server on this port only if it proves it knows the key, or its process runs `bridge/stt/server.py`; any other program there is left alone and dictation says so. |
 | `CUFF_STT_LOG_TEXT` | off | `1` writes what was said (each pass's words and context) to `stt.log`, to look into a bad transcript. Off, the log keeps lengths, times, word counts and voice-match scores only. Words already in an older `stt.log` stay there until you delete the file. |
 | `CUFF_STT_CPUS` | all | Logical CPUs the dictation and voice-match server may use, to keep it off cores busy with builds: numbers and ranges, e.g. `8-15` or `2,5,9-11`. Empty: all. [CPU lists](#cpu-lists). |
@@ -281,20 +544,39 @@ conversation is the same transcript the watch reads. Needs Claude Code 2.1.332 o
   turn runs, it is queued, and Claude reads it between steps. Control characters are dropped;
   a message starting with `/`, `!` or `#` gets a space in front so it can't run a command.
 - **Working or not:** what `claude agents --json` reports (`busy` / `idle`), looked at every
-  1.2 s during a turn and every 15 s otherwise. Turns started elsewhere (the phone, a helper
+  1.2 s during a turn and every 15 s otherwise (every minute when the watch and phone have not
+  asked for anything in two minutes). A session not in a turn whose transcript grows and now has
+  a turn open (a hand-back, a notice) is looked at at once, so a short turn is followed too; the
+  transcript is read only when its size changes. Turns started elsewhere (the phone, a helper
   agent's hand-back, a finished background task's notice) show as working too. The service also
-  says `busy` while a helper agent the chat started is open as a task, which is the right thing
-  while it works: the chat shows as working for as long as a helper is at work. But a helper that
-  hands in its report and stops with background work of its own still going (a Monitor it started
-  and left) stays open, and the service goes on saying `busy` (the notice says the agent "is
-  waiting on its own background work"): the report is in, the chat read as working until that
-  work ended or someone stopped it. So `busy` is checked against the transcript. It is taken as
-  stale, and the chat as idle, when the last turn is closed, nothing has been said for 45
-  seconds, no message was just sent, and no helper is at work: every helper the chat started
-  has reported (a hand-back, a task notice, or a stop) and none has been sent another message
-  since, and none has written to its own transcript in the last 45 seconds (a helper can resume
-  by itself). A helper still at work, an open turn or a message just said keeps it working. The
-  next turn (your message, a hand-back, a notice, a helper resuming) starts it again.
+  says `busy` while a helper agent the chat started in the background is open as a task: from its
+  start until it ends, and longer for a helper that hands in its report and stops with background
+  work of its own still going (a Monitor it started and left; the notice says the agent "is
+  waiting on its own background work"). That is the helper at work, not the chat: the turn that
+  started it has answered, and the session waits for your next message. Taken at its word, the
+  chat read as working until every helper was done, so its reply was not read aloud and what you
+  sent meanwhile was logged as "queued mid-turn". So `busy` is checked against the transcript. It
+  is taken as stale, and the chat as idle, when the last turn is closed, no message was just sent
+  (15 s for it to show up), and either Claude Code has written an entry that ends a turn or
+  nothing has been said for 45 seconds. The entries that end a turn: `system` / `turn_duration`,
+  which the command line's sessions write after a reply that ends the turn; and, since nothing
+  follows those, a stop (`[Request interrupted …]`) and an error from the API (an assistant entry
+  with `isApiErrorMessage`, or of the model `<synthetic>`). With one of them after the last
+  message the turn is over at once, so the reply is read aloud as soon as it is written, whatever
+  the helpers are doing. Entries are written as they finish, not in time order: a notice taken
+  from the queue while a reply is being written has its `dequeue` entry before that reply and its
+  `turn_duration`, and its own user entry (the next turn) after them. So a `dequeue` that no user
+  entry or queued command has used up yet keeps the turn going. An open turn or a message just
+  said keeps it working. A turn Claude Code starts by itself (a notice or a relayed note marked
+  `turnOrigin`, or a hand-back) is open from its entry until it ends, in a transcript that has
+  `turn_duration` entries; Claude's first reply can take a while to be written, and until it is,
+  nothing else says the turn is on. A transcript that has never had one (an older Claude Code) is
+  judged as before: over once answered and quiet for 45 seconds. A notice that starts no turn
+  counts for nothing, not even as something said: one Claude Code only records
+  (`queueTranscriptOnly`), and a helper's "waiting on its own background work" notice
+  (`resultEndsInWaitingNote`) that was not given a turn. The next turn (your message, a
+  hand-back, a notice) starts it again, and its reply is read aloud the same way. The helpers
+  themselves show as working under Helpers and in the chat's background jobs.
   Replies are read from the transcript, as for every chat, so `/api/wait` and `/api/push` work as
   before.
 - **Hand-backs and task notices:** a helper agent's final report (a "peer" user entry marked
@@ -302,13 +584,19 @@ conversation is the same transcript the watch reads. Needs Claude Code 2.1.332 o
   `<task-notification>` start a turn of Claude's own, with no message from you. The watch shows
   Claude's reply to it, and pushes it, like any other reply. The entry itself is hidden, in
   whatever shape Claude Code recorded it (the helper's own chat under Helpers has its report). A
-  hand-back counts as the start of a turn for working or not; a notice does not, because it is
-  also written after the turn that handled it.
+  hand-back counts as the start of a turn for working or not. A notice counts in a background
+  session's transcript that has `turn_duration` entries and when Claude Code marked it as starting
+  a turn (`turnOrigin`); otherwise it does not, because an older Claude Code also wrote it after
+  the turn that handled it.
 - **Stop:** Esc pressed in the same terminal, which interrupts the turn as in a terminal; the
   session and its conversation stay. (`claude stop` would end the whole session.)
 - **Model and effort:** set when the session starts. A change from the watch stops the session
-  when it is idle and starts it again with the new flags (same id, same Remote Control session);
-  while it is working the change waits for its next message. Typing `/model` or `/effort` into the
+  when it is idle and starts it again with the new flags (same id, same Remote Control session).
+  While it is working, which includes a helper agent it started still running (a restart would
+  cut the helper off), the change waits: the session goes on with the options it was started
+  with (`rc.json` keeps those), messages go into it as they are, and once the service says it is
+  idle the bridge starts it over with the new ones. Until then the watch's Model screen says the
+  change takes effect once Claude and its helpers are done. Typing `/model` or `/effort` into the
   session is not used: they also overwrite your default model and effort in `~/.claude/settings.json`.
 - **Bridge restart:** the sessions belong to Claude's background service, so they keep running.
   The new bridge reads them from `claude agents --json`, picks up the ones working, and never
@@ -349,7 +637,7 @@ the harness moved to the background, an agent launched asynchronously). It ends 
 `<task-notification>` for it arrives (`completed` is *done*; `failed`; `killed` is *stopped*), when
 an agent's hand-back arrives, or when a `TaskStop` for it succeeds; an agent that is sent a
 message (`SendMessage`) after that is running again, until it reports again. The same reading
-tells [working or not](#chats-as-background-sessions-remote-control) which helpers are still at work. A job with no report 12 hours
+tells the [helper limit](#the-cuff-code-plugin-and-its-hooks) which helpers are still at work. A job with no report 12 hours
 after it started shows as *lost*: its session was most likely cut off. Each job has its
 description (or the first line of its command), its kind, when it started and, from that, how long
 it has run or ran.
@@ -375,7 +663,7 @@ The helper's chat on `GET /api/messages?…&agent=<id>` carries the same words a
 ## Speech servers
 
 The bridge runs two, both only on localhost: dictation (`bridge/stt/server.py`, port 8791),
-started the first time you dictate and kept running; and the computer voice (Tontaube in WSL, port
+started when Dictation is set to Computer on the watch (or by the next dictation, if it was stopped since) and kept running; and the computer voice (Tontaube in WSL, port
 8478), started when conversation mode needs it and, when it runs the graphics-card model, stopped when
 idle. No graphics card is needed: Flash and Natural (CPU) run on the processor. What each model does and how the
 audio travels: [ARCHITECTURE.md](ARCHITECTURE.md). Setting them up:
@@ -485,7 +773,7 @@ computer, in the Claude app and in terminals as well as the bridge's own chats:
 | --- | --- | --- |
 | `SessionStart` | `bridge/start.js` | Starts the bridge if it is not running. |
 | `PermissionRequest` | `hooks/permission-request.js` | Sends a permission prompt to the watch ([below](#permission-prompts)), and carries the watch's answer to a question dialog back to the session ([below](#answering-a-sessions-question-from-the-watch)). |
-| `PreToolUse` (`Agent`, `Task`) and `SubagentStop` | `bridge/workers.js` | Holds background helpers to the limits set on the watch: refuses one too many at once in a chat (counted from the chat's transcript: helpers started and not yet handed back, reported or stopped; the hooks' own tally is only for a worker allowed a moment ago and for when the transcript can't be read), and lowers a helper's model and effort to the ceiling unless you asked Claude for a stronger one. Claude Project threads are skipped. The bridge adds the same hook itself to the chats it runs. |
+| `PreToolUse` (`Agent`, `Task`) and `SubagentStop` | `bridge/workers.js` | Holds background helpers to the limits set on the watch: refuses one too many at once in a chat (counted from the chat's transcript: helpers started and not yet handed back, reported or stopped; the hooks' own tally is only for a worker allowed a moment ago and for when the transcript can't be read; it holds each call once, by its tool_use id, so where this hook and the bridge's both run for a call, the call is not counted twice, and a call the transcript shows refused is not counted), and lowers a helper's model and effort to the ceiling unless you asked Claude for a stronger one. Claude Project threads are skipped. The bridge adds the same hook itself to the chats it runs. |
 | `PostToolUse` (`EnterWorktree`, `ExitWorktree`) | `bridge/moves.js` | Records where a session's transcript lives while it works in a git worktree (`moves.json`), so the chat stays listed ([Worktrees](#chats-as-background-sessions-remote-control)). |
 
 A hook that fails prints nothing and the session carries on as if it were not there. Each hook is
@@ -494,10 +782,13 @@ there is none (a background service that started before Node.js was installed or
 with the Node.js the bridge noted in `node-path` in its folder at its last start; with neither it does
 nothing, so a permission prompt shows on the computer only. On Windows `sh` comes with Git for Windows,
 which Claude Code needs there anyway. Nothing in the hooks is Windows-specific. The plugin's version
-(`.claude-plugin/plugin.json`) goes up whenever a hook or a script it runs changes: a hook answers
-questions from 1.4.1, starts the bridge from the main checkout inside a git worktree from 1.5.0,
-and has `start.js --stop` check who holds the port before it ends anything from 1.5.1.
-To update the plugin, see [SETUP.md](SETUP.md#chats-on-your-phone-and-desktop).
+(`.claude-plugin/plugin.json`) is the product's version, and the plugin is released with the product: the
+marketplace (`.claude-plugin/marketplace.json`) takes it from the `release` branch, which moves to a release's
+tag when that release is published, so a hook change reaches installed copies with the next release, together
+with the apps and the bridge bundle of the same number. (Before the one version, a hook answered questions
+from 1.4.1, started the bridge from the main checkout inside a git worktree from 1.5.0, and had
+`start.js --stop` check who holds the port before it ends anything from 1.5.1.)
+To update the plugin, see [SETUP.md](SETUP.md#updating).
 
 ### Permission prompts
 
@@ -535,6 +826,7 @@ All under `%USERPROFILE%\.cuffcode\` (`~/.cuffcode/`):
 | File | What |
 | --- | --- |
 | `token` | The access token. Anyone on your network with it can run Claude on this computer. |
+| `tls-key.pem`, `tls-cert.pem` | The bridge's https key (PKCS#8, only you can read it where the system allows) and its self-signed certificate, made on the first start; the certificate is renewed for the same key, at start and once a day while the bridge runs ([https on the home network](#https-on-the-home-network)). Deleting the key makes a new one, and every phone has to pair again; a key file that can't be read is left alone (no https until it can), and a damaged one is kept as `tls-key.pem.bad-<time>`. Treat the key like `token`. |
 | `config.json` | Your settings (optional; you write it, or the setup page does). |
 | `tts-cpus` | The `CUFF_TTS_CPUS` list the read-aloud voice server was last started with. |
 | `accounts/` | One login folder per extra claude.ai account added on the setup page. A removed account's folder is set aside in `removed-accounts/`, not deleted. |
@@ -543,6 +835,7 @@ All under `%USERPROFILE%\.cuffcode\` (`~/.cuffcode/`):
 | `relay-renew.json` | When each project's Watch relay thread was last renewed (`CUFF_RELAY_RENEW`). |
 | `bridge.log`, `bridge.err.log` | Output of a bridge started by `start.ps1` or `start.js`. |
 | `bridge.pid` | The running bridge's process number, for `start.ps1` and `start.js` to stop it (removed when the bridge exits normally). |
+| `running.json` | Which copy runs: its process number, version, channel (`git` or `release`) and folder, written at each start and removed when it exits normally. The updater reads it for its health check, and so that it never deletes the version that runs ([Versions and updating](#versions-and-updating)). |
 | `node-path` | The Node.js the bridge runs with (its path, one line, written at each start), for the plugin's hooks when a session's PATH has no `node` ([the plugin](#the-cuff-code-plugin-and-its-hooks)). |
 | `restart-sessions.log` | What `node bridge/restart-sessions.js` did, each time it ran. |
 | `private-browser.cmd` | A two-line launcher for your default browser's private window, made when the setup page's Add account opens the sign-in (Windows). |
@@ -553,7 +846,7 @@ All under `%USERPROFILE%\.cuffcode\` (`~/.cuffcode/`):
 | `moves.json` | Sessions currently working in a git worktree: the worktree folder, where their transcript lives, and their original folder. Written by the plugin's hook (`bridge/moves.js`); `ExitWorktree` removes the entry. |
 | `archived.json` | Chats archived from the watch. |
 | `settings.json` | What the watch sets on the bridge: the Haiku relay fallback, and the background worker limits (`workers`: `max`, `model`, `effort`). |
-| `worker-hooks.json`, `workers/` | The hook that holds background workers to those limits in chats the bridge runs (`bridge/workers.js`; the cuff-code plugin runs the same script in every other session), and, in `workers/<session>.json`, the workers each chat was just allowed (used with the chat's transcript to count what is running; alone only if the transcript can't be read). A chat's own limits are kept in `session-models.json`. |
+| `worker-hooks.json`, `workers/` | The hook that holds background workers to those limits in chats the bridge runs (`bridge/workers.js`; the cuff-code plugin runs the same script in every other session), and, in `workers/<session>.json`, the workers each chat was just allowed, one entry per Agent call (used with the chat's transcript to count what is running; alone only if the transcript can't be read), with a brief `workers/<session>.lock` while a hook updates it. A chat's own limits are kept in `session-models.json`. |
 | `voice.json` | The computer voice, speaking style and model picked on the watch. |
 | `voiceprint.npy`, `voicematch.json` | Your voiceprint for Voice match, and whether it is on and how strict. |
 | `stt.log`, `stt.log.old` | Each dictation pass (length, time, word count; the words themselves only with `CUFF_STT_LOG_TEXT=1`) and voice-match score. At 2 MB the log is moved to `stt.log.old` and a new one starts. |
@@ -561,7 +854,7 @@ All under `%USERPROFILE%\.cuffcode\` (`~/.cuffcode/`):
 | `usage.json` | The last usage reading of each account: the week, the five-hour window and the Fable-only week, where its plan has them. |
 | `logins.json` | Which account each login folder's token belongs to (keyed by a hash of the token; no tokens). The desktop app can swap `~/.claude`'s token on an account switch while `claude auth status` still names the old account, so the bridge asks the token itself. |
 | `cloud-sent.jsonl` | What the watch sent to coordinators and threads, for the project chat. A send goes one way only, a single queued message to the coordinator session; the chat read back from that session holds the same message with the bridge's header, so `chat-lines.js` strips the header (and drops the bridge's "The watch is asking" requests to the Watch relay thread) and the watch shows the message once. |
-| `thumbs/` | Small JPEGs of pictures that file cards named. |
+| `thumbs/` | Small JPEGs of the pictures in chats ([Pictures](#pictures)), named by picture, the file's change time (`b` for a picture kept in a transcript), their size and the way they are drawn (`r2`). Copies named another way, or made more than 30 days ago, are deleted when the bridge starts. |
 
 ## What it serves
 
@@ -591,14 +884,15 @@ plugin's hook can tell the bridge from another program on the port before it sen
 | `POST /api/session/answer` | `{project, session, tool, answers}`: the answer to the question dialog a session waits on ([below](#answering-a-sessions-question-from-the-watch)). 409 when that question no longer waits or can only be answered at the computer; 400 when the answer does not fit it. |
 | `POST /api/relay/setup` | Asks a project's coordinator for a Watch relay thread ([SETUP.md](SETUP.md#5-optional-the-watch-relay-thread)). |
 | `GET`/`POST /api/workers` | A chat's own background worker limits, or (`null`) back to the defaults. |
-| `GET`/`POST /api/settings` | What the watch switches on the bridge: the Haiku relay fallback and the background worker limits (`settings.json`). |
+| `GET`/`POST /api/settings` | What the watch switches on the bridge: the Haiku relay fallback and the background worker limits (`settings.json`). The answer also has `version`, the bridge's version ([Versions and updating](#versions-and-updating)). |
 | `GET`/`POST /api/model` | A session's model and effort. |
 | `GET /api/usage` | Weekly usage (of the chat's account) and a chat's context use, for the rings; also `fiveHour` and `fable` (the Fable models' own weekly limit), each -1 where the plan has none (or where the bridge could only read the weekly figure from a model turn). They come from one request to the usage endpoint with the CLI's own login. |
 | `GET /api/archived`, `POST /api/archive` | The watch's archive list. |
-| `GET /api/picture` | A small JPEG of a picture a file card named, only if the picture is an image (PNG, JPEG, GIF or BMP) inside the folder the session works in (for a session in a git worktree, also its repository) or inside that session's own scratchpad, the folder Claude Code keeps its temporary files in (`<temp folder>\claude\<16 hex digits>\<session id>\scratchpad`, where screenshots a session makes end up; `CLAUDE_CODE_TMPDIR` moves the temp folder): another image on the computer, another session's scratchpad or the rest of the temp folder is never served, nor one reached through a link that leads out of those folders. |
+| `GET /api/picture` | `?id=`: a picture in a chat, as `{data, type}` (base64; `image/jpeg`, a small copy) or, from a bridge that can't make small copies, `{data, type, raw: true}`, the picture as it is. Which pictures, and the reasons one is not shown: [Pictures](#pictures). |
 | `POST /api/voice`, `GET`/`POST /api/voices` | Starts the speech server; lists and picks voices, style and model. |
 | `POST`/`GET /api/speech` | Speech for a text, as Opus in pieces. |
 | `POST /api/transcribe`, `GET /api/transcribe/ready` | Dictation: audio streamed in, lines of JSON (live words, then the message) streamed out; whether the speech server is up (starting it if not). |
+| `GET /api/setup` | What is set up on this computer (`dictation`, `voice`), for the watch's "not installed" screens. Only looks; starts nothing. `voice` is left out when the voice server could not be looked for in a few seconds (WSL starting); "not there" is remembered for a minute. |
 | `GET`/`POST /api/voicematch` | Voice match on or off, its strictness, and recording a new voice sample. |
 
 **Keeping the watch current without it asking (`POST /api/sync`).** The watch does not ask for a screen's data again and again. It says what it shows, with the version it holds of each, and the bridge does the looking: `{"focus": [{"path", "v"}], "rest": [{"path", "v"}], "every": 45, "hold": 50, "active": true}`. `focus` is what is on the screen now, looked at as fast as its kind is worth (a chat or its tasks: under a second; a project: 8 s; the home list: 5 s; usage: a minute). `rest` is what should be ready when a screen opens, looked at every `every` seconds (10 to 600). The request is held for up to `hold` seconds (300 at most) and answered when something changed: `{"changed": [{"path", "v", "data"}], "time"}`, empty when nothing did. A chat the watch already has comes as what is new: `{"path", "v", "base", "data" (without messages), "messages": {"drop", "keep", "tail"}}` (drop that many from the front of the base version's messages, keep the next `keep`, add `tail`). A path that fails comes once as `{"path", "v", "error", "status"}`. What is on the screen is waited for; the rest is read alongside and answered when it is in. The paths are the `GET`s of the lists, chats, tasks, usage and settings.
@@ -608,6 +902,46 @@ plugin's hook can tell the bridge from another program on the port before it sen
 - An older bridge or phone app without this: the watch asks for itself, as before.
 
 Any `GET` can carry `v=<version>` (empty the first time). The answer then names its version (`v`), and comes back as just `{"same": true, "v": …}` when the version asked with is still current: the watch asks for a chat every few seconds while Claude works, over Bluetooth, and most answers are the one it already has.
+
+### Pictures
+
+`GET /api/messages` carries a chat's pictures as cards whose items have `image` (an id to ask
+`GET /api/picture` for; empty when the picture can't be shown) and `v` (its version):
+
+- **`file`**: files Claude sent you (`SendUserFile`). A picture there (PNG, JPEG, GIF, BMP or WebP)
+  is served only from the folder the session works in (for a session in a git worktree, also its
+  repository), that session's own scratchpad (`<temp folder>\claude\<16 hex digits>\<session
+  id>\scratchpad`, where screenshots a session makes end up; `CLAUDE_CODE_TMPDIR` moves the temp
+  folder) or its own tool-results folder (`<projects folder>\<project>\<session id>\tool-results`,
+  where Claude Code keeps long tool output). A relative path is taken from the session's work
+  folder. Another image on the computer, another session's scratchpad or tool-results folder, or the
+  rest of the temp folder is never served, nor one reached through a link that leads out of those
+  folders (checked again on the real path when the picture is read).
+- **`picture`**: pictures you pasted into a message, with that message (a message that is only a
+  picture too).
+- **`seen`**: pictures a tool handed Claude (a screenshot from a browser or computer-use tool, an image
+  file it read), one card for a run of them, of the newest six; `text` says how many there were when
+  there were more. The watch fetches them only when you tap one.
+
+Pasted and seen pictures stay in the transcript: the bridge reads one from there when the watch asks
+for it (by the entry's uuid and the block's place in it). `v` is the file's change time (`b` for a
+picture in a transcript), so a file made again under the same name is fetched again; the watch keeps
+pictures by id and version.
+
+On Windows the bridge makes a small JPEG of each (at most 360 pixels on the longer side, its shape
+kept) in its background PowerShell: GDI+, with WIC (Windows' imaging component, which has its WebP
+codec) for what GDI+ can't open. It turns a photo the way its EXIF orientation says, draws
+see-through parts on white (a dark diagram on a clear background stays readable), and keeps a long
+thin picture's short side at 40 pixels at least by showing the middle of its long side. On macOS and
+Linux, ImageMagick does the same when it is installed; without it, the picture goes as it is
+(`raw: true`), up to 1 MB, and the watch makes it small, turns it and lays it on white itself.
+
+When a picture can't be shown, the answer says why, the watch shows that under the picture's name,
+and the bridge's log has a line `picture <id>: <why>`: the chat is no longer known to this run of the
+bridge (404, *Open the chat again*), the file is gone (404) or outside the chat's folders (403), the
+file is cut short (422: a PNG, JPEG or GIF without its end, which would otherwise come out partly
+black), Windows couldn't read it (500), or it is too big to send as it is (413). The watch asks for
+a picture that failed again when the chat is opened again.
 
 ### A coordinator's question cards
 

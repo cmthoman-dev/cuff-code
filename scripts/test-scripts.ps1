@@ -252,6 +252,23 @@ Test-Case 'a hash-locked requirements file is preferred, the plain pinned one is
     Assert-That ($r.Hashes -and (Split-Path $r.File -Leaf) -eq 'requirements-lock.txt') 'lock file not chosen'
     Assert-Equal ((Get-PinnedPackages -File $r.File)['six']) '1.16.0'
 }
+Test-Case 'the dictation setup of a release install is beside the versions, so every update finds it; a clone keeps its own' {
+    $saved = $env:CUFF_STT_HOME; $env:CUFF_STT_HOME = ''
+    try {
+        $inst = Join-Path $tmp 'inst'
+        Assert-Equal (Get-SpeechHome -Root (Join-Path $inst 'versions\2.1.0')) (Join-Path $inst 'stt')
+        Assert-Equal (Get-SpeechHome -Root (Join-Path $inst 'versions\2.2.0\')) (Join-Path $inst 'stt') 'after an update'
+        Assert-Equal (Get-SpeechHome -Root (Join-Path $inst 'versions\2.2.0-rc.3')) (Join-Path $inst 'stt') 'a release candidate shares it too'
+        Assert-Equal (Get-SpeechHome -Root (Join-Path $tmp 'clone')) (Join-Path $tmp 'clone\bridge\stt')
+        Assert-Equal (Get-SpeechHome -Root (Join-Path $tmp 'versions\not-a-version')) (Join-Path $tmp 'versions\not-a-version\bridge\stt')
+        $env:CUFF_STT_HOME = Join-Path $tmp 'elsewhere'
+        Assert-Equal (Get-SpeechHome -Root (Join-Path $inst 'versions\2.1.0')) (Join-Path $tmp 'elsewhere')
+        # The same answer as the bridge's own rule (bridge\releases.js), which the bridge and the doctor use.
+        $env:CUFF_STT_HOME = ''
+        $js = (& $node.Path -e "console.log(require(process.argv[1]).speechHome(process.argv[2], {}))" (Join-Path $root 'bridge\releases.js') (Join-Path $inst 'versions\2.2.0\bridge')) -join ''
+        Assert-Equal $js (Get-SpeechHome -Root (Join-Path $inst 'versions\2.2.0'))
+    } finally { $env:CUFF_STT_HOME = $saved }
+}
 if ($env:CUFF_TEST_PYTHON -and (Test-Path $env:CUFF_TEST_PYTHON)) {
     Test-Case 'the installed-package check agrees with the real environment' {
         $req = Join-Path $root 'bridge\stt\requirements.txt'
@@ -321,15 +338,39 @@ Test-Case 'nothing on the port: -Stop says so and changes nothing' {
     Assert-That ($r.Text.Contains('was not running')) $r.Text
 }
 
+Test-Case '-Update in a git checkout says to use git; with an install folder named, -Rollback with nothing installed says so' {
+    $s6 = Join-Path $tmp 'start-update'; New-Item -ItemType Directory $s6 | Out-Null
+    $p6 = Get-FreePort
+    $saved = $env:CUFF_INSTALL_DIR
+    try {
+        if (Test-Path -LiteralPath (Join-Path $root '.git')) {
+            Remove-Item Env:CUFF_INSTALL_DIR -ErrorAction SilentlyContinue
+            $r = Invoke-StartScript -StateDir $s6 -Port $p6 -Arguments @('-Update')
+            Assert-Equal $r.Code 0 $r.Text
+            Assert-That ($r.Text.Contains('git checkout') -and $r.Text.Contains('git pull')) $r.Text
+        }
+        $env:CUFF_INSTALL_DIR = Join-Path $tmp 'install-empty'
+        $r = Invoke-StartScript -StateDir $s6 -Port $p6 -Arguments @('-Rollback')
+        Assert-Equal $r.Code 1 $r.Text
+        Assert-That ($r.Text.Contains('no previous version')) $r.Text
+    } finally { if ($null -eq $saved) { Remove-Item Env:CUFF_INSTALL_DIR -ErrorAction SilentlyContinue } else { $env:CUFF_INSTALL_DIR = $saved } }
+}
+
 Start-Group 'pair.ps1'
-Test-Case 'the token and the port come from the bridge folder it is told about, not from fixed places' {
+Test-Case 'the token and the port come from the bridge folder it is told about; every address gets the pin; http is refused' {
     $d = Join-Path $tmp 'pair'; $bin = Join-Path $d 'bin'; $st = Join-Path $d 'state'
     New-Item -ItemType Directory $bin, $st | Out-Null
     [IO.File]::WriteAllText((Join-Path $st 'token'), 'pair-test-token-0123456789abcdef')
     [IO.File]::WriteAllText((Join-Path $st 'config.json'), '{ "CUFF_PORT": 9123 }')
-    # A stand-in for adb: one watch, and every other call is written to a file.
+    # The bridge's https key and certificate, as it makes them on its first start, and their pin.
+    & $node.Path -e "require(process.argv[1]).ensure(process.argv[2])" (Join-Path $root 'bridge\tls-cert.js') $st
+    $pin = ((& $node.Path (Join-Path $root 'bridge\tls-cert.js') --pin $st) -join '').Trim()
+    Assert-That ($pin -match '^[A-Za-z0-9_-]{43}$') ('no pin: ' + $pin)
+    # A stand-in for adb: one watch, and every other call is written to a file, its arguments as adb
+    # gets them. (A PowerShell script, not a .cmd: cmd.exe would split the link at its & signs, which
+    # the real adb.exe never sees.)
     $nl = [Environment]::NewLine
-    [IO.File]::WriteAllText((Join-Path $bin 'adb.cmd'), ('@echo off' + $nl + 'if "%1"=="devices" (echo List of devices attached& echo W1' + "`t" + 'device& exit /b 0)' + $nl + 'if "%4"=="getprop" (echo watch& exit /b 0)' + $nl + 'echo %*>>"%CUFF_ADB_LOG%"' + $nl))
+    [IO.File]::WriteAllText((Join-Path $bin 'adb.ps1'), ('if ($args[0] -eq ''devices'') { ''List of devices attached''; "W1`tdevice"; exit 0 }' + $nl + 'if ($args[3] -eq ''getprop'') { ''watch''; exit 0 }' + $nl + 'Add-Content -LiteralPath $env:CUFF_ADB_LOG -Value ($args -join '' '')' + $nl))
     $log = Join-Path $d 'adb.log'
     $savedPath = $env:PATH
     try {
@@ -338,13 +379,70 @@ Test-Case 'the token and the port come from the bridge folder it is told about, 
         $env:CUFF_STATE_DIR = $st
         Remove-Item Env:CUFF_PORT -ErrorAction SilentlyContinue
         $r = Invoke-Child -File (Join-Path $root 'bridge\pair.ps1') -Arguments @('-PairOnly')
-        $url = Invoke-Child -File (Join-Path $root 'bridge\pair.ps1') -Arguments @('-PairOnly', '-Url', 'http://192.0.2.7:9999')
+        $url = Invoke-Child -File (Join-Path $root 'bridge\pair.ps1') -Arguments @('-PairOnly', '-Url', 'https://192.0.2.7:9999')
+        $other = Invoke-Child -File (Join-Path $root 'bridge\pair.ps1') -Arguments @('-PairOnly', '-Url', 'https://bridge.example.net')
+        $plain = Invoke-Child -File (Join-Path $root 'bridge\pair.ps1') -Arguments @('-PairOnly', '-Url', 'http://192.0.2.8:9999')
     } finally { $env:PATH = $savedPath; Remove-Item Env:CUFF_ADB_LOG -ErrorAction SilentlyContinue }
     $said = if (Test-Path $log) { Get-Content -Raw $log } else { '' }
     Assert-That ($said.Contains('pair-test-token-0123456789abcdef')) ('the token of the named folder was not sent: ' + $r.Text + $said)
-    Assert-That ($said.Contains('http://192.0.2.7:9999')) ('-Url was not used: ' + $url.Text)
+    # One extra, the pairing link the setup page shows, quoted for the watch's shell; never the parts on their own.
+    Assert-That ($said.Contains("--es link 'cuffcode://pair?url=https%3A%2F%2F192.0.2.7%3A9999&token=pair-test-token-0123456789abcdef&pin=$pin'")) ('the pairing link was not sent: ' + $url.Text + $said)
+    Assert-That (-not ($said -match '--es (url|token|pin) ')) ('the address, token or pin was sent outside a pairing link: ' + $said)
+    $lines = $said -split "`r?`n"
+    # Any route the user picked is held to the same key: an address that is not this computer's gets the pin too.
+    $otherLine = $lines | Where-Object { $_.Contains('bridge.example.net') }
+    Assert-That ($otherLine -and $otherLine.Contains('&pin=' + $pin + "'")) ('another address got no pin: ' + $other.Text + $said)
+    # Plain http is refused before adb is asked anything.
+    Assert-That ($plain.Code -ne 0 -and $plain.Text.Contains('https only')) ('http was not refused: ' + $plain.Text)
+    Assert-That (-not $said.Contains('192.0.2.8')) ('an http address was sent to the watch: ' + $said)
     # The guessed address needs a default route, which a build machine may not have.
-    if ($r.Code -eq 0) { Assert-That ($said -match 'url http://[0-9.]+:9123 ') ('the port in config.json was not used: ' + $said) }
+    if ($r.Code -eq 0) { Assert-That ($said -match 'url=https%3A%2F%2F[0-9.]+%3A9123&') ('the port in config.json was not used: ' + $said) }
+}
+
+Start-Group 'Setup questions'
+Test-Case 'the version, the plugin and the logon task follow the copy: a candidate, a release install, a clone' {
+    $inst = Join-Path $tmp 'q-install'
+    $rc = Join-Path $inst 'versions\2.1.0-rc.3'; $rel = Join-Path $inst 'versions\2.1.0'; $clone = Join-Path $tmp 'q-clone'
+    foreach ($d in $rc, $rel, $clone) { New-Item -ItemType Directory -Force (Join-Path $d 'bridge') | Out-Null; Set-Content (Join-Path $d 'VERSION') '2.1.0' }
+    Set-Content (Join-Path $rc 'CANDIDATE') 'rc.3'
+    Set-Content (Join-Path $inst 'start.ps1') '# launcher'
+    Assert-Equal (Get-ProductVersion -Root $rc) '2.1.0-rc.3'
+    Assert-Equal (Get-ProductVersion -Root $rel) '2.1.0'
+    Assert-Equal (Get-ProductVersion -Root (Join-Path $tmp 'q-none')) ''
+    Assert-Equal (Get-PluginName -Root $rc) 'cuff-code-pre'
+    Assert-Equal (Get-PluginName -Root $rel) 'cuff-code'
+    Assert-Equal (Get-StartScript -Root $rc) (Join-Path $inst 'start.ps1')
+    Assert-Equal (Get-StartScript -Root ($rel + '\')) (Join-Path $inst 'start.ps1')
+    Assert-Equal (Get-StartScript -Root $clone) (Join-Path $clone 'bridge\start.ps1')
+}
+Test-Case 'an installed plugin is recognised in the listing, of either name; another plugin is not' {
+    Assert-Equal (Find-InstalledPlugin -Listing "Installed plugins:`n  > cuff-code-pre@cuff-code`n    Version: 2.1.0") 'cuff-code-pre@cuff-code'
+    Assert-Equal (Find-InstalledPlugin -Listing "  * cuff-code@cuff-code") 'cuff-code@cuff-code'
+    Assert-Equal (Find-InstalledPlugin -Listing "  > other@synced`n  > cuff-codex@elsewhere") ''
+    Assert-Equal (Find-InstalledPlugin -Listing '') ''
+}
+Test-Case 'the health check counts the doctor''s lines and repeats only the ones that need attention' {
+    $h = Get-DoctorSummary -Lines @('OK    node: Node.js v26', 'WARN  firewall: another rule is wider', '      -> delete or narrow the other rule', 'OK    port: answers', 'FAIL  identity: not the bridge', '      -> stop it', '', 'No failures')
+    Assert-Equal $h.Ok 2; Assert-Equal $h.Warn 1; Assert-Equal $h.Fail 1
+    Assert-Equal $h.Problems.Count 4
+    Assert-That (-not (($h.Problems -join '|') -match 'node:')) 'a line that is fine was repeated'
+}
+Test-Case 'a window that cannot be asked takes the defaults (the safe ones), and never waits' {
+    $out = & (Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe') -NoProfile -NonInteractive -Command ". '$root\scripts\common.ps1'; (Read-YesNo -Question 'q' -Default `$false); (Read-YesNo -Question 'q' -Default `$true); (Read-Choice -Question 'q' -Options 'a','b' -Default 1); (Read-Choice -Question 'q' -Options 'a','b' -Default 2 -Unasked 1)" 2>$null
+    Assert-Equal ((@($out) | Where-Object { $_ -match '^(True|False|\d)$' }) -join ',') 'False,True,1,1'
+}
+Test-Case 'the pinned prerequisites: exact ids and versions, and only those go on a winget command line' {
+    $pins = Get-Prerequisites -Root $root
+    Assert-Equal (($pins.Keys | Sort-Object) -join ',') 'claude,git,node,python'
+    foreach ($k in $pins.Keys) { Assert-That ($pins[$k].Version -match '^\d+(\.\d+){1,3}$') ($k + ' has no exact version: ' + $pins[$k].Version) }
+    $a = Get-WingetArguments -Pin $pins['node']
+    Assert-Equal ($a[0..7] -join ' ') ('install --id OpenJS.NodeJS.LTS --exact --version ' + $pins['node'].Version + ' --source winget')
+    Assert-That (-not (($a -join ' ') -match 'latest|--force|--ignore-security-hash|--skip-dependencies')) ('loose arguments: ' + ($a -join ' '))
+    # A file someone tampered with: a version range, an id with a space or an option in it. None is taken.
+    $bad = Join-Path $tmp 'pins-bad'; New-Item -ItemType Directory -Force (Join-Path $bad 'scripts') | Out-Null
+    Set-Content (Join-Path $bad 'scripts\prerequisites.json') '{ "a": { "name": "A", "id": "Some.Pkg", "version": ">=1.0" }, "b": { "name": "B", "id": "Some.Pkg --override x", "version": "1.2.3" }, "c": { "name": "C", "id": "-evil", "version": "1.2.3" }, "ok": { "name": "Ok", "id": "Some.Pkg", "version": "1.2.3" } }'
+    Assert-Equal ((Get-Prerequisites -Root $bad).Keys -join ',') 'ok'
+    Assert-Equal (Get-Prerequisites -Root (Join-Path $tmp 'pins-none')).Count 0
 }
 
 Start-Group 'install.ps1'
@@ -355,7 +453,7 @@ Test-Case '-WhatIf shows the steps and creates nothing' {
     $r = Invoke-Script -Script 'install.ps1' -Arguments ($common + '-WhatIf', '-Lan', '-StateDir', $state) -State $state
     Assert-Equal $r.Code 0 $r.Text
     Assert-That (-not (Test-Path $state)) 'created the folder'
-    foreach ($want in 'Create the bridge folder', 'Save settings in config.json', 'firewall rule', '-RemoteAddress LocalSubnet', 'plain HTTP', 'Nothing was changed') { Assert-That ($r.Text.Contains($want)) ('missing: ' + $want + "`n" + $r.Text) }
+    foreach ($want in 'Create the bridge folder', 'Save settings in config.json', 'firewall rule', '-RemoteAddress LocalSubnet', 'over https only', 'Nothing was changed') { Assert-That ($r.Text.Contains($want)) ('missing: ' + $want + "`n" + $r.Text) }
 }
 Test-Case 'a missing prerequisite stops with the publisher link and installs nothing' {
     $ErrorActionPreference = 'Continue'
@@ -370,6 +468,34 @@ Test-Case 'a missing prerequisite stops with the publisher link and installs not
     foreach ($want in 'https://nodejs.org/en/download', 'https://claude.com/claude-code', 'https://git-scm.com/downloads', 'not installed for you') { Assert-That ($out.Contains($want)) ('missing: ' + $want + "`n" + $out) }
     Assert-That (-not (Test-Path (Join-Path $tmp 'state-none'))) 'created a folder'
 }
+Test-Case 'what is missing is installed only when asked, with winget, at the pinned versions' {
+    $ErrorActionPreference = 'Continue'
+    $bin = Join-Path $tmp 'wingetbin'; New-Item -ItemType Directory $bin | Out-Null
+    # A stand-in winget that notes what it was asked and installs nothing.
+    [IO.File]::WriteAllText((Join-Path $bin 'winget.cmd'), "@echo off`r`necho %*>>`"%~dp0asked.log`"`r`nexit /b 0`r`n")
+    $asked = Join-Path $bin 'asked.log'
+    $st = Join-Path $tmp 'state-winget'
+    $savedPath = $env:PATH
+    try {
+        $env:PATH = $bin
+        # Not asked for: the links, as before, with a word that setup could do it; winget is not run.
+        $r = Invoke-Child -File (Join-Path $root 'install.ps1') -Arguments @('-Yes', '-NoStart', '-NoBrowser', '-StateDir', $st, '-NodePath', (Join-Path $tmp 'no-such-node.exe'))
+        Assert-Equal $r.Code 1 $r.Text
+        Assert-That ($r.Text.Contains('not installed for you') -and $r.Text.Contains('-InstallMissing')) $r.Text
+        Assert-That (-not (Test-Path $asked)) 'winget was run without being asked'
+        # Asked for: one winget call each, that exact package and version.
+        $r = Invoke-Child -File (Join-Path $root 'install.ps1') -Arguments @('-Yes', '-InstallMissing', '-NoStart', '-NoBrowser', '-StateDir', $st, '-NodePath', (Join-Path $tmp 'no-such-node.exe'))
+    } finally { $env:PATH = $savedPath }
+    Assert-That (Test-Path $asked) ('winget was not run: ' + $r.Text)
+    $lines = @(Get-Content $asked)
+    $pins = Get-Prerequisites -Root $root
+    foreach ($k in 'node', 'claude', 'git') {
+        $want = 'install --id ' + $pins[$k].Id + ' --exact --version ' + $pins[$k].Version + ' --source winget'
+        Assert-That (@($lines | Where-Object { $_.StartsWith($want) }).Count -eq 1) ('not asked once for ' + $k + ': ' + ($lines -join ' | '))
+    }
+    Assert-Equal $lines.Count 3
+    Assert-That ($r.Text.Contains('Installing what is missing')) $r.Text
+}
 Test-Case 'first run: private folder, config, bridge started and identified; the token is never printed' {
     $r = Invoke-Script -Script 'install.ps1' -Arguments ($common + '-Yes', '-StateDir', $state) -State $state
     Assert-Equal $r.Code 0 $r.Text
@@ -380,7 +506,9 @@ Test-Case 'first run: private folder, config, bridge started and identified; the
     $key = (Get-Content (Join-Path $state 'setup-key') -Raw).Trim()
     Assert-That (-not $r.Text.Contains($token)) 'the token was printed'
     Assert-That (-not $r.Text.Contains($key)) 'the setup key was printed'
-    Assert-That ($r.Text -match 'OK\s+identity: it is the Cuff Code bridge') ('no identity OK' + "`n" + $r.Text)
+    Assert-That ($r.Text -match 'Health check: \d+ passed, \d+ warning\(s\), 0 failed') ('no clean health check' + "`n" + $r.Text)
+    Assert-That (-not ($r.Text -match '(?m)^\s*OK\s')) ('the checks that are fine were listed' + "`n" + $r.Text)
+    Assert-That ($r.Text -match 'Setup finished in ') ('no closing line' + "`n" + $r.Text)
     Assert-That (@(Get-AclOthers -Path (Join-Path $state 'token')).Count -eq 0) 'token not private'
 }
 Test-Case 'second run changes nothing and says so; the token and settings are as they were' {

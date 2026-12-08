@@ -1,7 +1,7 @@
 package dev.cuffcode
 
 import android.content.Context
-import android.graphics.BitmapFactory
+import kotlinx.coroutines.CancellationException
 import android.util.Base64
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
@@ -14,7 +14,6 @@ import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
 import java.net.HttpURLConnection
-import java.net.URL
 import java.net.URLEncoder
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.ExecutionException
@@ -51,8 +50,11 @@ class VoiceInfo(
 
 class SpeechPart(val chunks: List<String>, val next: Int, val done: Boolean, val error: String = "")
 
-/** [image] is what to ask the bridge for when the file is a picture, empty otherwise. */
-data class CardItem(val text: String, val state: Int = 0, val options: List<String> = emptyList(), val image: String = "")
+/**
+ * [image] is what to ask the bridge for when the item is a picture, empty otherwise; [v] is its version
+ * (the file's change time), so a picture made again under the same name is fetched again.
+ */
+data class CardItem(val text: String, val state: Int = 0, val options: List<String> = emptyList(), val image: String = "", val v: String = "")
 
 /** What the Claude app shows as a card and not as text; see [CardView] for the kinds. */
 data class Card(val kind: String, val text: String, val ask: String, val actions: List<String>, val items: List<CardItem>)
@@ -188,7 +190,6 @@ data class Helpers(val sessions: List<Item>, val agents: List<Helper>)
 /** [weekly] is the plan's weekly usage as a percentage of its limit, or -1 when not known. */
 data class Home(val sessions: List<Item>, val projects: List<ClaudeProject>, val quick: Int, val quickId: String, val weekly: Int = -1, val accounts: List<Account> = emptyList(), val sameLogins: List<String> = emptyList())
 
-/** Where the bridge lives. Saved on the watch; build-time values are the defaults. */
 /** The choices for [Settings.voicePause]. */
 val VOICE_PAUSES = listOf(1, 2, 3, 5)
 
@@ -198,20 +199,38 @@ val VOICE_AUTO_SENDS = listOf(0, 5, 8, 10, 15, 20, 30)
 class Settings(context: Context) {
     private val prefs = context.getSharedPreferences("bridge", Context.MODE_PRIVATE)
 
-    var url: String
-        get() = prefs.getString("url", null) ?: BuildConfig.BRIDGE_URL
-        set(value) = prefs.edit().putString("url", value.trim().trimEnd('/')).apply()
+    /*
+     * Where the bridge is: its https address, its token and the pin of its key ([BridgeTls]), set
+     * together by pairing and in no other way: a pairing link, parsed ([BridgeUrl.Link]), that the
+     * phone app sends after scanning the code, or that the adb command the bridge's setup page and
+     * pair.ps1 give carries. Nothing is typed on the watch.
+     */
 
-    /** The token is kept encrypted (see [SecretPrefs]); the build-time default is used when none is saved. */
+    /** The bridge's address, "https://host[:port]"; empty before pairing. */
+    val url: String
+        get() = prefs.getString("url", null).orEmpty()
+
+    /** The pin of the bridge's https key, from the pairing code: requests to the bridge accept that key and no other. */
+    val pin: String
+        get() = prefs.getString("pin", null).orEmpty()
+
+    /** The token is kept encrypted (see [SecretPrefs]). */
     private val secrets = SecretPrefs.of(context, "bridge")
 
-    var token: String
-        get() = secrets.get("token") ?: BuildConfig.BRIDGE_TOKEN
-        set(value) = secrets.put("token", value.trim())
+    val token: String
+        get() = secrets.get("token").orEmpty()
+
+    /**
+     * Pairing: the bridge's https address, token and pin, together, from a parsed pairing link (only
+     * [BridgeUrl.Link.parse] makes one, and it takes nothing but an https address, a token and a pin).
+     */
+    fun pair(link: BridgeUrl.Link) {
+        prefs.edit().putString("url", link.url).putString("pin", link.pin).apply()
+        secrets.put("token", link.token)
+    }
 
     /** Whether a token is set, without opening it: nothing waits for the keystore to find that out. */
-    private fun hasToken(): Boolean =
-        if (prefs.contains("token")) !prefs.getString("token", null).isNullOrEmpty() else BuildConfig.BRIDGE_TOKEN.isNotEmpty()
+    private fun hasToken(): Boolean = !prefs.getString("token", null).isNullOrEmpty()
 
     /** Seconds of quiet that end a sentence in a voice message (see [VOICE_PAUSES]). */
     var voicePause: Int
@@ -234,6 +253,18 @@ class Settings(context: Context) {
         set(value) = prefs.edit().putString("voice", value).apply()
 
     /** The computer's voice reads replies when the bridge has one; off, only the watch's own voice does. */
+    /**
+     * Where dictation is turned into text: the watch's own dictation (the default: it needs nothing set up), or the
+     * speech server on the computer, chosen in Settings. Chosen with the server not running, a dictation still
+     * starts it and waits, and uses the watch's if it cannot.
+     */
+    /** Whether [computerDictation] was ever decided: by you in Settings, or by [DictationUpgrade]. */
+    val dictationChosen: Boolean get() = prefs.contains("computerDictation")
+
+    var computerDictation: Boolean
+        get() = prefs.getBoolean("computerDictation", false)
+        set(value) = prefs.edit().putBoolean("computerDictation", value).apply()
+
     var computerVoice: Boolean
         get() = prefs.getBoolean("computerVoice", true)
         set(value) = prefs.edit().putBoolean("computerVoice", value).apply()
@@ -292,7 +323,11 @@ class Settings(context: Context) {
         get() = CuffThemes.byId(prefs.getString("theme", null)).id
         set(value) = prefs.edit().putString("theme", CuffThemes.byId(value).id).apply()
 
-    val configured get() = url.isNotEmpty() && hasToken()
+    /** Paired: an https address, the pin of the bridge's key and a token. */
+    val configured get() = BridgeTls.isHttps(url) && BridgeTls.isPin(pin) && hasToken()
+
+    /** Paired before the bridge used https (a plain http address, or no pin): the watch has to be paired again. */
+    val pairedBeforeHttps get() = url.isNotEmpty() && !configured
 }
 
 /** Choices for the two ring update intervals, in seconds. */
@@ -341,7 +376,7 @@ object Parse {
         a?.objects().orEmpty().map { c ->
             Card(
                 c.optString("kind"), c.optString("text"), c.optString("ask"), c.optJSONArray("actions").strings(),
-                c.optJSONArray("items")?.objects().orEmpty().map { CardItem(it.optString("text"), it.optInt("state"), it.optJSONArray("options").strings(), it.optString("image")) },
+                c.optJSONArray("items")?.objects().orEmpty().map { CardItem(it.optString("text"), it.optInt("state"), it.optJSONArray("options").strings(), it.optString("image"), it.optString("v")) },
             )
         }
     }
@@ -525,7 +560,7 @@ class Api(private val settings: Settings, private val context: Context) {
         fun now() { on = true; runCatching { conn?.disconnect() } }
     }
 
-    private fun base(): String = settings.url.let { if (it.contains("://")) it else (if (settings.viaPhone) "http://" else "https://") + it }
+    private fun base(): String = settings.url
 
     /** The bridge's address as this watch reaches it itself (a dictation streamed straight to it, see [DictationRoute]). */
     fun directBase(): String = base()
@@ -544,7 +579,7 @@ class Api(private val settings: Settings, private val context: Context) {
 
     /** POST /api/sync from the watch itself, held by the bridge until something changed ([hold] seconds at most). */
     suspend fun syncHeld(focus: JSONArray, rest: JSONArray, cut: Cut, hold: Int): JSONObject = withContext(Dispatchers.IO) {
-        val conn = URL(base() + "/api/sync").openConnection() as HttpURLConnection
+        val conn = BridgeTls.open(base() + "/api/sync", settings.pin)
         cut.conn = conn
         try {
             if (cut.on) throw Exception("Dropped")
@@ -568,7 +603,7 @@ class Api(private val settings: Settings, private val context: Context) {
 
     /** Tells the phone what the watch shows; it answers with what already differs and sends the rest as it changes. */
     suspend fun syncPhone(focus: JSONArray, rest: JSONArray): JSONObject = withContext(Dispatchers.IO) {
-        val ask = JSONObject().put("url", base()).put("token", settings.token).put("front", true).put("focus", focus).put("rest", rest).put("every", 45)
+        val ask = JSONObject().put("url", base()).put("token", settings.token).put("pin", settings.pin).put("front", true).put("focus", focus).put("rest", rest).put("every", 45)
         val reply = phone("/cuff-code/sync", ask.toString().toByteArray())
         val code = reply.optInt("code", -1)
         if (code == 0) {
@@ -665,20 +700,34 @@ class Api(private val settings: Settings, private val context: Context) {
     suspend fun tasks(project: String, session: String): TaskInfo =
         TaskParse.info(kept(tasksPath(project, session)))
 
-    /** A picture a session sent, as the bridge's small copy of it; the last few stay in memory. */
-    suspend fun picture(id: String): ImageBitmap {
-        synchronized(pictures) { pictures[id] }?.let { return it }
-        val data = request("/api/picture?id=${Paths.enc(id)}", null).let { readReply { it.getString("data") } }
-        val bitmap = withContext(Dispatchers.Default) {
-            val bytes = Base64.decode(data, Base64.DEFAULT)
-            BitmapFactory.decodeByteArray(bytes, 0, bytes.size)?.asImageBitmap()
-        } ?: throw Exception("Not a picture")
-        synchronized(pictures) {
-            pictures[id] = bitmap
-            while (pictures.size > 6) pictures.remove(pictures.keys.first())
+    /**
+     * A picture in a chat (picture [id] at version [v]), as the bridge's small copy of it or, from a
+     * bridge that can't make one, the picture itself made small here ([Pictures]). The last few stay
+     * in memory. One that couldn't be had is not asked for again until the chat is opened again
+     * ([retryPictures]); the exception says why.
+     */
+    suspend fun picture(id: String, v: String = ""): ImageBitmap {
+        val key = "$id@$v"
+        synchronized(pictures) { pictures[key] }?.let { return it }
+        synchronized(pictures) { pictureFailures[key] }?.let { throw Exception(it) }
+        try {
+            val data = request("/api/picture?id=${Paths.enc(id)}", null).let { readReply { it.getString("data") } }
+            val bitmap = withContext(Dispatchers.Default) { Pictures.decode(Base64.decode(data, Base64.DEFAULT)).asImageBitmap() }
+            synchronized(pictures) {
+                pictures[key] = bitmap
+                while (pictures.size > 6) pictures.remove(pictures.keys.first())
+            }
+            return bitmap
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            synchronized(pictures) { pictureFailures[key] = e.message ?: "Couldn't load it" }
+            throw e
         }
-        return bitmap
     }
+
+    /** A chat was opened: pictures that couldn't be had are asked for again, once. */
+    fun retryPictures() = synchronized(pictures) { pictureFailures.clear() }
 
     /** Tells the bridge conversation mode is on, so it gets its voice ready; answers with its state. */
     suspend fun voice(on: Boolean): String = request("/api/voice", JSONObject().put("on", on)).optString("state")
@@ -699,6 +748,18 @@ class Api(private val settings: Settings, private val context: Context) {
     suspend fun compact(project: String, session: String) { request("/api/compact", JSONObject().put("project", project).put("session", session)) }
 
     suspend fun speechServer(): JSONObject = request("/api/transcribe/ready", null)
+
+    /** What is set up on the computer; null from a bridge that does not say (an older one), or that is not reachable. */
+    /** [voice] is true too when the bridge could not tell in time (it leaves it out): nothing is said then. */
+    data class SetupInfo(val dictation: Boolean, val voice: Boolean)
+
+    suspend fun setup(): SetupInfo? = try {
+        request("/api/setup", null).let { if (it.has("dictation")) SetupInfo(it.optBoolean("dictation"), it.optBoolean("voice", true)) else null }
+    } catch (e: kotlinx.coroutines.CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        null
+    }
 
     suspend fun voiceMatch(): VoiceMatch = voiceMatchOf(request("/api/voicematch", null))
 
@@ -781,9 +842,8 @@ class Api(private val settings: Settings, private val context: Context) {
         if (!settings.viaPhone) return
         withContext(Dispatchers.IO) {
             runCatching {
-                var base = settings.url
-                if (!base.contains("://")) base = "http://$base"
-                val config = JSONObject().put("url", base).put("token", settings.token).put("minutes", if (settings.notify) settings.poll else 0)
+                val base = settings.url
+                val config = JSONObject().put("url", base).put("token", settings.token).put("pin", settings.pin).put("minutes", if (settings.notify) settings.poll else 0)
                     .put("push", settings.notify && settings.push).toString()
                 // The same setting again within half an hour (the app coming to the front) is not sent:
                 // the phone has it, and each send is a round trip over Bluetooth.
@@ -832,9 +892,8 @@ class Api(private val settings: Settings, private val context: Context) {
         if (!settings.notify || !settings.viaPhone || sentAt == 0L) return
         withContext(Dispatchers.IO) {
             runCatching {
-                var base = settings.url
-                if (!base.contains("://")) base = "http://$base"
-                val wait = JSONObject().put("url", base).put("token", settings.token).put("project", project)
+                val base = settings.url
+                val wait = JSONObject().put("url", base).put("token", settings.token).put("pin", settings.pin).put("project", project)
                     .put("session", session).put("title", title).put("since", sentAt)
                 phone("/cuff-code/notify", wait.toString().toByteArray())
             }
@@ -873,8 +932,9 @@ class Api(private val settings: Settings, private val context: Context) {
     private val store = context.getSharedPreferences("cache", Context.MODE_PRIVATE)
 
     private suspend fun request(path: String, body: JSONObject?): JSONObject = withContext(Dispatchers.IO) {
-        var base = settings.url
-        if (!base.contains("://")) base = (if (settings.viaPhone) "http://" else "https://") + base
+        val base = settings.url
+        // Not paired, or paired before the bridge used https: nothing is asked (it would be refused).
+        if (!settings.configured) throw BridgeTls.NotPaired("Pair the watch again: scan the code on the bridge's setup page with the phone app")
         val (code, text) = when {
             !settings.viaPhone -> direct(base + path, body)
             // The phone couldn't reach the bridge a moment ago and the watch's own Wi-Fi could: stay on that.
@@ -910,7 +970,7 @@ class Api(private val settings: Settings, private val context: Context) {
     private fun onWifi(): Boolean = DictationRoute.onWifi(context)
 
     private fun direct(url: String, body: JSONObject?, connect: Int = 10_000): Pair<Int, String> {
-        val conn = URL(url).openConnection() as HttpURLConnection
+        val conn = BridgeTls.open(url, settings.pin)
         try {
             conn.connectTimeout = connect
             conn.readTimeout = 20_000
@@ -929,7 +989,7 @@ class Api(private val settings: Settings, private val context: Context) {
 
     /** Hands the request to RelayService in the phone app over the Wear Data Layer. */
     private fun viaPhone(url: String, body: JSONObject?): Pair<Int, String> {
-        val request = JSONObject().put("url", url).put("token", settings.token)
+        val request = JSONObject().put("url", url).put("token", settings.token).put("pin", settings.pin)
         if (body != null) request.put("body", body.toString())
         val reply = phone("/cuff-code/http", request.toString().toByteArray())
         if (reply.getInt("code") == 0) throw PhoneCantReach("Phone can't reach the bridge: ${reply.optString("error")}")
@@ -978,7 +1038,9 @@ class Api(private val settings: Settings, private val context: Context) {
         /** The poll setting last sent to the phone, and when. */
         @Volatile private var polled = ""
         @Volatile private var polledAt = 0L
+        /** Pictures by id and version ("id@v"), and why the ones that couldn't be had couldn't. */
         private val pictures = LinkedHashMap<String, ImageBitmap>()
+        private val pictureFailures = HashMap<String, String>()
 
         /** Until when requests go straight to the bridge, after the phone failed to reach it. */
         @Volatile private var directUntil = 0L

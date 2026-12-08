@@ -3,17 +3,28 @@
 // Claude Code projects and sessions to the Wear OS app, and runs prompts
 // through the local `claude` CLI. Run it on the machine where Claude Code lives.
 'use strict';
+// `node bridge/bridge.js --update | --check-update | --rollback` (with --version X.Y.Z, --no-restart,
+// --force, --root DIR) updates the bridge from a release (update.js) and exits. It starts no server, makes
+// no token and touches no state: it never meets the bridge that is running, which update.js restarts through
+// start.js --restart when it has switched versions. --switch-to-releases moves a git checkout over to releases.
+if (require.main === module && ['--update', '--check-update', '--rollback', '--switch-to-releases'].some((a) => process.argv.includes(a))) {
+  const rest = process.argv.slice(2).map((a) => (a === '--update' ? null : a === '--check-update' ? '--check' : a)).filter((a) => a !== null);
+  require('./update.js').main(rest).then((code) => process.exit(code));
+  return;
+}
 const http = require('http');
+const https = require('https');
+const tls = require('tls');
 const fs = require('fs');
 const path = require('path');
 const os = require('os');
 const crypto = require('crypto');
-const { spawn, spawnSync } = require('child_process');
+const { spawn, spawnSync, execFile } = require('child_process');
 const { StringDecoder } = require('string_decoder');
 const net = require('net');
 const { qrSvg } = require('./qr.js');
-const { tasksOf, helpersRunning } = require('./tasks.js');
-const { staleBusy } = require('./background.js');
+const { tasksOf } = require('./tasks.js');
+const { staleBusy, turnMarks, noTurn } = require('./background.js');
 const { WATCH_MARK, WATCH_ACK, CARD_NOTE, unmark, chatLine, directLines } = require('./chat-lines.js');
 const { DecisionBook, answerText } = require('./decisions.js');
 const { pickRecent, needsOf, permissionRows, WINDOW_MS } = require('./recent.js');
@@ -25,9 +36,21 @@ const { trustLike: trustLikeIn } = require('./trust.js');
 const { shellPath } = require('./shell-path.js');
 const { loginKey } = require('./login-key.js');
 const listen = require('./listen.js');
+const tlsCert = require('./tls-cert.js');
 const pictureRules = require('./pictures.js');
 const { validEmail, noteText, noteId, cutSummary, installCrashGuard, inside } = require('./safe.js');
 const answerTools = require('./answers.js');
+const { bridgeVersion, bridgeCandidate, isGitCheckout } = require('./version.js');
+const { speechHome, releaseRootOf } = require('./releases.js');
+
+// The version of Cuff Code this bridge belongs to (the VERSION file; the apps' and the plugin's are the same number).
+const BRIDGE_VERSION = bridgeVersion(__dirname);
+// "rc.3" when this copy is a release candidate's bundle, else ''. The version stays the one it is a candidate
+// for, which is what the apps compare with their own.
+const BRIDGE_CANDIDATE = bridgeCandidate(__dirname);
+// How this copy is updated: 'git' (a checkout, the developer setup: git pull) or 'release' (a release's bundle,
+// installed and updated with bridge.js --update). The phone app words its version notice by it.
+const BRIDGE_CHANNEL = isGitCheckout(path.dirname(__dirname)) ? 'git' : 'release';
 
 // A stray error in one request or background job is logged and the bridge keeps serving (the watch
 // would lose it until a restart otherwise); see installCrashGuard for when it still ends.
@@ -46,7 +69,8 @@ for (const k of Object.keys(process.env)) {
 // CUFF_STATE_DIR moves all of the bridge's own files (default ~/.cuffcode), e.g. to try a
 // second bridge without touching the first one's state.
 const STATE_DIR = process.env.CUFF_STATE_DIR || path.join(os.homedir(), '.cuffcode');
-try { fs.mkdirSync(STATE_DIR, { recursive: true }); } catch {}
+// Private from the moment it is made: it holds the token (private-dir.js). start.js usually made it already.
+try { require('./private-dir.js').makePrivateDir(STATE_DIR, { log: (m) => console.error(m) }); } catch {}
 try {
   const saved = JSON.parse(fs.readFileSync(path.join(STATE_DIR, 'config.json'), 'utf8').replace(/^﻿/, ''));
   for (const [k, v] of Object.entries(saved)) if (/^CUFF_[A-Z_]+$/.test(k) && process.env[k] === undefined) process.env[k] = String(v);
@@ -104,6 +128,28 @@ const CHUNK = 512 * 1024;
 
 fs.mkdirSync(QUICK_DIR, { recursive: true });
 const TOKEN = loadToken();
+
+// https for the phone and watch, whatever way they reach the bridge: its own key and certificate
+// (tls-cert.js), made the first time and kept in the state folder. Every pairing link carries the pin
+// of the key, which the phone and watch accept and nothing else. Without them (the folder can't be
+// written) the phone and watch can't reach the bridge at all: plain http is only for this computer's
+// own tools (localTool, below).
+// A key file that is there but can't be read (busy, locked, access denied) is never replaced: https
+// stays off, and TLS_ERROR says why (the log, and the setup page's Checks).
+let TLS = null;
+let TLS_ERROR = '';
+let TLS_REPLACED = '';
+try {
+  TLS = tlsCert.ensure(STATE_DIR);
+  if (TLS.replaced) {
+    TLS_REPLACED = TLS.replaced;
+    console.error(`[${new Date().toISOString()}] WARNING: ${tlsCert.KEY_FILE} in the state folder held no usable key, so it was renamed to ${TLS.replaced} and a NEW https key was made. EVERY paired phone and watch must pair again: show the pairing code on the setup page and scan it with the phone app.`);
+  } else if (TLS.created) console.log(`[${new Date().toISOString()}] Made this bridge's https key and certificate (${tlsCert.KEY_FILE}, ${tlsCert.CERT_FILE} in the state folder). The pairing code on the setup page carries its pin: a phone paired before this has to scan it again.`);
+  else if (TLS.renewed) console.log(`[${new Date().toISOString()}] Made a new https certificate for the same key: the pin, and paired phones, are unchanged.`);
+} catch (e) {
+  TLS_ERROR = e.code === 'KEY_UNREADABLE' ? 'No https: ' + e.message + '.' : `No https: could not make or read the key and certificate in ${STATE_DIR} (${e.message}). The phone and watch cannot reach the bridge until it can.`;
+  console.error(`[${new Date().toISOString()}] ${TLS_ERROR}`);
+}
 
 function defaultDesktopDir() {
   if (process.platform === 'win32') return path.join(process.env.APPDATA || path.join(os.homedir(), 'AppData', 'Roaming'), 'Claude');
@@ -416,7 +462,30 @@ const injectedEntry = (entry) => entry.type === 'user' && !!entry.origin
   && ((entry.origin.kind === 'task-notification' && entry.origin.subkind !== 'projects-relay')
     || (entry.origin.kind === 'peer' && !!entry.origin.handback));
 
-function turnsOf(entry, agent) {
+// The pictures in a user entry of the transcript [file]: ones you pasted (image blocks of your
+// message), and ones a tool handed Claude (image blocks in a tool's result: a screenshot, an image
+// file it read). Each gets an id made from the entry's uuid and where the block is in it; the
+// picture itself stays in the transcript until the watch asks for it.
+function entryPictures(entry, file) {
+  const out = { pasted: [], seen: [] };
+  const c = entry.message && entry.message.content;
+  if (!file || !Array.isArray(c) || !pictureRules.SESSION_ID.test(String(entry.uuid || ''))) return out;
+  c.forEach((b, i) => {
+    if (!b) return;
+    if (b.type === 'image') {
+      const id = blobPictureId(file, entry.uuid, [i], b);
+      if (id) out.pasted.push(pictureItem('Picture', id));
+    } else if (b.type === 'tool_result' && Array.isArray(b.content)) {
+      b.content.forEach((x, j) => {
+        const id = x && x.type === 'image' ? blobPictureId(file, entry.uuid, [i, j], x) : '';
+        if (id) out.seen.push(pictureItem('Picture', id));
+      });
+    }
+  });
+  return out;
+}
+
+function turnsOf(entry, agent, file) {
   // A message that came in through the cloud (a reply from the watch) is marked as a note to the
   // model, not as typed here; it is still what you said. A compaction summary is not.
   const peer = entry.type === 'user' && entry.origin && entry.origin.kind === 'peer';
@@ -429,10 +498,19 @@ function turnsOf(entry, agent) {
   }
   if (entry.type === 'user') {
     const text = messageText(entry);
-    if (!text || helperNote(text)) return [];
+    // Pictures: yours show with your message (a message that is only a picture too); those a tool
+    // handed Claude show as a small card on Claude's side, opened on the watch with a tap.
+    const pics = agent ? { pasted: [], seen: [] } : entryPictures(entry, file);
+    const cards = pics.pasted.length ? [{ kind: 'picture', text: '', items: pics.pasted.slice(0, 6) }] : [];
+    if (!text) {
+      if (cards.length) return [{ role: 'user', text: '', cards }];
+      if (pics.seen.length) return [{ role: 'assistant', text: '', card: { kind: 'seen', text: '', items: pics.seen.slice(0, 6) } }];
+      return [];
+    }
+    if (helperNote(text)) return [];
     const peer = /^Another Claude session sent a message:\s*([\s\S]*?)\n\s*\nThis came from another Claude session/.exec(text);
     if (peer) return [{ role: 'user', text: unmark(peer[1].trim()) }];
-    if (!text.startsWith('<')) return [{ role: 'user', text: unmark(text) }];
+    if (!text.startsWith('<')) return [{ role: 'user', text: unmark(text), ...(cards.length ? { cards } : {}) }];
     const out = [];
     for (const m of text.matchAll(/<relay ([^>]*)>[\s\S]*?<note>([\s\S]*?)<\/note>/g)) {
       const from = (/from="([^"]*)"/.exec(m[1]) || [])[1] || '';
@@ -453,7 +531,7 @@ function turnsOf(entry, agent) {
     else if (b.name === 'PushNotification' && b.input.message) out.push({ role: 'assistant', label: 'Notified you', text: String(b.input.message) });
     else if (/send_message$/.test(b.name) && b.input.session_id === '@parent' && b.input.message) out.push({ role: 'assistant', label: 'To coordinator', text: String(b.input.message) });
     else if (!agent) {
-      const card = cardOf(b, entry.cwd, entry.sessionId);
+      const card = cardOf(b, entry.cwd, entry.sessionId, file);
       if (card) out.push({ role: 'assistant', text: '', card });
     }
   }
@@ -472,7 +550,7 @@ const taskItems = (list) => list.slice(0, 12).map((t) => ({
   text: clip(t && (t.content || t.subject), 80),
   state: !t ? 0 : t.status === 'completed' ? 2 : t.status === 'in_progress' ? 1 : 0,
 }));
-function cardOf(b, cwd, sessionId) {
+function cardOf(b, cwd, sessionId, file) {
   const i = b.input;
   if (b.name === 'mcp__ccd_turn__wrap_up' && i.recap) {
     // Buttons that answer in words; the app's own actions (commit, open a PR) stay in the app.
@@ -492,7 +570,7 @@ function cardOf(b, cwd, sessionId) {
   }
   if (b.name === 'ExitPlanMode' && i.plan) return { kind: 'plan', text: clip(i.plan, 3000) };
   if (b.name === 'SendUserFile' && listOf(i.files).length) {
-    return { kind: 'file', text: clip(i.caption, 200), items: listOf(i.files).slice(0, 6).map((f) => ({ text: path.basename(String(f)), image: pictureId(String(f), cwd, sessionId) })) };
+    return { kind: 'file', text: clip(i.caption, 200), items: listOf(i.files).slice(0, 6).map((f) => pictureItem(path.basename(String(f)), pictureId(String(f), cwd, sessionId, file))) };
   }
   return null;
 }
@@ -708,6 +786,37 @@ function voices() {
   });
 }
 
+// What is set up on this computer, for the watch to say so where you pick it (and point at the guide), not find
+// out by a screen that closes or a voice that is not the one chosen. Only looks: starts nothing.
+// dictation: the speech server's Python environment is there. voice: the computer voice's server is (its list of
+// voices can be read).
+// The watch waits on this with a screen open, so it must not wait on WSL: the voice server is looked for once at a
+// time, for at most VOICE_LOOK_MS (a cold WSL can take longer; then "voice" is left out, and the watch says
+// nothing), and "not there" is remembered for a minute, so opening Settings does not start wsl.exe each time.
+const VOICE_LOOK_MS = 2500;
+const VOICE_MISSING_MS = 60_000;
+let voiceMissingAt = 0;
+let voiceLook = null;
+function voiceInstalled() {
+  if (voiceList) return Promise.resolve(true);
+  if (voiceMissingAt && Date.now() - voiceMissingAt < VOICE_MISSING_MS) return Promise.resolve(false);
+  if (!voiceLook) {
+    voiceLook = voices().then((list) => list.length > 0, () => false).then((there) => {
+      voiceLook = null;
+      voiceMissingAt = there ? 0 : Date.now();
+      return there;
+    });
+  }
+  return Promise.race([voiceLook, new Promise((resolve) => { setTimeout(() => resolve(null), VOICE_LOOK_MS).unref(); })]);
+}
+
+async function setupInfo() {
+  const info = { dictation: fs.existsSync(STT_PY) };
+  const voice = await voiceInstalled();
+  if (voice !== null) info.voice = voice;
+  return info;
+}
+
 async function voiceInfo() {
   const all = await voices();
   return { voices: all, current: voiceNow() || (all.some((v) => v.id === 'samples/Marcus.mp3') ? 'samples/Marcus.mp3' : ''), styles: STYLES, style: styleNow(), engines: ENGINES, engine: engineNow(), running: tts.state === 'off' ? '' : ttsEngine(), state: tts.state };
@@ -856,61 +965,259 @@ async function speechRead(id, from) {
 }
 
 // --- Pictures ---
-// An image a session sent you (SendUserFile) shows on the watch as a small JPEG. Only files a
-// transcript's file cards named can be asked for, by an id the bridge gave out for them, and only
-// those inside the folder the session works in (and, for a session in a git worktree, the repository
-// it belongs to) or inside that session's own scratchpad (pictures.js): a card naming any other image
-// on the computer gets no id. The check is made again when the picture is read, on the real path, so
-// a link inside the folder can't lead out of it.
+// Pictures show on the watch as small JPEGs: ones a session sent you (SendUserFile), ones you pasted
+// into a message, and, a tap away, ones a tool handed Claude (a screenshot, an image file it read).
+// Only pictures a transcript names can be asked for, by an id the bridge gave out for them.
+// - A file card's picture: only inside the folder the session works in (for a session in a git
+//   worktree, also the repository it belongs to), that session's own scratchpad or its own
+//   tool-results folder (pictures.js): a card naming any other image on the computer gets no id. The
+//   check is made again when the picture is read, on the real path, so a link inside one of those
+//   folders can't lead out of it.
+// - A picture kept in the transcript itself (pasted, or in a tool's result): read from there when the
+//   watch asks for it, by the entry's uuid and the block's place in it.
+// Windows makes the small copy in the bridge's background shell (GDI+, and WIC for what GDI+ can't
+// open, such as WebP). Elsewhere ImageMagick makes it when it is installed; otherwise the picture goes
+// as it is, up to RAW_MAX, and the watch makes it small.
 const THUMB_DIR = path.join(STATE_DIR, 'thumbs');
 const THUMB_PX = 360;
+const THUMB_MIN = 40; // the short side of a long thin picture, at least
+const THUMB_DAYS = 30; // small copies older than this are cleared away when the bridge starts
+const RAW_MAX = 1024 * 1024;
 const MAX_PICTURES = 2000;
-// Besides the session's work folder, its own scratchpad in Claude Code's temp folder (pictures.js).
-const pictures = new Map(); // id -> { file, roots: [folders it may be in], scratch: [those of them that are scratchpads] }
+// id -> { file, roots: [folders it may be in], scratch: [those that are scratchpads], results: [those
+// that are tool-results folders] }, or { blob: { transcript, uuid, at: [block, block in it], ext } }.
+const pictures = new Map();
+// Card item -> what its id stands for: the turns of a chat are kept, so an id let go (MAX_PICTURES, or
+// one never given out by this run of the bridge) is given out again when the chat is next sent.
+const pictureSource = new WeakMap();
 const claudeTempDir = () => pictureRules.claudeTemp(os.tmpdir(), process.env.CLAUDE_CODE_TMPDIR);
-function pictureId(file, cwd, sessionId) {
-  const { roots, scratch } = pictureRules.pictureRoots(String(file), cwd, sessionId, claudeTempDir());
-  if (!roots.length) return '';
-  const where = path.resolve(String(file));
-  const id = crypto.createHash('sha1').update(where).digest('hex').slice(0, 16);
-  const had = pictures.get(id);
+// An id, not a secret: SHA-256 only so that no weak hash is in use anywhere.
+const sha16 = (t) => crypto.createHash('sha256').update(t).digest('hex').slice(0, 16);
+function keepPicture(id, rec) {
   pictures.delete(id); // newest last
-  pictures.set(id, { file: where, roots: [...new Set([...(had ? had.roots : []), ...roots])], scratch: [...new Set([...(had ? had.scratch : []), ...scratch])] });
+  pictures.set(id, rec);
   while (pictures.size > MAX_PICTURES) pictures.delete(pictures.keys().next().value);
+}
+/** A card's item for a picture: [id] is '' when it can't be shown. */
+function pictureItem(text, id) {
+  const item = { text, image: id };
+  if (id) pictureSource.set(item, pictures.get(id));
+  return item;
+}
+// A file a card names, in the session [sessionId] working in [cwd], whose transcript is [transcript].
+function pictureId(file, cwd, sessionId, transcript) {
+  const projects = transcript ? path.dirname(path.dirname(transcript)) : PROJECTS_DIR;
+  const { file: where, roots, scratch, results } = pictureRules.pictureRoots(String(file), cwd, sessionId, claudeTempDir(), projects);
+  if (!roots.length) return '';
+  const id = sha16(where);
+  const had = pictures.get(id);
+  const add = (k, now) => [...new Set([...((had && had[k]) || []), ...now])];
+  keepPicture(id, { file: where, roots: add('roots', roots), scratch: add('scratch', scratch), results: add('results', results) });
   return id;
 }
+// A picture inside a transcript entry: block [at] of entry [uuid] (and, for a tool's result, the block in it).
+function blobPictureId(transcript, uuid, at, b) {
+  const src = b && b.source;
+  const ext = src && src.type === 'base64' && typeof src.data === 'string' && src.data ? pictureRules.pastedExt(src.media_type) : '';
+  if (!ext) return '';
+  const id = sha16('blob\0' + uuid + '\0' + at.join('.'));
+  keepPicture(id, { blob: { transcript, uuid, at, ext } });
+  return id;
+}
+// What changes when the picture does: the file's change time ("b" for one in a transcript, which
+// doesn't change). The watch keeps pictures by id and this, so a file made again under the same name
+// is fetched again.
+function pictureVersion(rec) {
+  if (!rec) return '';
+  if (rec.blob) return 'b';
+  try { return String(Math.round(fs.statSync(rec.file).mtimeMs)); } catch { return ''; }
+}
+/** [card] as sent to the watch: each picture with its version (its id given out again if it was let go). */
+function pictureVersions(card) {
+  if (!card || !Array.isArray(card.items) || !card.items.some((x) => x && x.image)) return card;
+  return {
+    ...card,
+    items: card.items.map((x) => {
+      if (!x || !x.image) return x;
+      let rec = pictures.get(x.image);
+      if (!rec && pictureSource.get(x)) { rec = pictureSource.get(x); keepPicture(x.image, rec); }
+      return { ...x, v: pictureVersion(rec) };
+    }),
+  };
+}
+const logPicture = (id, why) => console.log(`[${new Date().toISOString()}] picture ${id}: ${why}`);
 
 async function picture(id) {
   const hit = pictures.get(id);
   if (!hit) throw httpError(404, 'Open the chat again to load this picture');
-  if (process.platform !== 'win32') throw httpError(501, 'Pictures need the bridge to run on Windows');
+  try {
+    return hit.blob ? await blobPicture(id, hit.blob) : await filePicture(id, hit);
+  } catch (e) {
+    if (e && e.status !== 403) logPicture(id, (e && e.message) || String(e));
+    throw e;
+  }
+}
+
+async function filePicture(id, hit) {
   let file;
   try { file = fs.realpathSync(hit.file); } catch { throw httpError(404, 'The file is gone'); }
   const real = (r) => { try { return fs.realpathSync(r); } catch { return ''; } };
-  // A scratchpad also has to be really inside Claude Code's temp folder: a link in place of one of its
-  // folders, leading elsewhere, does not make that place a scratchpad.
+  // A scratchpad also has to be really inside Claude Code's temp folder, and a tool-results folder
+  // inside the projects folder its path names: a link in place of one of their folders, leading
+  // elsewhere, does not make that place one of them.
   const tmpReal = hit.scratch.length ? real(claudeTempDir()) : '';
-  const allowed = (r) => real(r) && inside(real(r), file) && (!hit.scratch.includes(r) || (tmpReal && inside(tmpReal, real(r))));
+  const allowed = (r) => {
+    const rr = real(r);
+    if (!rr || !inside(rr, file)) return false;
+    if (hit.scratch.includes(r)) return !!tmpReal && inside(tmpReal, rr);
+    if ((hit.results || []).includes(r)) { const pr = real(path.dirname(path.dirname(path.dirname(r)))); return !!pr && inside(pr, rr); }
+    return true;
+  };
   if (!hit.roots.some(allowed)) throw httpError(403, "That picture is outside the chat's folder");
   let st;
   try { st = fs.statSync(file); } catch { throw httpError(404, 'The file is gone'); }
-  const out = path.join(THUMB_DIR, id + '-' + Math.round(st.mtimeMs) + '.jpg');
-  if (!fs.existsSync(out)) {
-    fs.mkdirSync(THUMB_DIR, { recursive: true });
-    // Made by the bridge's one background shell (see shellAsk), into a file of its own first: a
-    // half-written picture is never taken for a finished one.
-    const b64 = (t) => Buffer.from(t, 'utf8').toString('base64');
-    const part = out + '.part';
-    const r = await shellAsk(['thumb', b64(file), b64(part), String(THUMB_PX)].join('\t'), 20_000);
-    if (r !== 'ok' || !fs.existsSync(part)) throw httpError(500, "Couldn't read the picture");
-    fs.renameSync(part, out);
-  }
-  return { data: fs.readFileSync(out).toString('base64') };
+  const out = path.join(THUMB_DIR, pictureRules.thumbName(id, Math.round(st.mtimeMs), THUMB_PX));
+  if (fs.existsSync(out)) return { data: fs.readFileSync(out).toString('base64'), type: 'image/jpeg' };
+  if (!st.size) throw httpError(422, 'The picture file is empty');
+  const head = readBytes(file, 0, 16);
+  const tail = readBytes(file, Math.max(0, st.size - 65536), Math.min(st.size, 65536));
+  if (pictureRules.cutShort(head, tail)) throw httpError(422, 'The picture file is cut short');
+  return smallCopy(out, file, st.size);
 }
 
+async function blobPicture(id, blob) {
+  const out = path.join(THUMB_DIR, pictureRules.thumbName(id, 'b', THUMB_PX));
+  if (fs.existsSync(out)) return { data: fs.readFileSync(out).toString('base64'), type: 'image/jpeg' };
+  let entry = null;
+  try { entry = await entryOf(blob.transcript, blob.uuid); } catch {}
+  const content = entry && entry.message && entry.message.content;
+  let b = Array.isArray(content) ? content[blob.at[0]] : null;
+  if (blob.at.length > 1) b = b && Array.isArray(b.content) ? b.content[blob.at[1]] : null;
+  const data = b && b.source && typeof b.source.data === 'string' ? Buffer.from(b.source.data, 'base64') : null;
+  if (!data || !data.length) throw httpError(404, 'The picture is no longer in the chat');
+  if (pictureRules.cutShort(data.subarray(0, 16), data.subarray(-65536))) throw httpError(422, 'The picture is cut short');
+  fs.mkdirSync(THUMB_DIR, { recursive: true });
+  const src = path.join(THUMB_DIR, `${id}-src.${blob.ext}`);
+  await fs.promises.writeFile(src, data);
+  try { return await smallCopy(out, src, data.length); } finally { fs.promises.unlink(src).catch(() => {}); }
+}
+
+// The small copy of picture file [src] ([size] bytes), kept as [out]; or, where none can be made, the
+// picture as it is (raw), for the watch to make small.
+async function smallCopy(out, src, size) {
+  const tool = await pictureTool();
+  if (tool !== 'raw') {
+    fs.mkdirSync(THUMB_DIR, { recursive: true });
+    // Into a file of its own first: a half-written picture is never taken for a finished one.
+    const part = out + '.part';
+    const why = tool === 'shell' ? await shellThumb(src, part) : await magickThumb(tool, src, part);
+    if (!why && fs.existsSync(part)) {
+      fs.renameSync(part, out);
+      return { data: fs.readFileSync(out).toString('base64'), type: 'image/jpeg' };
+    }
+    fs.promises.unlink(part).catch(() => {});
+    logPicture(path.basename(out).slice(0, 16), `${tool === 'shell' ? 'PowerShell' : tool}: ${why || 'no picture made'}`);
+    if (tool === 'shell') throw httpError(500, "Windows couldn't read the picture");
+    // ImageMagick couldn't (a format it has no support for): as it is, below.
+  }
+  if (size > RAW_MAX) {
+    throw httpError(413, `Too big to send as it is (${(size / 1048576).toFixed(1)} MB): a bridge on Windows, or ImageMagick on this computer, makes pictures small first`);
+  }
+  return { data: (await fs.promises.readFile(src)).toString('base64'), type: pictureRules.typeOf(src), raw: true };
+}
+
+// How small copies are made: "shell" (Windows), the ImageMagick command found elsewhere, or "raw"
+// (none: the picture goes as it is). CUFF_PICTURE_TOOL=raw makes it raw anywhere (the tests).
+let magickFound = null;
+function pictureTool() {
+  if (process.env.CUFF_PICTURE_TOOL === 'raw') return Promise.resolve('raw');
+  if (process.platform === 'win32') return Promise.resolve('shell');
+  if (!magickFound) {
+    magickFound = new Promise((resolve) => {
+      const look = (bins) => {
+        if (!bins.length) { resolve(''); return; }
+        execFile(bins[0], ['-version'], { timeout: 5000, windowsHide: true }, (err, out) => (!err && /ImageMagick/.test(String(out)) ? resolve(bins[0]) : look(bins.slice(1))));
+      };
+      look(['magick', 'convert']);
+    });
+  }
+  return magickFound.then((m) => m || 'raw');
+}
+
+// ImageMagick: the first frame, turned upright, at most THUMB_PX across, on white. '' when it worked.
+const magickThumb = (bin, src, part) => new Promise((resolve) => {
+  execFile(bin, [src + '[0]', '-auto-orient', '-thumbnail', `${THUMB_PX}x${THUMB_PX}>`, '-background', 'white', '-alpha', 'remove', '-alpha', 'off', '-quality', '85', 'jpg:' + part],
+    { timeout: 20_000, windowsHide: true },
+    (err, _out, stderr) => resolve(err ? String(stderr || err.message).trim().split('\n')[0] || 'failed' : ''));
+});
+
+// The bridge's background shell (see shellAsk and SHELL_PS); '' when it worked, else why not.
+async function shellThumb(src, part) {
+  const b64 = (t) => Buffer.from(t, 'utf8').toString('base64');
+  const r = await shellAsk(['thumb', b64(src), b64(part), String(THUMB_PX), String(THUMB_MIN)].join('\t'), 20_000);
+  if (r === 'ok') return '';
+  return r ? r.replace(/^error\s*/, '') || 'failed' : 'no answer';
+}
+
+// The entry [uuid] of transcript [file], found by reading it from its end (the pictures asked for are
+// mostly recent ones), a few MB at a time and without holding up the bridge's other work.
+async function entryOf(file, uuid) {
+  const needle = Buffer.from(`"uuid":"${uuid}"`);
+  const fh = await fs.promises.open(file, 'r');
+  try {
+    const size = (await fh.stat()).size;
+    const read = async (from, len) => { const buf = Buffer.alloc(len); const { bytesRead } = await fh.read(buf, 0, len, from); return buf.subarray(0, bytesRead); };
+    const STEP = 4 * 1024 * 1024;
+    let hit = -1;
+    for (let end = size; end > 0 && hit < 0;) {
+      const from = Math.max(0, end - STEP);
+      const buf = await read(from, Math.min(size, end + needle.length) - from);
+      const at = buf.lastIndexOf(needle);
+      if (at >= 0) hit = from + at;
+      end = from;
+    }
+    if (hit < 0) return null;
+    let start = hit;
+    while (start > 0) {
+      const from = Math.max(0, start - STEP);
+      const nl = (await read(from, start - from)).lastIndexOf(10);
+      if (nl >= 0) { start = from + nl + 1; break; }
+      start = from;
+    }
+    let stop = hit;
+    while (stop < size) {
+      const buf = await read(stop, Math.min(STEP, size - stop));
+      const nl = buf.indexOf(10);
+      if (nl >= 0) { stop += nl; break; }
+      stop += buf.length;
+      if (!buf.length) break;
+    }
+    return JSON.parse((await read(start, stop - start)).toString('utf8'));
+  } finally {
+    await fh.close();
+  }
+}
+
+// Small copies drawn an older way, or made more than THUMB_DAYS ago, are cleared away at the start
+// (in the background: nothing waits on it).
+function clearOldThumbs() {
+  fs.promises.readdir(THUMB_DIR).then(async (names) => {
+    const now = Date.now();
+    for (const n of names) {
+      const p = path.join(THUMB_DIR, n);
+      try {
+        const st = await fs.promises.stat(p);
+        if (st.isFile() && pictureRules.staleThumb(n, st.mtimeMs, now, THUMB_DAYS * 86_400_000)) await fs.promises.unlink(p);
+      } catch {}
+    }
+  }).catch(() => {});
+}
+setImmediate(clearOldThumbs);
+
 // What the bridge's background shell runs (see shellAsk): it answers each line it is sent, either
-// who is at the computer (an empty line) or a small copy of a picture (thumb, source, target, size;
-// the paths as base64, so any letter in a file name survives the pipe).
+// who is at the computer (an empty line) or a small copy of a picture (thumb, source, target, size,
+// least short side; the paths as base64, so any letter in a file name survives the pipe), answered
+// with "ok" or "error <why>".
 const SHELL_PS = `
 Add-Type @'
 using System; using System.Runtime.InteropServices;
@@ -923,22 +1230,64 @@ public static class CwScreen {
 '@
 Add-Type -AssemblyName System.Drawing
 function Text64($t) { [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($t)) }
-function Thumb($src, $out, $px) {
-  $i = [System.Drawing.Image]::FromFile($src)
+$script:wic = $false
+# The picture in file $src as a GDI+ image, and its EXIF orientation (1 when it has none). What GDI+
+# can't open (WebP) goes through WIC, Windows' imaging component, which has the codecs Windows has.
+function Open-Picture($src) {
+  $bytes = [IO.File]::ReadAllBytes($src)
   try {
-    $s = [Math]::Min(1, $px / [Math]::Max($i.Width, $i.Height)); $w = [Math]::Max(1, [int]($i.Width * $s)); $h = [Math]::Max(1, [int]($i.Height * $s))
-    $b = New-Object System.Drawing.Bitmap $w, $h
+    $i = [System.Drawing.Image]::FromStream((New-Object IO.MemoryStream(, $bytes)), $true, $true)
+    $o = 1
+    if ($i.PropertyIdList -contains 0x0112) { $o = [int][BitConverter]::ToUInt16($i.GetPropertyItem(0x0112).Value, 0) }
+    return @($i, $o)
+  } catch {}
+  if (-not $script:wic) { Add-Type -AssemblyName PresentationCore, WindowsBase; $script:wic = $true }
+  $d = [System.Windows.Media.Imaging.BitmapDecoder]::Create((New-Object IO.MemoryStream(, $bytes)), [System.Windows.Media.Imaging.BitmapCreateOptions]::IgnoreColorProfile, [System.Windows.Media.Imaging.BitmapCacheOption]::OnLoad)
+  $f = $d.Frames[0]
+  $o = 1
+  foreach ($q in @('System.Photo.Orientation', '/ifd/{ushort=274}', '/app1/ifd/{ushort=274}')) {
+    try { $v = $f.Metadata.GetQuery($q); if ($v) { $o = [int]$v; break } } catch {}
+  }
+  $e = New-Object System.Windows.Media.Imaging.PngBitmapEncoder
+  $e.Frames.Add([System.Windows.Media.Imaging.BitmapFrame]::Create($f))
+  $png = New-Object IO.MemoryStream
+  $e.Save($png); $png.Position = 0
+  return @([System.Drawing.Image]::FromStream($png), $o)
+}
+function Thumb($src, $out, $px, $min) {
+  $p = Open-Picture $src; $i = $p[0]; $o = $p[1]
+  try {
+    # Turned the way the camera says is up.
+    $turn = @{ 2 = 'RotateNoneFlipX'; 3 = 'Rotate180FlipNone'; 4 = 'Rotate180FlipX'; 5 = 'Rotate90FlipX'; 6 = 'Rotate90FlipNone'; 7 = 'Rotate270FlipX'; 8 = 'Rotate270FlipNone' }[$o]
+    if ($turn) { $i.RotateFlip([System.Drawing.RotateFlipType]$turn) }
+    $W = [double]$i.Width; $H = [double]$i.Height
+    # 1.0, not 1: with an integer first, PowerShell picks Math.Min(int, int) and the scale rounds to 0 (a 1x1 picture).
+    $s = [Math]::Min(1.0, $px / [Math]::Max($W, $H))
+    # A long thin picture keeps a short side of $min pixels at least; its long side is then cut to $px, about its middle.
+    if ([Math]::Min($W, $H) * $s -lt $min) { $s = $min / [Math]::Min($W, $H) }
+    $cw = [Math]::Min($W, $px / $s); $ch = [Math]::Min($H, $px / $s)
+    $w = [Math]::Max(1, [int][Math]::Round($cw * $s)); $h = [Math]::Max(1, [int][Math]::Round($ch * $s))
+    $b = New-Object System.Drawing.Bitmap($w, $h, [System.Drawing.Imaging.PixelFormat]::Format24bppRgb)
+    $g = [System.Drawing.Graphics]::FromImage($b)
+    $ia = New-Object System.Drawing.Imaging.ImageAttributes
     try {
-      $g = [System.Drawing.Graphics]::FromImage($b); $g.Clear([System.Drawing.Color]::Black)
-      $g.InterpolationMode = 'HighQualityBicubic'; $g.DrawImage($i, 0, 0, $w, $h); $g.Dispose()
-      $b.Save($out, [System.Drawing.Imaging.ImageFormat]::Jpeg)
-    } finally { $b.Dispose() }
+      # White under what is see-through: a dark drawing on a clear background stays readable.
+      $g.Clear([System.Drawing.Color]::White)
+      $g.InterpolationMode = 'HighQualityBicubic'; $g.PixelOffsetMode = 'HighQuality'; $g.CompositingQuality = 'HighQuality'
+      # The edges are blended with the picture's own pixels, not with the black beyond them.
+      $ia.SetWrapMode([System.Drawing.Drawing2D.WrapMode]::TileFlipXY)
+      $g.DrawImage($i, (New-Object System.Drawing.Rectangle(0, 0, $w, $h)), [single](($W - $cw) / 2), [single](($H - $ch) / 2), [single]$cw, [single]$ch, [System.Drawing.GraphicsUnit]::Pixel, $ia)
+      $jpeg = [System.Drawing.Imaging.ImageCodecInfo]::GetImageEncoders() | Where-Object { $_.MimeType -eq 'image/jpeg' }
+      $q = New-Object System.Drawing.Imaging.EncoderParameters(1)
+      $q.Param[0] = New-Object System.Drawing.Imaging.EncoderParameter([System.Drawing.Imaging.Encoder]::Quality, [long]85)
+      $b.Save($out, $jpeg, $q)
+    } finally { $ia.Dispose(); $g.Dispose(); $b.Dispose() }
   } finally { $i.Dispose() }
 }
 while ($null -ne ($line = [Console]::In.ReadLine())) {
   $a = $line.Split([char]9)
   if ($a[0] -eq 'thumb') {
-    try { Thumb (Text64 $a[1]) (Text64 $a[2]) ([double]$a[3]); $r = 'ok' } catch { $r = 'error' }
+    try { Thumb (Text64 $a[1]) (Text64 $a[2]) ([double]$a[3]) ([double]$a[4]); $r = 'ok' } catch { $r = 'error ' + ($_.Exception.Message -replace '\\s+', ' ') }
   } else {
     $l = New-Object CwScreen+LII; $l.cbSize = 8; [void][CwScreen]::GetLastInputInfo([ref]$l)
     $idle = [uint32]([Environment]::TickCount -band 0xFFFFFFFF) - $l.dwTime
@@ -1027,14 +1376,14 @@ function readBytes(file, start, len) {
 
 // The turns in a run of transcript lines. Most lines of a long session are tool output and
 // harness records, some of them huge: only the ones that can hold a turn are parsed.
-function linesToTurns(lines) {
+function linesToTurns(lines, file) {
   const out = [];
   for (const l of lines) {
     if (!l || !(l.includes('"type":"user"') || l.includes('"type":"assistant"') || l.includes('queued_command'))) continue;
     let e;
     try { e = JSON.parse(l); } catch { continue; }
     const time = Date.parse(e.timestamp || '') || 0;
-    for (const t of turnsOf(e)) out.push({ ...t, time });
+    for (const t of turnsOf(e, undefined, file)) out.push({ ...t, time });
   }
   return out;
 }
@@ -1050,7 +1399,7 @@ function mergeTurns(turns) {
     let last = out[out.length - 1];
     if (t.role === 'user') planAt = null; // an earlier turn keeps its list as it stood
     if (!t.card) {
-      out.push({ role: t.role, label: t.label || '', time: t.time, parts: [t.text], cards: [] });
+      out.push({ role: t.role, label: t.label || '', time: t.time, parts: [t.text], cards: t.cards ? [...t.cards] : [] });
       continue;
     }
     const joins = last && t.role === 'assistant' && !t.label && last.role === 'assistant' && !last.label;
@@ -1079,6 +1428,14 @@ function mergeTurns(turns) {
       }
       if (c.kind !== 'next') continue;
     }
+    // Pictures a tool handed Claude one after another (a run of screenshots) make one card, of the
+    // newest few; its text says how many there were. A new card: the cached turns stay as they are.
+    const prev = last.cards[last.cards.length - 1];
+    if (c.kind === 'seen' && prev && prev.kind === 'seen') {
+      const count = (prev.count || prev.items.length) + c.items.length;
+      last.cards[last.cards.length - 1] = { ...prev, items: [...prev.items, ...c.items].slice(-6), count, text: count > 6 ? `${count} pictures` : '' };
+      continue;
+    }
     last.cards.push(c);
   }
   // A message whose only card was the task list, now shown further on, is left empty.
@@ -1100,7 +1457,7 @@ function sessionTurns(file, n) {
       const buf = readBytes(file, c.size, size - c.size);
       const end = buf.lastIndexOf(10) + 1; // a line still being written waits for the next read
       if (end > 0) {
-        c.turns.push(...linesToTurns(buf.toString('utf8', 0, end).split('\n')));
+        c.turns.push(...linesToTurns(buf.toString('utf8', 0, end).split('\n'), file));
         c.size += end;
       }
     }
@@ -1128,7 +1485,7 @@ function sessionTurns(file, n) {
     end = from;
     if (from > 0 && cut === 0) { carry = buf; continue; }
     carry = buf.subarray(0, cut);
-    blocks.unshift(linesToTurns(buf.toString('utf8', cut).split('\n')));
+    blocks.unshift(linesToTurns(buf.toString('utf8', cut).split('\n'), file));
     count = mergeTurns(blocks.flat()).length;
   }
   const turns = blocks.flat();
@@ -1165,7 +1522,7 @@ function listMessages(projectId, sessionId, n, agent) {
       text = '…\n\n' + kept;
     }
     if (text.length > max + 4) text = text.slice(0, max) + '…';
-    return { role: m.role, label: m.label, time: m.time || 0, text, cards: m.cards || [] };
+    return { role: m.role, label: m.label, time: m.time || 0, text, cards: (m.cards || []).map(pictureVersions) };
   });
 }
 
@@ -1626,7 +1983,9 @@ const OTHER = 'other';
 
 // When the transcript last had a message (yours, Claude's, a tool's). The file itself changes
 // long after a thread goes quiet: the app keeps appending its own bookkeeping (data-flow records,
-// queue entries) to it, which would date an idle thread, and its project, "just now".
+// queue entries) to it, which would date an idle thread, and its project, "just now". A notice that
+// starts no turn (one only recorded, or a helper's "waiting on its own background work") is not a
+// message either: nothing answers it.
 const saidCache = new Map(); // transcript -> { size, at }
 function lastSaid(file, st) {
   const hit = saidCache.get(file);
@@ -1647,7 +2006,7 @@ function lastSaid(file, st) {
         if (!line.includes('"type":"user"') && !line.includes('"type":"assistant"')) continue;
         try {
           const o = JSON.parse(line);
-          if ((o.type === 'user' || o.type === 'assistant') && o.timestamp) at = Date.parse(o.timestamp) || 0;
+          if ((o.type === 'user' || o.type === 'assistant') && o.timestamp && !noTurn(o)) at = Date.parse(o.timestamp) || 0;
         } catch {}
       }
       if (start === 0) break;
@@ -3244,6 +3603,9 @@ function modelInfo(project, session) {
     }
   }
   let problem = waiting || !asked ? '' : asked.problem || '';
+  // A background session at work (its turn, or a helper agent it started) is started over with the
+  // new model or effort once it is idle: not yet in effect.
+  if (!live && !problem && rcSigPending(session)) problem = 'Takes effect once Claude and its helpers are done: the chat restarts with it then.';
   if (asked && !waiting && !asked.problem) modelSwitched.set(session, Date.now());
   if (asked && !waiting && (!asked.problem || Date.now() - asked.at > 10 * 60_000)) modelRequests.delete(session);
   // What the app shows can be wrong (it has shown one model while replies came from another): the
@@ -3774,6 +4136,7 @@ const rcLive = new Map(); // session id -> its entry of `claude agents --json`: 
 const rcStale = new Map(); // session id -> a stopped one the service still lists
 const rcOpen = new Set(); // session ids an interactive session (a terminal, the app) has open
 const rcRuns = new Map(); // session id -> { turn, sawBusy, sentAt, stopped, … }: working or not
+const rcSigWaiting = new Set(); // sessions with a change of model or effort still to make
 let rcAt = 0;
 let rcPending = null;
 let rcSentAt = 0;
@@ -3878,30 +4241,50 @@ function rcTurnEnd(run, failed) {
   run.since = Date.now();
 }
 
-// Busy by the service's word, but nothing at work: the turn is over (closed in the transcript, quiet
-// for a while, nothing just sent), and no helper agent the session started is running. The service
-// keeps saying busy while one of the session's helper tasks is open, which includes a helper that
-// has handed in its report but stopped with background work of its own still going (a leftover
-// Monitor can hold it open for minutes, or for good), so the report was in and the chat read as
-// working. The transcript says which helpers have reported (hand-back, task notice, stop); a helper
-// still at work keeps the chat working, whatever else is quiet. A new turn (your message, a
-// hand-back, a notice, a helper resuming) writes to a transcript and starts one again.
+// Busy by the service's word, but nothing at work: the chat's turn is over (closed in the transcript,
+// nothing just sent, and either Claude Code wrote the entry that ends a turn or it has been quiet for
+// a while). The service keeps saying busy while one of the session's helper agents is open as a
+// task, from its start until it ends (and longer, for one that reported but left background work of
+// its own going), though the turn that started it answered long ago. The chat's reply is not held
+// back for it: the watch reads a reply aloud once the chat stops working, and a message sent
+// meanwhile goes in as a new turn, not as one queued mid-turn. A new turn (your message, a
+// hand-back, a notice) writes to the transcript and starts one again.
+// A turn Claude Code starts by itself (a notice, a hand-back) is open until it ends (its own
+// turn_duration entry, a stop or an API error) in a transcript that has had turn_duration entries:
+// the command line's sessions, which background sessions are. In one that never has (an older
+// Claude Code) such a turn is judged as before: over once answered and quiet for a while.
 const RC_STALE_QUIET = 45_000;
+const marksCache = new Map(); // transcript -> { size, marks }
+const durationSeen = new Set(); // transcripts that have had a turn_duration entry
+function rcTurnMarks(file, st) {
+  const hit = marksCache.get(file);
+  if (hit && hit.size === st.size) return hit.marks;
+  let marks = { closed: false, opened: false, seen: false };
+  try {
+    const start = Math.max(0, st.size - CHUNK);
+    const lines = readChunk(file, start, st.size - start).split('\n');
+    if (start > 0) lines.shift(); // cut mid-line
+    marks = turnMarks(lines);
+  } catch {}
+  if (marks.seen) durationSeen.add(file);
+  marksCache.set(file, { size: st.size, marks });
+  return marks;
+}
+// Open by the transcript: the turn it ends on (turnOpen), or one Claude Code started by itself that
+// has not ended (taken as abandoned after a long quiet, as inTurn does).
+function rcTurnOpen(file, st, said, now) {
+  if (turnOpen(file, st.mtimeMs)) return true;
+  const marks = rcTurnMarks(file, st);
+  return marks.opened && durationSeen.has(file) && now - said < TURN_QUIET_MAX;
+}
 function rcStaleBusy(id, run, now) {
   const file = rcFile(id);
   let st;
   try { st = fs.statSync(file); } catch { return false; }
-  let helperWrote = Infinity; // how long since a helper's own transcript last changed
-  try {
-    const dir = file.replace(/\.jsonl$/, '') + path.sep + 'subagents';
-    for (const n of fs.readdirSync(dir)) {
-      if (!n.endsWith('.jsonl')) continue;
-      try { helperWrote = Math.min(helperWrote, now - fs.statSync(path.join(dir, n)).mtimeMs); } catch {}
-    }
-  } catch {}
+  const said = lastSaid(file, st);
   return staleBusy({
-    open: turnOpen(file, st.mtimeMs), said: lastSaid(file, st), sentAt: run.sentAt, now,
-    settleMs: RC_STALE_QUIET, graceMs: RC_GRACE, helpers: helpersRunning(file, now), helperWrote, helperActiveMs: RC_STALE_QUIET,
+    open: rcTurnOpen(file, st, said, now), ended: rcTurnMarks(file, st).closed, said, sentAt: run.sentAt, now,
+    settleMs: RC_STALE_QUIET, graceMs: RC_GRACE,
   });
 }
 
@@ -3936,6 +4319,16 @@ function rcSync() {
     if (run.turn) { cutOff.set(id, now); rcTurnEnd(run, run.stopped ? '' : 'The background session ended'); }
     rcRuns.delete(id);
   }
+  // A change of model or effort asked for while the session was at work: made now that it is idle.
+  for (const id of rcSigWaiting) {
+    const a = rcLive.get(id);
+    const run = rcRuns.get(id);
+    if (!a || !rcSaved[id]) { rcSigWaiting.delete(id); continue; }
+    if (a.status === 'busy' || (run && run.turn)) continue;
+    rcSigWaiting.delete(id);
+    const project = rcSaved[id].project;
+    setImmediate(() => rcApply(project, id).catch((e) => console.log(`[${new Date().toISOString()}] ${id} model change: ${e.message}`)));
+  }
   // A session left idle for a long time is stopped, so they don't pile up; the next message starts it again.
   if (RC_IDLE > 0) {
     for (const [id, a] of rcLive) {
@@ -3965,7 +4358,34 @@ setInterval(() => {
     for (const r of rcRuns.values()) if (r.turn) only.add(rcDirOf(r.id));
   }
   if (hot ? Date.now() - rcAt > 1200 : Date.now() - rcAt > idle) rcRefresh(only);
+  else if (!hot && Date.now() - rcAt > 1200) {
+    // A turn Claude Code started by itself (a notice, a hand-back) can be over before the next look:
+    // its transcript says it has begun, so the service is asked at once and the turn is followed.
+    const begun = rcBegun();
+    if (begun.size) rcRefresh(begun);
+  }
 }, 500).unref();
+// The login folders of background sessions not in a turn (idle, or busy only with helpers) whose
+// transcript has grown since the last look and now has a turn open. Only the file's size is looked
+// at until it changes.
+const rcSizes = new Map(); // session id -> transcript size at the last look
+function rcBegun() {
+  const dirs = new Set();
+  const now = Date.now();
+  for (const [id, a] of rcLive) {
+    const run = rcRuns.get(id);
+    if (!rcSaved[id] || (run && run.turn)) continue;
+    const file = rcFile(id);
+    let st;
+    try { st = fs.statSync(file); } catch { continue; }
+    const was = rcSizes.get(id);
+    rcSizes.set(id, st.size);
+    if (was === undefined || was === st.size) continue;
+    if (rcTurnOpen(file, st, lastSaid(file, st), now)) dirs.add(a.dir || rcDirOf(id));
+  }
+  for (const id of rcSizes.keys()) if (!rcLive.has(id)) rcSizes.delete(id);
+  return dirs;
+}
 if (RC_ON && Object.keys(rcSaved).length) rcRefresh(); // a restarted bridge finds them again, and what they are doing
 
 // Runs a `claude` command and resolves with { out, err, code }.
@@ -4114,12 +4534,16 @@ async function sendRc(projectId, sessionId, text, accountOrg, command = false) {
     if (!title) { try { title = sessionMeta(rcFile2(projectId, id), fs.statSync(rcFile2(projectId, id))).title || ''; } catch {} }
   } else title = oneLine(text).slice(0, 40);
   rcSentAt = Date.now();
-  // A change of model or effort is made by starting the session over; not while it is at work.
+  // A change of model or effort is made by starting the session over; not while it is at work (its
+  // turn, or a helper agent of it, which would be cut off). Then it is made once the session is idle.
   if (agent && rcSaved[id] && rcSaved[id].sig && rcSaved[id].sig !== sig) {
     const run = rcRuns.get(id);
     if (agent.status !== 'busy' && !(run && run.turn)) { await rcStopSession(id); agent = null; }
+    else rcSigWaiting.add(id);
   }
   let withStart = false;
+  // The options it runs with: the new ones only if it is started now.
+  const runsSig = agent && rcSaved[id] && rcSaved[id].sig ? rcSaved[id].sig : sig;
   if (!agent) {
     // The first message goes in with the start when it is short enough for a command line.
     const prompt = text.length < 4000 && !/^[/!#]/.test(text) && !/[\x00-\x08\x0b-\x1f\x7f]/.test(text) ? text.trim() : '';
@@ -4132,7 +4556,7 @@ async function sendRc(projectId, sessionId, text, accountOrg, command = false) {
     if (accountOf(accountOrg)) modelPrefs[id].account = accountOrg;
     try { fs.writeFileSync(MODEL_FILE, JSON.stringify(modelPrefs)); } catch {}
   }
-  rcSaved[id] = { short: agent.id, project: projectId, cwd, sig, title, at: Date.now(), dir: agent.dir || dir };
+  rcSaved[id] = { short: agent.id, project: projectId, cwd, sig: runsSig, title, at: Date.now(), dir: agent.dir || dir };
   rcSaveFile();
   const run = rcRunFor(id);
   run.project = projectId;
@@ -4179,14 +4603,26 @@ async function rcRelease(id) {
 }
 
 // A model or effort change for a chat with an idle session: start it over now, so the apps show it.
+// One at work (its turn, or a helper agent it started, which a restart would cut off) is started over
+// once the service says it is idle (rcSync), or by its next message after that.
+const rcWantedSig = (session) => { const own = modelPrefs[session] || {}; return (own.model || MODEL) + '|' + (own.effort || ''); };
+// Whether a change of model or effort waits for the chat's session to be idle.
+function rcSigPending(session) {
+  const saved = rcSaved[session];
+  const a = rcLive.get(session);
+  if (!saved || !saved.sig || !a || saved.sig === rcWantedSig(session)) return false;
+  const run = rcRuns.get(session);
+  return a.status === 'busy' || !!(run && run.turn) || rcSigWaiting.has(session);
+}
 async function rcApply(project, session) {
   const own = modelPrefs[session] || {};
   const saved = rcSaved[session];
   const a = rcLive.get(session);
   const run = rcRuns.get(session);
-  if (!saved || !a || a.status === 'busy' || (run && run.turn)) return; // applied with its next message
-  const sig = (own.model || MODEL) + '|' + (own.effort || '');
-  if (saved.sig === sig) return;
+  const sig = rcWantedSig(session);
+  if (!saved || !a || saved.sig === sig) { rcSigWaiting.delete(session); return; }
+  if (a.status === 'busy' || (run && run.turn)) { rcSigWaiting.add(session); return; }
+  rcSigWaiting.delete(session);
   console.log(`[${new Date().toISOString()}] ${session} model or effort changed: starting its background session over`);
   await rcStopSession(session);
   const dir = a.dir || rcDirOf(session);
@@ -4224,6 +4660,13 @@ function readBody(req, max = 64 * 1024) {
 function checkIds(project, session) {
   if (!ID_RE.test(project || '') || project.startsWith('.')) throw httpError(400, 'Bad project');
   if (session && !UUID_RE.test(session)) throw httpError(400, 'Bad session');
+}
+
+// The bridge's settings, the version it runs and how it is updated (channel: 'git' or 'release'). The apps
+// compare that version with their own and say so when they differ, in words that fit the channel.
+// Constants, so they add nothing to the time of a request.
+function settingsReply() {
+  return { ...bridgeSettings, version: BRIDGE_VERSION, candidate: BRIDGE_CANDIDATE, channel: BRIDGE_CHANNEL };
 }
 
 async function route(req) {
@@ -4360,7 +4803,7 @@ async function route(req) {
   if (key === 'POST /api/permission/answer') return permissionAnswer(await readBody(req));
   if (key === 'POST /api/session/answer') return answerQuestion(await readBody(req));
   if (key === 'GET /api/push') return pushWait(req, q.get('boot') || '', Number(q.get('after')) || 0, Number(q.get('hold')) || 0);
-  if (key === 'GET /api/settings') return bridgeSettings;
+  if (key === 'GET /api/settings') return settingsReply();
   if (key === 'POST /api/settings') {
     const body = await readBody(req);
     if (typeof body.relayFallback === 'boolean') bridgeSettings.relayFallback = body.relayFallback;
@@ -4374,7 +4817,7 @@ async function route(req) {
     }
     try { fs.writeFileSync(SETTINGS_FILE, JSON.stringify(bridgeSettings)); } catch {}
     console.log(`[${new Date().toISOString()}] Haiku relay fallback ${bridgeSettings.relayFallback ? 'on' : 'off'}`);
-    return bridgeSettings;
+    return settingsReply();
   }
   if (key === 'GET /api/wait') {
     // Held until the turn that began after [since] (this clock) has ended, or has stopped to ask you
@@ -4439,6 +4882,7 @@ async function route(req) {
     return { state: tts.state, error: tts.error };
   }
   if (key === 'GET /api/voices') return voiceInfo();
+  if (key === 'GET /api/setup') return setupInfo();
   if (key === 'POST /api/voices') {
     const body = await readBody(req);
     return voiceSet(String(body.voice || ''), String(body.style || ''), String(body.engine || ''));
@@ -4679,7 +5123,10 @@ async function setupState() {
   const ips = [];
   for (const list of Object.values(os.networkInterfaces())) for (const n of list || []) if (n.family === 'IPv4' && !n.internal) ips.push(n.address);
   return {
-    host: HOST, port: PORT, ips, platform: process.platform, node: process.version,
+    version: BRIDGE_VERSION, candidate: BRIDGE_CANDIDATE, host: HOST, port: PORT, ips, platform: process.platform, node: process.version,
+    tls: TLS ? { pin: TLS.pin, until: TLS.notAfter, groups: TLS_GROUPS, replaced: TLS_REPLACED } : null,
+    tlsError: TLS_ERROR,
+    plainRefused: plainRefused.at ? { at: plainRefused.at, from: plainRefused.from, what: plainRefused.what, remoteAt: plainRefused.remoteAt } : null,
     cpus: { host: cpuInfo('host'), wsl: cpuInfo('wsl') },
     settings: SETUP_KEYS.map(([key, def, help, extra]) => ({ key, def, help, label: (extra || {}).label || '', cpus: (extra || {}).cpus || '', value: cfg[key] === undefined ? '' : String(cfg[key]), env: key !== 'node' && process.env[key] !== undefined && cfg[key] === undefined })),
     accounts: rows,
@@ -4688,22 +5135,31 @@ async function setupState() {
     desktop: fs.existsSync(DESKTOP_SESSIONS),
   };
 }
-// What pairs the watch without adb: a link that holds the bridge's address and token. The phone app
-// takes it (scanned from the QR code, pasted, or opened) and passes it on to the watch over the
-// Wear OS link. It is as secret as the token itself: only this page, on this computer, shows it.
-function pairingLink(url) {
-  return 'cuffcode://pair?url=' + encodeURIComponent(url) + '&token=' + encodeURIComponent(TOKEN);
+// What pairs the watch: a link that holds the bridge's address, token and the pin of its https key,
+// whatever the address (this computer's own, or one that reaches it another way: the route is the
+// user's, and the key is checked on every one). The phone app takes it (scanned from the QR code,
+// pasted, or opened) and passes it on to the watch over the Wear OS link. It is as secret as the token
+// itself: only this page, on this computer, shows it.
+function pairingLink(url, pin) {
+  return 'cuffcode://pair?url=' + encodeURIComponent(url) + '&token=' + encodeURIComponent(TOKEN) + '&pin=' + encodeURIComponent(pin);
 }
 function setupPairing(req) {
   const ips = [];
   for (const list of Object.values(os.networkInterfaces())) for (const n of list || []) if (n.family === 'IPv4' && !n.internal) ips.push(n.address);
   const given = new URL(req.url, 'http://x').searchParams.get('url') || '';
-  const url = (given || 'http://' + (ips[0] || 'THIS-COMPUTER') + ':' + PORT).trim().replace(/\/+$/, '');
-  if (!/^https?:\/\/[^\s/?#]+$/i.test(url)) throw httpError(400, 'The address should look like http://192.168.1.20:' + PORT);
-  const link = pairingLink(url);
+  const url = (given || 'https://' + (ips[0] || 'THIS-COMPUTER') + ':' + PORT).trim().replace(/\/+$/, '');
+  // The phone and watch take https and nothing else: a code for a plain http address would not work.
+  if (/^http:\/\//i.test(url)) throw httpError(400, 'The phone and watch reach the bridge over https only: use https://' + url.slice(7));
+  if (!/^https:\/\/[^\s/?#]+$/i.test(url)) throw httpError(400, 'The address should look like https://192.168.1.20:' + PORT);
+  if (!TLS) throw httpError(503, 'The bridge has no https key yet (see its log): the phone and watch cannot reach it');
+  const pin = TLS.pin;
+  const link = pairingLink(url, pin);
   return {
-    url, link, svg: qrSvg(link),
-    adb: 'adb shell am start -n dev.cuffcode/.MainActivity --es url "' + url + '" --es token "' + TOKEN + '"',
+    url, link, pin, svg: qrSvg(link),
+    // The watch takes the same pairing link, parsed as the phone app parses it; nothing else sets its
+    // bridge. adb hands the command to the watch's shell, where the link's & signs need the single
+    // quotes; the double quotes around them keep those through the computer's own shell.
+    adb: 'adb shell am start -n dev.cuffcode/.MainActivity --es link "\'' + link + '\'"',
   };
 }
 async function setupRoute(req, key) {
@@ -4782,7 +5238,12 @@ async function setupRoute(req, key) {
 // {text} or {error}. The phone app relays it to and from the watch.
 const STT_PORT = Number(process.env.CUFF_STT_PORT || 8791);
 const stt = { state: 'off', proc: null, error: '', foreignUntil: 0 }; // off | starting | ready
-const STT_PY = path.join(__dirname, 'stt', '.venv', 'Scripts', 'python.exe');
+// The speech server's code is this version's (stt/server.py); its Python environment and downloaded models are
+// in the speech home, which a release install keeps outside the version folders so that every update finds
+// them (releases.js, speechHome). The server is told where it is (CUFF_STT_HOME) for its models.
+const STT_HOME = speechHome(__dirname);
+const STT_PY = path.join(STT_HOME, '.venv', 'Scripts', 'python.exe');
+const STT_SERVER = path.join(__dirname, 'stt', 'server.py');
 
 function sttUp() {
   return new Promise((resolve) => {
@@ -4866,7 +5327,11 @@ function sttIsOurs(pid) {
   try {
     const r = spawnSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', `(Get-CimInstance Win32_Process -Filter 'ProcessId=${pid}').CommandLine`], { encoding: 'utf8', windowsHide: true, timeout: 20_000 });
     const plain = (s) => String(s).toLowerCase().replace(/\//g, '\\');
-    return plain(r.stdout || '').includes(plain(path.join(__dirname, 'stt', 'server.py')));
+    const cmd = plain(r.stdout || '');
+    if (cmd.includes(plain(STT_SERVER))) return true;
+    // After an update the server left running is the previous version's: <root>\versions\<v>\bridge\stt\server.py.
+    const root = releaseRootOf(__dirname);
+    return !!root && cmd.includes(plain(path.join(root, 'versions') + path.sep)) && /\\versions\\\d+\.\d+\.\d+\\bridge\\stt\\server\.py/.test(cmd);
   } catch { return false; }
 }
 
@@ -4878,7 +5343,7 @@ function sttIsOurs(pid) {
 // left alone. Answers 'keep', 'replaced' or 'foreign' (not ours: not touched, not used).
 async function sttReplaceOld() {
   let stamp = 0;
-  try { stamp = fs.statSync(path.join(__dirname, 'stt', 'server.py')).mtimeMs; } catch {}
+  try { stamp = fs.statSync(STT_SERVER).mtimeMs; } catch {}
   const hello = await sttHello();
   const current = hello && stamp && Math.abs(hello.stamp * 1000 - stamp) < 2000 && (hello.cpus || '') === STT_PIN.text;
   if (hello && hello.verified && (current || !stamp)) return 'keep';
@@ -4909,12 +5374,12 @@ async function sttEnsure() {
       return false;
     }
   }
-  if (!fs.existsSync(STT_PY)) { stt.error = 'Speech to text is not set up (bridge/stt)'; return false; }
+  if (!fs.existsSync(STT_PY)) { stt.error = 'Speech to text is not set up (no ' + path.join(STT_HOME, '.venv') + ': install.ps1 -Dictation)'; return false; }
   stt.state = 'starting';
   stt.error = '';
   // Given the list as it fits this computer (empty: all), so the server needs no warning of its own,
   // and the key of this start.
-  const proc = spawn(STT_PY, [path.join(__dirname, 'stt', 'server.py')], { windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'], env: withTelemetryOff({ ...process.env, CUFF_STT_CPUS: STT_PIN.text, CUFF_STT_SECRET: sttSecretNew() }) });
+  const proc = spawn(STT_PY, [STT_SERVER], { windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'], env: withTelemetryOff({ ...process.env, CUFF_STT_HOME: STT_HOME, CUFF_STT_CPUS: STT_PIN.text, CUFF_STT_SECRET: sttSecretNew() }) });
   stt.proc = proc;
   proc.stdout.on('data', (d) => { if (String(d).includes('ready on')) stt.state = 'ready'; });
   proc.stderr.on('data', () => {});
@@ -5152,12 +5617,28 @@ async function syncWait(req, body) {
   }
 }
 
+// What this computer's own tools ask for, the one thing plain http is for (and only from this computer:
+// plainAllowed): the setup page (start.js, the tray icon), the hook's "are you the bridge?" and its
+// permission question (hooks/permission-request.js), and doctor.js's identity check. The app API (all
+// the phone and watch use) is https only, from anywhere: a request for it over plain http, even from
+// this computer (a tunnel or proxy pointed at http://localhost), gets 426 and is never read.
+function localTool(method, at) {
+  return at === '/setup' || at.startsWith('/setup/') || (method === 'GET' && at === '/api/identity') || (method === 'POST' && at === '/api/permission/ask');
+}
+
 // One handler for every listener (see listen.js: a specific network address as the host adds 127.0.0.1).
 const requestHandler = async (req, res) => {
   let status = 200;
   let payload;
   try {
     const at = new URL(req.url, 'http://x').pathname;
+    if (!req.socket.encrypted && !localTool(req.method, at)) {
+      noteRefused(req.socket.remoteAddress, 'the app API over plain http');
+      status = 426;
+      res.setHeader('Upgrade', 'TLS/1.2, HTTP/1.1');
+      res.setHeader('Connection', 'close');
+      throw httpError(426, PLAIN_REFUSED);
+    }
     if (at === '/setup' || at.startsWith('/setup/')) {
       if (!setupLocal(req)) throw httpError(403, 'Open the setup page on the bridge computer itself, from the tray icon or with: node bridge/start.js --setup');
       // The link from the tray icon (or start.js --setup) carries the key once: it is traded for the
@@ -5212,6 +5693,7 @@ const requestHandler = async (req, res) => {
   } catch (e) {
     status = e.status || 500;
     payload = { error: e.status ? e.message : 'Bridge error' };
+    if (status === 426) payload.https = true;
     if (!e.status) console.error(e);
   }
   let data = JSON.stringify(payload);
@@ -5228,20 +5710,71 @@ const requestHandler = async (req, res) => {
   res.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8', 'Content-Length': Buffer.byteLength(data) });
   res.end(data);
 };
-const server = http.createServer(requestHandler);
+// Both protocols on the one port (listen.js): https for anyone, with the bridge's own certificate;
+// plain http only from this computer, and there only for its own tools (localTool). Nothing else
+// changes for a request: the same handler and the same token check.
+const TLS_GROUPS = listen.tlsGroups((groups) => { try { tls.createSecureContext({ ecdhCurve: groups }); return true; } catch { return false; } });
+const plainServer = http.createServer(requestHandler);
+// Session tickets (Node's default) let a phone that comes back resume without the full handshake.
+// A handshake gets HANDSHAKE_MS (10 s, not Node's 120): a phone on a slow network completes it in well under that.
+const tlsOptions = () => ({ key: TLS.key, cert: TLS.cert, minVersion: 'TLSv1.2', ecdhCurve: TLS_GROUPS });
+const secureServer = TLS ? https.createServer({ ...tlsOptions(), handshakeTimeout: listen.HANDSHAKE_MS }, requestHandler) : null;
+// The certificate is renewed (same key, same pin) at each start, and checked once a day while the
+// bridge runs: a bridge that runs for years keeps a certificate in date.
+if (secureServer) {
+  setInterval(() => {
+    try {
+      const r = tlsCert.renewCert(STATE_DIR, TLS.key);
+      if (!r.renewed) return;
+      TLS.cert = r.cert;
+      TLS.notAfter = r.notAfter;
+      secureServer.setSecureContext(tlsOptions());
+      console.log(`[${new Date().toISOString()}] Made a new https certificate for the same key: the pin, and paired phones, are unchanged.`);
+    } catch (e) { console.error(`[${new Date().toISOString()}] Could not renew the https certificate: ${e.message}`); }
+  }, 24 * 60 * 60 * 1000).unref();
+}
+// The phone and watch ask every few seconds while Claude works. A connection kept open between those
+// requests saves a TCP and TLS handshake each time (Node's default closes it after 5 seconds idle).
+if (secureServer) secureServer.keepAliveTimeout = 65_000;
+const PLAIN_REFUSED = 'The bridge uses https now: pair the watch again (scan the code on the bridge\'s setup page with the phone app).';
+// The last refusal, for the setup page; [remoteAt] is when one last came from another machine (an
+// app from before https, which sent its token in plain http with it: the setup page says to change
+// the token). Each address is logged at most once every ten minutes, and the log of that is pruned.
+const plainRefused = { at: 0, from: '', what: '', remoteAt: 0, log: listen.refusalLog() };
+function noteRefused(address, what) {
+  const from = String(address || '').replace(/^::ffff:/, '');
+  const now = Date.now();
+  plainRefused.at = now;
+  plainRefused.from = from;
+  plainRefused.what = what;
+  if (!listen.isLoopbackAddress(address)) plainRefused.remoteAt = now;
+  if (plainRefused.log.shouldLog(from, now)) {
+    console.log(`[${new Date(now).toISOString()}] Refused ${what} from ${from}: the phone and watch use https, held to this bridge's key. Pair the watch again (setup page, Pair the watch)` + (listen.isLoopbackAddress(address) ? '; a tunnel or proxy on this computer must pass https through to the bridge, not send it plain http.' : '. An app from before https sends its token in plain http with that request: once the apps are updated, change the token (delete the token file in the state folder, restart the bridge) and pair again.'));
+  }
+}
+// Plain http from another machine: answered without reading a byte of the request.
+function refusePlain(socket) {
+  noteRefused(socket.remoteAddress, 'plain http');
+  const body = JSON.stringify({ error: PLAIN_REFUSED, https: true });
+  // Answered and closed within a fixed time, whatever the client keeps sending (listen.refuse).
+  listen.refuse(socket, 'HTTP/1.1 426 Upgrade Required\r\nUpgrade: TLS/1.2, HTTP/1.1\r\nConnection: close\r\nContent-Type: application/json; charset=utf-8\r\nContent-Length: ' + Buffer.byteLength(body) + '\r\n\r\n' + body);
+}
+const plainAllowed = (socket) => listen.isLoopbackAddress(socket.remoteAddress);
+const listener = () => listen.sniffing({ plain: plainServer, secure: secureServer, plainAllowed, refusePlain });
+const server = listener();
 
 // The setup page, the permission hook, the tray icon and start.js use 127.0.0.1: when the host is one
 // specific network address, the bridge listens there too. If that fails the bridge carries on with the
 // network listener (the phone and watch still work) and says what is missing.
 let loopbackServer = null;
 if (listen.needsLoopbackListener(HOST)) {
-  loopbackServer = http.createServer(requestHandler);
+  loopbackServer = listener();
   loopbackServer.on('error', (e) => console.log(`[${new Date().toISOString()}] Could not also listen on 127.0.0.1:${PORT} (${e.code || e.message}): the setup page, the permission hook and the tray icon will not reach the bridge`));
-  loopbackServer.listen(PORT, '127.0.0.1', () => console.log(`Also listening on http://127.0.0.1:${PORT} (for this computer's setup page, hook and tray icon)`));
+  loopbackServer.listen(PORT, '127.0.0.1', () => console.log(`Also listening on 127.0.0.1:${PORT} (for this computer's setup page, hook and tray icon)`));
 }
 
 server.listen(PORT, HOST, () => {
-  console.log(`Cuff Code bridge listening on http://${HOST}:${PORT}`);
+  console.log(`Cuff Code bridge ${BRIDGE_VERSION}${BRIDGE_CANDIDATE ? '-' + BRIDGE_CANDIDATE : ''} listening on ${HOST}:${PORT}: ` + (TLS ? 'https for the phone and watch' : 'no https (see above), so not for the phone and watch') + ', plain http for this computer\'s own tools');
   console.log(`Setup page (on this computer): double-click the tray icon, or run: node bridge/start.js --setup`);
   // For the plugin's hooks (hooks/run-node.sh): the Node to run them with when a session's PATH has none.
   try { fs.writeFileSync(path.join(STATE_DIR, 'node-path'), process.execPath.replace(/\\/g, '/') + '\n'); } catch {}
@@ -5249,6 +5782,10 @@ server.listen(PORT, HOST, () => {
   const pidFile = path.join(STATE_DIR, 'bridge.pid');
   try { fs.writeFileSync(pidFile, String(process.pid)); } catch {}
   process.on('exit', () => { try { if (fs.readFileSync(pidFile, 'utf8').trim() === String(process.pid)) fs.unlinkSync(pidFile); } catch {} });
+  // For update.js: which copy runs (its health check after a restart, and so that it never deletes the running version).
+  const runningFile = path.join(STATE_DIR, 'running.json');
+  try { fs.writeFileSync(runningFile, JSON.stringify({ pid: process.pid, version: BRIDGE_VERSION, candidate: BRIDGE_CANDIDATE, channel: BRIDGE_CHANNEL, dir: __dirname }) + '\n'); } catch {}
+  process.on('exit', () => { try { if (JSON.parse(fs.readFileSync(runningFile, 'utf8')).pid === process.pid) fs.unlinkSync(runningFile); } catch {} });
   // The icon in the notification area: shows the bridge runs, opens the setup page. CUFF_TRAY=0 turns it off.
   if (process.platform === "win32" && process.env.CUFF_TRAY !== "0") {
     try {

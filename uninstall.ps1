@@ -56,6 +56,9 @@ Initialize-Steps -Yes ([bool]$Yes) -WhatIf ([bool]$WhatIfPreference)
 $state = Get-StateDir -Override $StateDir
 if ($StateDir) { $env:CUFF_STATE_DIR = $state }
 $sttDir = Join-Path $root 'bridge\stt'
+# The speech environment and the speaker model are in the speech home (bridge\stt in a clone, <install folder>\stt
+# in a release install); the code (server.py, models.json) is in this copy.
+$speechHome = Get-SpeechHome -Root $root
 $config = Read-ConfigFile -StateDir $state
 $cfgGet = {
     param($k)
@@ -104,7 +107,9 @@ if (Test-Port -Port $sttPort) {
     $conn = Get-NetTCPConnection -LocalPort $sttPort -State Listen -LocalAddress 127.0.0.1 -ErrorAction SilentlyContinue | Select-Object -First 1
     if ($conn) {
         $cim = Get-CimInstance Win32_Process -Filter ('ProcessId = ' + [int]$conn.OwningProcess) -ErrorAction SilentlyContinue
-        if ($cim -and $cim.CommandLine -and $cim.CommandLine.IndexOf((Join-Path $sttDir 'server.py'), [StringComparison]::OrdinalIgnoreCase) -ge 0) { $sttPid = [int]$conn.OwningProcess }
+        # This copy's server.py, or (after an update) another version's run by the shared environment in the speech home.
+        if ($cim -and $cim.CommandLine -and ($cim.CommandLine.IndexOf((Join-Path $sttDir 'server.py'), [StringComparison]::OrdinalIgnoreCase) -ge 0 -or
+                ($cim.CommandLine.IndexOf((Join-Path $speechHome '.venv\'), [StringComparison]::OrdinalIgnoreCase) -ge 0 -and $cim.CommandLine -match 'server\.py'))) { $sttPid = [int]$conn.OwningProcess }
     }
 }
 if ($sttPid -gt 0) {
@@ -182,14 +187,14 @@ if (-not (Test-Path -LiteralPath $state)) {
 }
 
 # The speech server's environment, the speaker model, the Hugging Face models
-$venv = Join-Path $sttDir '.venv'
+$venv = Join-Path $speechHome '.venv'
 if (-not (Test-Path -LiteralPath $venv)) {
-    Write-Done 'There is no speech environment (bridge\stt\.venv).'
+    Write-Done ('There is no speech environment (' + $venv + ').')
 } else {
-    $check = Test-SafeDeletePath -Path $venv -Expected (Join-Path $sttDir '.venv') -MustContain 'pyvenv.cfg'
+    $check = Test-SafeDeletePath -Path $venv -Expected (Join-Path $speechHome '.venv') -MustContain 'pyvenv.cfg'
     if (-not $check.Ok) { Write-Problem ('The speech environment is not deleted: ' + $check.Reason) }
     elseif (Confirm-Deletion -Title 'Delete the speech server''s Python environment' -Why ('Deletes ' + $venv + ' (several GB). Dictation stops working until install.ps1 -Dictation is run again.') -Switch ([bool]$RemoveSpeech) -SwitchName '-RemoveSpeech') {
-        Remove-OwnedFolder -Path $venv -Expected (Join-Path $sttDir '.venv') -MustContain 'pyvenv.cfg' | Out-Null
+        Remove-OwnedFolder -Path $venv -Expected (Join-Path $speechHome '.venv') -MustContain 'pyvenv.cfg' | Out-Null
         Write-Done 'Deleted.'
         Complete-Step
     }
@@ -198,10 +203,10 @@ if (-not (Test-Path -LiteralPath $venv)) {
 $pins = $null
 try { $pins = [IO.File]::ReadAllText((Join-Path $sttDir 'models.json')) | ConvertFrom-Json } catch { }
 $speaker = $null
-if ($pins) { $speaker = Join-Path $sttDir ($pins.speaker.file -replace '/', '\') }
+if ($pins) { $speaker = Join-Path $speechHome ($pins.speaker.file -replace '/', '\') }
 if ($speaker -and (Test-Path -LiteralPath $speaker -PathType Leaf)) {
     if (Confirm-Deletion -Title 'Delete the voice-match speaker model' -Why ('Deletes the one file ' + $speaker + ' (29 MB). It downloads again, and is checked against its SHA-256, when Voice match is set up.') -Switch ([bool]$RemoveSpeech) -SwitchName '-RemoveSpeech') {
-        if ((Split-Path $speaker -Parent) -ine (Join-Path $sttDir 'models')) { throw 'unexpected model path' }
+        if ((Split-Path $speaker -Parent) -ine (Join-Path $speechHome 'models')) { throw 'unexpected model path' }
         Remove-Item -LiteralPath $speaker -Force -Confirm:$false
         $dir = Split-Path $speaker -Parent
         if ((Test-Path -LiteralPath $dir) -and -not (Get-ChildItem -LiteralPath $dir -Force)) { Remove-Item -LiteralPath $dir -Force -Confirm:$false }
@@ -275,6 +280,6 @@ if ($script:CW.ForYou.Count -gt 0) {
 Write-Host ''
 Write-Host 'Still yours to remove, if you installed them:'
 Write-Host '  - the Cuff Code app on the phone (Settings > Apps > Cuff Code > Uninstall) and on the watch (its Settings > Apps, or: adb uninstall dev.cuffcode)'
-Write-Host '  - the Claude Code plugin:  claude plugin uninstall cuff-code'
+Write-Host '  - the Claude Code plugin:  claude plugin uninstall cuff-code@cuff-code   (cuff-code-pre@cuff-code if you installed the pre-release one)'
 Write-Host '  - Windows'' own firewall rules for node.exe, if Windows asked you and you allowed it (Windows Defender Firewall > Inbound rules); this script does not touch rules it did not make'
 Write-Host 'Your Claude Code login (%USERPROFILE%\.claude) is not touched.'

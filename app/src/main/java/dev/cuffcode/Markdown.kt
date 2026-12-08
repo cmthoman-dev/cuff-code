@@ -2,6 +2,8 @@ package dev.cuffcode
 
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -21,7 +23,9 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import kotlinx.coroutines.CancellationException
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
@@ -258,16 +262,20 @@ fun Markdown(text: String, modifier: Modifier = Modifier) {
 /**
  * What the Claude app shows as a card: the next-step box a turn ends with ("next"), the task
  * list ("tasks"), a question put to you ("question"), a plan to approve ("plan"), files sent to
- * you ("file"). [onReply], when set, sends a next-step button's words as your answer.
+ * you ("file"); and, from the bridge, pictures you pasted into a message ("picture") and ones a
+ * tool handed Claude ("seen"). [onReply], when set, sends a next-step button's words as your
+ * answer; [picture] fetches a picture by id and version.
  */
 @Composable
-fun CardView(card: Card, onReply: ((String) -> Unit)?, picture: (suspend (String) -> ImageBitmap)? = null) {
+fun CardView(card: Card, onReply: ((String) -> Unit)?, picture: (suspend (String, String) -> ImageBitmap)? = null) {
     val title = when (card.kind) {
         "next" -> if (card.ask.isEmpty()) "Recap" else "Next step"
         "tasks" -> "Tasks · ${card.items.count { it.state == 2 }}/${card.items.size}"
         "question" -> "Question"
         "plan" -> "Plan"
         "file" -> if (card.items.size == 1) "File" else "Files"
+        "picture" -> if (card.items.size == 1) "Picture" else "Pictures"
+        "seen" -> if (card.items.size == 1) "Claude looked at a picture" else "Claude looked at pictures"
         else -> return
     }
     val body = MaterialTheme.typography.body2
@@ -310,17 +318,27 @@ fun CardView(card: Card, onReply: ((String) -> Unit)?, picture: (suspend (String
                 for (o in q.options) Text("• $o", style = body)
             }
             "plan" -> Markdown(card.text)
-            "file" -> {
+            "file", "picture" -> {
                 for (f in card.items) {
-                    var shown by remember(f.image) { mutableStateOf<ImageBitmap?>(null) }
-                    if (f.image.isNotEmpty() && picture != null) {
-                        LaunchedEffect(f.image) { shown = try { picture(f.image) } catch (e: CancellationException) { throw e } catch (e: Exception) { null } }
-                    }
-                    val bitmap = shown
-                    if (bitmap != null) {
-                        Image(bitmap, f.text, Modifier.fillMaxWidth().clip(RoundedCornerShape(8.dp)), contentScale = ContentScale.FillWidth)
+                    if (f.image.isNotEmpty() && picture != null) PictureView(f, picture)
+                    else Text(f.text, style = body, fontFamily = FontFamily.Monospace, fontSize = 12.sp)
+                }
+                if (card.text.isNotEmpty()) Text(card.text, style = MaterialTheme.typography.caption1)
+            }
+            "seen" -> {
+                // Pictures a tool handed Claude (screenshots, image files it read): fetched only when tapped.
+                card.items.forEachIndexed { n, f ->
+                    var open by remember(f.image, f.v) { mutableStateOf(false) }
+                    if (open && picture != null) {
+                        PictureView(f, picture)
                     } else {
-                        Text(f.text, style = body, fontFamily = FontFamily.Monospace, fontSize = 12.sp)
+                        val name = if (card.items.size == 1) f.text else "${f.text} ${n + 1}"
+                        Text(
+                            if (picture != null && f.image.isNotEmpty()) "$name · tap to show" else name,
+                            style = body,
+                            color = MaterialTheme.colors.onSurface.copy(alpha = 0.8f),
+                            modifier = Modifier.fillMaxWidth().clickable(enabled = picture != null && f.image.isNotEmpty()) { open = true }.padding(vertical = 2.dp),
+                        )
                     }
                 }
                 if (card.text.isNotEmpty()) Text(card.text, style = MaterialTheme.typography.caption1)
@@ -328,3 +346,52 @@ fun CardView(card: Card, onReply: ((String) -> Unit)?, picture: (suspend (String
         }
     }
 }
+
+/**
+ * A picture in a card: a box of its own while it loads, then the picture; or, when it can't be had,
+ * its name and why (the bridge's reason, such as a file that is gone or cut short).
+ */
+@Composable
+private fun PictureView(f: CardItem, picture: suspend (String, String) -> ImageBitmap) {
+    var shown by remember(f.image, f.v) { mutableStateOf<ImageBitmap?>(null) }
+    var failed by remember(f.image, f.v) { mutableStateOf<String?>(null) }
+    LaunchedEffect(f.image, f.v) {
+        try { shown = picture(f.image, f.v) } catch (e: CancellationException) { throw e } catch (e: Exception) { failed = e.message ?: "Couldn't load it" }
+    }
+    val bitmap = shown
+    val why = failed
+    val shape = RoundedCornerShape(8.dp)
+    when {
+        bitmap != null -> PictureImage(bitmap, f.text)
+        why != null -> Column {
+            Text(f.text, style = MaterialTheme.typography.body2, fontFamily = FontFamily.Monospace, fontSize = 12.sp)
+            Text("Not shown: $why", style = MaterialTheme.typography.caption2, color = MaterialTheme.colors.onSurface.copy(alpha = 0.7f))
+        }
+        else -> Box(
+            Modifier.fillMaxWidth().height(72.dp).clip(shape).background(MaterialTheme.colors.onSurface.copy(alpha = 0.08f)),
+            contentAlignment = Alignment.Center,
+        ) {
+            Text("Loading picture…", style = MaterialTheme.typography.caption2, color = MaterialTheme.colors.onSurface.copy(alpha = 0.7f))
+        }
+    }
+}
+
+/**
+ * A picture as wide as the card, its shape kept; a tall one no taller than most of the screen (fitted
+ * in), and a long thin one no thinner than [PICTURE_MIN_HEIGHT] (its middle shown).
+ */
+@Composable
+private fun PictureImage(bitmap: ImageBitmap, description: String) {
+    BoxWithConstraints(Modifier.fillMaxWidth()) {
+        val tallest = LocalConfiguration.current.screenHeightDp.dp * 0.8f
+        val natural = maxWidth * (bitmap.height.toFloat() / bitmap.width.coerceAtLeast(1))
+        val (height, scale) = when {
+            natural > tallest -> tallest to ContentScale.Fit
+            natural < PICTURE_MIN_HEIGHT -> PICTURE_MIN_HEIGHT to ContentScale.Crop
+            else -> natural to ContentScale.FillWidth
+        }
+        Image(bitmap, description, Modifier.fillMaxWidth().height(height).clip(RoundedCornerShape(8.dp)), contentScale = scale)
+    }
+}
+
+private val PICTURE_MIN_HEIGHT = 28.dp

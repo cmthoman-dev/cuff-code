@@ -51,6 +51,180 @@ function Confirm-Step {
 
 function Complete-Step { $script:CW.Changed++ }
 
+# ---- install.ps1: questions first, then a plan, then all of it ------------------------------------------------
+
+function Write-Section([string]$Text) { Write-Host ''; Write-Host $Text }
+function Write-Note([string]$Text) { Write-Host ('[--]   ' + $Text) }
+
+# Prints [Text] wrapped at words, every line indented by [Indent]. A line that starts with "> " is a command:
+# printed whole, on one line, so it can be copied.
+function Write-Wrapped {
+    param([string]$Text, [int]$Indent = 2)
+    $pad = ' ' * $Indent
+    if ($Text.StartsWith('> ')) { Write-Host ($pad + $Text.Substring(2)); return }
+    $width = 100
+    try { if ($Host.UI.RawUI.WindowSize.Width -gt 40) { $width = [Math]::Min(110, $Host.UI.RawUI.WindowSize.Width - 1) } } catch { }
+    $line = ''
+    foreach ($word in ($Text -split ' ')) {
+        if ($line -and ($Indent + $line.Length + 1 + $word.Length) -gt $width) { Write-Host ($pad + $line); $line = $word }
+        elseif ($line) { $line += ' ' + $word } else { $line = $word }
+    }
+    if ($line) { Write-Host ($pad + $line) }
+}
+
+# A yes/no question. Enter takes the default; so does a window that cannot be asked (no console).
+function Read-YesNo {
+    param([Parameter(Mandatory)][string]$Question, [bool]$Default = $false, [switch]$Plain)
+    $hint = if ($Default) { '[Y/n]' } else { '[y/N]' }
+    if (-not $Plain) { Write-Host '' }
+    Write-Wrapped -Text $Question -Indent 2
+    for ($try = 0; $try -lt 3; $try++) {
+        try { $answer = Read-Host ('  ' + $hint) } catch { return $Default }
+        if ($null -eq $answer -or $answer.Trim() -eq '') { return $Default }
+        if ($answer -match '^\s*(y|yes)\s*$') { return $true }
+        if ($answer -match '^\s*(n|no)\s*$') { return $false }
+        Write-Host '  Please answer y or n.'
+    }
+    return $Default
+}
+
+# A numbered choice. Returns the number chosen (1-based). Enter takes [Default]. A window that cannot be asked takes
+# [Unasked] (the safe choice, which need not be the recommended one), or [Default] when none is given.
+function Read-Choice {
+    param([Parameter(Mandatory)][string]$Question, [Parameter(Mandatory)][string[]]$Options, [int]$Default = 1, [int]$Unasked = 0)
+    Write-Host ''
+    Write-Wrapped -Text $Question -Indent 2
+    for ($i = 0; $i -lt $Options.Count; $i++) { Write-Wrapped -Text ('' + ($i + 1) + '. ' + $Options[$i]) -Indent 4 }
+    for ($try = 0; $try -lt 3; $try++) {
+        try { $answer = Read-Host ('  Choice [' + $Default + ']') } catch { if ($Unasked -gt 0) { return $Unasked }; return $Default }
+        if ($null -eq $answer -or $answer.Trim() -eq '') { return $Default }
+        $n = 0
+        if ([int]::TryParse($answer.Trim(), [ref]$n) -and $n -ge 1 -and $n -le $Options.Count) { return $n }
+        Write-Host ('  Please answer with a number from 1 to ' + $Options.Count + '.')
+    }
+    return $Default
+}
+
+# ---- what is missing, and installing it (only when asked, only the pinned versions) ---------------------------
+
+# scripts\prerequisites.json as a table: key -> { name; id; version }. Empty when the file is not there or not sound.
+function Get-Prerequisites {
+    param([Parameter(Mandatory)][string]$Root)
+    $pins = @{}
+    $file = Join-Path $Root 'scripts\prerequisites.json'
+    if (-not (Test-Path -LiteralPath $file)) { return $pins }
+    try { $data = [IO.File]::ReadAllText($file) | ConvertFrom-Json } catch { return $pins }
+    foreach ($p in $data.PSObject.Properties) {
+        $v = $p.Value
+        if ($v -is [string]) { continue }
+        # An id and a version of the catalogue's own shapes, and nothing else: these go on a command line.
+        if ([string]$v.id -match '^[A-Za-z0-9][A-Za-z0-9.-]{2,80}$' -and [string]$v.version -match '^\d+(\.\d+){1,3}$' -and [string]$v.name) {
+            $pins[$p.Name] = [pscustomobject]@{ Name = [string]$v.name; Id = [string]$v.id; Version = [string]$v.version }
+        }
+    }
+    return $pins
+}
+
+# winget, when this computer has it (it comes with Windows 10 1809 and later through App Installer), else $null.
+function Get-WingetCommand {
+    $w = Get-Command winget -ErrorAction SilentlyContinue | Select-Object -First 1
+    if ($w) { return $w.Source }
+    return $null
+}
+
+# The arguments that install exactly [Pin]: that package id and no near match, that version and no newer one, from
+# the winget catalogue and no other source. winget refuses a download whose hash is not the catalogue's.
+function Get-WingetArguments {
+    param([Parameter(Mandatory)]$Pin)
+    return @('install', '--id', $Pin.Id, '--exact', '--version', $Pin.Version, '--source', 'winget', '--silent', '--disable-interactivity', '--accept-source-agreements', '--accept-package-agreements')
+}
+
+# PATH as a new window would have it: what an installer just added is in the registry, not in this process.
+function Update-ProcessPath {
+    $machine = [Environment]::GetEnvironmentVariable('Path', 'Machine')
+    $user = [Environment]::GetEnvironmentVariable('Path', 'User')
+    $seen = @{}
+    $parts = New-Object System.Collections.ArrayList
+    foreach ($p in (($env:PATH, $machine, $user) -join ';') -split ';') {
+        $t = $p.Trim()
+        if ($t -and -not $seen.ContainsKey($t.ToLowerInvariant())) { $seen[$t.ToLowerInvariant()] = $true; [void]$parts.Add($t) }
+    }
+    $env:PATH = $parts -join ';'
+}
+
+# Python 3.12's python.exe (the py launcher's 3.12, else a python on PATH that is 3.12), or $null.
+function Find-Python312 {
+    $py = Get-Command py -ErrorAction SilentlyContinue | Select-Object -First 1
+    if ($py) {
+        $found = (& $py.Source -3.12 -c 'import sys; print(sys.executable)' 2>$null) -join ''
+        if ($LASTEXITCODE -eq 0 -and $found -and (Test-Path -LiteralPath $found)) { return $found }
+    }
+    $pc = Get-Command python -ErrorAction SilentlyContinue | Select-Object -First 1
+    if ($pc -and (((& $pc.Source --version 2>$null) -join '') -match '^Python 3\.12\.')) { return $pc.Source }
+    return $null
+}
+
+# "2.1.0", or "2.1.0-rc.3" for a release candidate's copy; '' when [Root] has no VERSION file.
+function Get-ProductVersion {
+    param([Parameter(Mandatory)][string]$Root)
+    $read = { param($name) $f = Join-Path $Root $name; if (Test-Path -LiteralPath $f) { ([IO.File]::ReadAllText($f)).Trim() } else { '' } }
+    $v = & $read 'VERSION'
+    if ($v -notmatch '^\d+\.\d+\.\d+$') { return '' }
+    $c = & $read 'CANDIDATE'
+    if ($c -match '^rc\.\d+$') { return $v + '-' + $c }
+    return $v
+}
+
+# The plugin that goes with this copy: a release candidate's is cuff-code-pre (the prerelease branch).
+function Get-PluginName {
+    param([Parameter(Mandatory)][string]$Root)
+    if ((Get-ProductVersion -Root $Root) -match '-rc\.') { return 'cuff-code-pre' }
+    return 'cuff-code'
+}
+
+# The Cuff Code plugin Claude Code has installed ("cuff-code@cuff-code", "cuff-code-pre@cuff-code"), or ''.
+function Get-InstalledPlugin {
+    param([Parameter(Mandatory)][string]$Claude)
+    try { $list = (& $Claude plugin list 2>$null) -join [char]10 } catch { return '' }
+    return (Find-InstalledPlugin -Listing $list)
+}
+function Find-InstalledPlugin {
+    param([string]$Listing)
+    $m = [regex]::Match([string]$Listing, '(?m)\bcuff-code(-pre)?@[A-Za-z0-9._-]+')
+    if ($m.Success) { return $m.Value }
+    return ''
+}
+
+# What a logon task starts: the install folder's start.ps1 for a release install (it starts whichever version is in
+# use, so an update needs no change to the task), bridge\start.ps1 of a clone.
+function Get-StartScript {
+    param([Parameter(Mandatory)][string]$Root)
+    $full = [IO.Path]::GetFullPath($Root).TrimEnd('\')
+    $versions = Split-Path $full -Parent
+    if ($versions -and (Split-Path $versions -Leaf) -eq 'versions') {
+        $shared = Join-Path (Split-Path $versions -Parent) 'start.ps1'
+        if (Test-Path -LiteralPath $shared) { return $shared }
+    }
+    return (Join-Path $full 'bridge\start.ps1')
+}
+
+# The doctor's lines, counted: { Ok; Warn; Fail; Problems } where Problems are the WARN and FAIL lines with the
+# advice under each. The lines that are fine are not repeated.
+function Get-DoctorSummary {
+    param([string[]]$Lines)
+    $r = [pscustomobject]@{ Ok = 0; Warn = 0; Fail = 0; Problems = (New-Object System.Collections.ArrayList) }
+    $keep = $false
+    foreach ($line in $Lines) {
+        $text = [string]$line
+        if ($text -match '^OK\s') { $r.Ok++; $keep = $false }
+        elseif ($text -match '^WARN\s') { $r.Warn++; $keep = $true; [void]$r.Problems.Add($text) }
+        elseif ($text -match '^FAIL\s') { $r.Fail++; $keep = $true; [void]$r.Problems.Add($text) }
+        elseif ($keep -and $text -match '^\s+->') { [void]$r.Problems.Add($text) }
+        else { $keep = $false }
+    }
+    return $r
+}
+
 # ---- where things are -------------------------------------------------------------------------------
 
 function Get-StateDir {
@@ -357,6 +531,22 @@ function Test-PinnedPackages {
         if (-not $have.ContainsKey($key) -or $have[$key] -ne $pins[$k]) { return $false }
     }
     return $true
+}
+
+# Where the dictation setup (the speech server's .venv and its downloaded models\) lives for the copy in $Root, the
+# same rule as speechHome in bridge\releases.js: $env:CUFF_STT_HOME when set; for a release install
+# (<install folder>\versions\<x.y.z>) <install folder>\stt, beside the versions, so every update finds it and pruning
+# an old version never deletes it; for a git checkout or any other copy, its own bridge\stt.
+function Get-SpeechHome {
+    param([Parameter(Mandatory)][string]$Root)
+    if ($env:CUFF_STT_HOME) { return [IO.Path]::GetFullPath($env:CUFF_STT_HOME) }
+    $full = [IO.Path]::GetFullPath($Root).TrimEnd('\', '/')
+    $versions = Split-Path $full -Parent
+    # A release candidate's folder is named for it (2.1.0-rc.3): a version folder like any other.
+    if ((Split-Path $full -Leaf) -match '^\d+\.\d+\.\d+(-rc\.\d+)?$' -and (Split-Path $versions -Leaf) -eq 'versions') {
+        return (Join-Path (Split-Path $versions -Parent) 'stt')
+    }
+    return (Join-Path $full 'bridge\stt')
 }
 
 # The requirements file to install from: a hash-locked one if the repository has one, otherwise requirements.txt.

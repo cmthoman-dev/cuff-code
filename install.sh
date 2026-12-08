@@ -11,7 +11,7 @@
 #   ./install.sh --dry-run      shows each step and what it would do, changes nothing
 #   ./install.sh                asks before each step that changes the computer
 #   ./install.sh --yes          does not ask (unattended)
-#   --lan                       let your phone reach the bridge over your home network (plain HTTP, no TLS)
+#   --lan                       let your phone reach the bridge over your home network (https, pinned by the pairing code)
 #   --port N                    the bridge's port, saved in config.json if it has none yet (default 8477)
 #   --state-dir DIR             the bridge's folder for this run (default ~/.cuffcode)
 #   --no-start / --no-browser   do not start the bridge / do not open the setup page
@@ -141,7 +141,7 @@ if [ -n "$WANT" ]; then
   if ! TODO="$(merge dry $WANT)"; then say "[!!]   $STATE/config.json is not valid JSON; it is left alone. Fix it, then run this again."; exit 1; fi
   if [ -z "$TODO" ]; then ok "config.json already has every setting this run needs."
   elif confirm "Save settings in config.json" "Adds these to $STATE/config.json (nothing already in it is changed):
-$TODO$([ "$LAN" = 0 ] || printf '\n   The bridge then listens on your home network over plain HTTP (no TLS): only on a network you trust.')"; then
+$TODO$([ "$LAN" = 0 ] || printf '\n   The bridge then listens on your home network, over https with its own certificate (the pairing code pins its key).')"; then
     mkdir -p "$STATE"; chmod 700 "$STATE"
     # shellcheck disable=SC2086
     merge write $WANT >/dev/null; CHANGED=$((CHANGED + 1)); CONFIG_CHANGED=1; ok "Saved."

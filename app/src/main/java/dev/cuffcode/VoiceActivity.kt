@@ -293,6 +293,14 @@ class VoiceActivity : ComponentActivity() {
                 }
             }.onFailure { e ->
                 if (e is kotlinx.coroutines.CancellationException) return@onFailure
+                if (e is NeedsFallback && enrolling) {
+                    // A voiceprint can only be made by the computer's speech server: the watch's own dictation is no
+                    // way round it. Say what is missing and stay, rather than closing as a dictation would.
+                    MicLog.why("voice match can't record: ${e.why}")
+                    problem = VoiceMatchProblem.text(e.why, serverError)
+                    stage = Stage.FAILED
+                    return@onFailure
+                }
                 if (e is NeedsFallback) { MicLog.why("fallback to the watch's dictation: ${e.why}"); fallback(); return@onFailure }
                 val why = e.message ?: "The phone couldn't turn that into text"
                 MicLog.why("failed: $why")
@@ -343,11 +351,15 @@ class VoiceActivity : ComponentActivity() {
      * Whether the bridge's speech server is (or within [SERVER_WAIT_MS] becomes) ready, by [ask]
      * (through the phone, or straight from the watch, which throws [DirectUnreachable] when the bridge doesn't answer).
      */
+    /** Why the bridge's speech server is off, in the bridge's words (empty: it did not say). */
+    private var serverError = ""
+
     private suspend fun waitForServer(ask: suspend () -> JSONObject): Boolean {
         val until = System.currentTimeMillis() + SERVER_WAIT_MS
         try {
             while (true) {
                 val o = try { ask() } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: DirectUnreachable) { throw e } catch (e: Exception) { return false }
+                serverError = o.optString("error")
                 if (o.optBoolean("ready")) return true
                 // Off with a reason: not set up on that computer. (Off without one: the ask just started it.)
                 val state = o.optString("state")
@@ -362,7 +374,7 @@ class VoiceActivity : ComponentActivity() {
     }
 
     /** The bridge (the PC whose speech server turns it into text), for the phone to relay to. */
-    private fun where(): String = Settings(this).let { JSONObject().put("url", it.url).put("token", it.token).put("pause", it.voicePause).toString() }
+    private fun where(): String = Settings(this).let { JSONObject().put("url", it.url).put("token", it.token).put("pin", it.pin).put("pause", it.voicePause).toString() }
 
     /** The phone to relay through, and whether it is nearby (Bluetooth) or only reached through the cloud. */
     private class Phone(val id: String, val nearby: Boolean)
@@ -508,14 +520,14 @@ class VoiceActivity : ComponentActivity() {
         try {
             val up = diag.timed("dserver") {
                 waitForServer {
-                    try { withContext(Dispatchers.IO) { DirectSpeech.ready(base, settings.token, probe) } }
+                    try { withContext(Dispatchers.IO) { DirectSpeech.ready(base, settings.token, settings.pin, probe) } }
                     catch (e: kotlinx.coroutines.CancellationException) { throw e }
                     catch (e: Exception) { throw DirectUnreachable(e.message ?: "no answer") }
                 }
             }
             if (!up) { pipe.discard(); throw NeedsFallback("the speech server isn't ready") }
             return withContext(Dispatchers.IO) {
-                val d = try { diag.timed("dopen") { DirectSpeech.open(base, settings.token, settings.voicePause.toDouble(), probe) } }
+                val d = try { diag.timed("dopen") { DirectSpeech.open(base, settings.token, settings.pin, settings.voicePause.toDouble(), probe) } }
                 catch (e: Exception) { throw DirectUnreachable(e.message ?: "the stream wouldn't open") }
                 openDirect = d.close
                 val link = answers(d.input, "The PC")
@@ -783,8 +795,12 @@ class VoiceActivity : ComponentActivity() {
                     Text(problem, fontSize = 13.sp, textAlign = TextAlign.Center)
                     Spacer(Modifier.height(8.dp))
                     Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        Button(onClick = { start() }) { Text("Again", fontSize = 12.sp) }
-                        Button(onClick = ::fallback, colors = ButtonDefaults.secondaryButtonColors()) { Text("Watch", fontSize = 12.sp) }
+                        // Not set up on the computer: trying again cannot help; the guide can.
+                        if (enrolling && problem == VoiceMatchProblem.NOT_SET_UP) Button(onClick = { SetupGuide.openOnPhone(this@VoiceActivity, Missing.VOICE_MATCH) { ok -> note = if (ok) SetupGuide.OPENED else SetupGuide.NO_PHONE } }) { Text("Install\nguide", fontSize = 11.sp, textAlign = TextAlign.Center) }
+                        else Button(onClick = { start() }) { Text("Again", fontSize = 12.sp) }
+                        // Recording a voiceprint has no watch dictation to fall back to: Close leaves, saving nothing.
+                        if (enrolling) Button(onClick = ::cancel, colors = ButtonDefaults.secondaryButtonColors()) { Text("Close", fontSize = 12.sp) }
+                        else Button(onClick = ::fallback, colors = ButtonDefaults.secondaryButtonColors()) { Text("Watch", fontSize = 12.sp) }
                     }
                 }
             }

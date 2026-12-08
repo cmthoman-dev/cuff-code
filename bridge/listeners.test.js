@@ -4,6 +4,9 @@
 // Where the bridge listens (bridge/listen.js): with one specific network address as CUFF_HOST it
 // also listens on 127.0.0.1, with the same handler and the same token check, and the setup page stays
 // loopback-only. Real bridges on free ports with state folders of their own; nothing running is touched.
+// The app API is asked over https, holding the bridge to its own key as the apps do, on every address
+// (plain http to it is refused, from the network and from loopback alike: tls.test.js); the setup page
+// and the identity question, this computer's own tools, over plain http on loopback.
 const test = require('node:test');
 const assert = require('node:assert');
 const fs = require('fs');
@@ -11,6 +14,9 @@ const os = require('os');
 const net = require('net');
 const path = require('path');
 const http = require('http');
+const https = require('https');
+const crypto = require('crypto');
+const tlsCert = require('./tls-cert.js');
 const { spawn } = require('child_process');
 const listen = require('./listen.js');
 
@@ -56,13 +62,20 @@ async function startBridge(host) {
     proc.stdout.on('data', check);
     proc.on('exit', () => { clearTimeout(t); reject(new Error('the bridge ended: ' + out)); });
   });
+  b.cert = fs.readFileSync(path.join(b.state, tlsCert.CERT_FILE), 'utf8');
+  b.pin = tlsCert.pinOf(new crypto.X509Certificate(b.cert));
   return b;
 }
 
-/** A request to [address]:port of bridge [b]. */
+/**
+ * A request to [address]:port of bridge [b]: https with the pinned key on the network and for the app
+ * API; plain http on loopback for the setup page and the identity question, as the local tools ask.
+ */
 function request(b, address, method, url, { headers = {}, body } = {}) {
+  const secure = !listen.isLoopbackAddress(address) || (url.startsWith('/api/') && !url.startsWith('/api/identity'));
+  const pinned = secure ? { ca: b.cert, checkServerIdentity: (h, c) => (tlsCert.pinOf(new crypto.X509Certificate(c.raw)) === b.pin ? undefined : new Error('not the pinned key')) } : {};
   return new Promise((resolve, reject) => {
-    const req = http.request({ host: address, port: b.port, path: url, method, headers }, (res) => {
+    const req = (secure ? https : http).request({ host: address, port: b.port, path: url, method, headers, ...pinned }, (res) => {
       let text = '';
       res.on('data', (d) => { text += d; });
       res.on('end', () => { let json = null; try { json = JSON.parse(text); } catch {} resolve({ status: res.statusCode, headers: res.headers, body: text, json }); });
@@ -115,7 +128,7 @@ test('0.0.0.0: behaves as before, one listener answering on both addresses', nee
 test('a specific network address: both listeners answer, with the same token check', needLan, async () => {
   const b = await startBridge(LAN);
   try {
-    assert.match(b.output(), /Also listening on http:\/\/127\.0\.0\.1:/);
+    assert.match(b.output(), /Also listening on 127\.0\.0\.1:/);
     const seen = [];
     for (const a of ['127.0.0.1', LAN]) {
       const no = await request(b, a, 'GET', '/api/permissions');

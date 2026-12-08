@@ -5,8 +5,13 @@
   "plugins": [
     {
       "name": "cuff-code",
-      "source": "./",
+      "source": { "source": "github", "repo": "cmthoman-dev/cuff-code", "ref": "release" },
       "description": "Starts the Cuff Code bridge in the background whenever a Claude session starts."
+    },
+    {
+      "name": "cuff-code-pre",
+      "source": { "source": "github", "repo": "cmthoman-dev/cuff-code", "ref": "prerelease" },
+      "description": "For testers: the same plugin from the newest pre-release (a release candidate). Install it instead of cuff-code, not beside it."
     }
   ]
 }

@@ -19,15 +19,15 @@ because there is no service: the project runs nothing for you.
   phone app, ONNX Runtime and Hugging Face libraries in the speech server). They are described
   [below](#what-leaves-your-computer-and-your-phone); the speech server is started with the
   telemetry switches the publishers document turned off.
-- Between the phone and the bridge the traffic is **plain HTTP**. See
-  [the honest note](#plain-http-on-your-home-network).
+- Between the phone (or watch) and the bridge the traffic is **https**, with the bridge's own
+  certificate, whose key the pairing code pins. See [the note](#https-on-your-home-network).
 
 ## Contents
 
 - [The things, one by one](#the-things-one-by-one)
 - [Where things are kept](#where-things-are-kept)
 - [What leaves your computer and your phone](#what-leaves-your-computer-and-your-phone)
-- [Plain HTTP on your home network](#plain-http-on-your-home-network)
+- [https on your home network](#https-on-your-home-network)
 - [Deleting everything](#deleting-everything)
 
 ## The things, one by one
@@ -123,7 +123,7 @@ The ones that matter for privacy:
 Elsewhere on your computer:
 
 - `bridge\stt\models\` holds the speaker model; `bridge\stt\.venv` holds the speech server's Python
-  packages; `%USERPROFILE%\.cache\huggingface` holds the downloaded speech and punctuation models
+  packages (in a release install both are in `%LOCALAPPDATA%\cuff-code\stt\` instead, shared by every version); `%USERPROFILE%\.cache\huggingface` holds the downloaded speech and punctuation models
   ([MODELS.md](MODELS.md)).
 - The `tontaube` WSL distro, if you set up the computer voice, holds the voice server, its models
   and any voice recordings you put in its voices folder. Text the bridge sends it to speak goes to
@@ -210,22 +210,36 @@ Libraries in the speech server, which Cuff Code does not control:
 Your operating system, Wear OS and Google Play services have their own data practices, which are
 outside this page.
 
-## Plain HTTP on your home network
+## https on your home network
 
-The bridge speaks **HTTP, not HTTPS**. By default (`CUFF_HOST` is `127.0.0.1`) it listens
-only on the computer itself and nothing on the network can reach it. To let the phone in you set it
-to listen on your network, and then:
+By default (`CUFF_HOST` is `127.0.0.1`) the bridge listens only on the computer itself and nothing
+on the network can reach it. To let the phone in you set it to listen on your network, and then:
 
-- Everything between the phone (or the watch, when it connects by Wi-Fi) and the bridge travels as
-  plain HTTP: the token in every request, your messages, Claude's replies, and the audio you dictate
-  or record as your voice sample. Anyone who can see traffic on that network can read it, and can
-  use the token to run Claude on your computer.
-- On a home network you control, that is a risk many people accept. On a shared or public network,
-  it is not: do not set the bridge to `0.0.0.0` there.
-- The apps allow plain HTTP on purpose, because the bridge has no certificate. They warn you when you
-  give them a plain-HTTP address that is not on a private network.
+- Everything between the phone (or the watch, when it connects by Wi-Fi) and the bridge travels over
+  **https**: the token in every request, your messages, Claude's replies, and the audio you dictate
+  or record as your voice sample. The bridge makes its own key and certificate (`tls-key.pem`,
+  `tls-cert.pem` in its folder); the pairing code carries a fingerprint of the key (the "pin"), and
+  the apps accept that key and no other, so someone else on the network can neither read the traffic
+  nor stand in for the bridge. Nothing leaves your computer for this: no certificate authority is
+  asked.
+- Plain http is answered only on the computer itself, and only for its own tools (the setup page,
+  the plugin's permission hook, the doctor's identity check). Everything the phone and watch ask is
+  https only, from the network and from the computer alike, so a route of your own has to pass
+  https through to the bridge. A phone or watch paired before the bridge used https still sends its
+  first request in plain http, token included; the bridge refuses it without reading it, and the
+  phone shows that it has to be paired again. There is no setting to let it in. As that token has
+  crossed the network unencrypted, change it once the apps are updated (the setup page reminds you
+  when it has seen such a request from another machine;
+  [SETUP.md](SETUP.md#updating-to-https-on-the-home-network)).
+- Anyone on the network who has the token can still run Claude on your computer: keep the token
+  private, and on a shared or public network do not set the bridge to `0.0.0.0`.
+- The apps take the bridge's address, token and pin only from a pairing code (scanned or pasted on
+  the phone, or the adb command that carries the same link), refuse plain http addresses and codes
+  without a pin, and hold every
+  connection to the pin, whatever the route: a certificate a public authority signed does not stand
+  in for it. They never switch from https to http.
 - The setup page's Checks warn you when the bridge listens on every network interface. Ways to
-  narrow it (bind to one address, firewall to the phone, or an HTTPS tunnel) are in
+  narrow it (bind to one address, firewall to the phone, or a route of your own) are in
   [SETUP.md](SETUP.md#1-settings-for-your-home-network).
 - Between the watch and the phone the link is the usual Wear OS connection, which Google's Play
   services provide; this project neither adds nor removes anything there.
@@ -264,7 +278,8 @@ Linux (where there is no script).
    the token, voiceprint, logs and every other file in the table above. It also removes the sign-in
    of any extra claude.ai account you added on the setup page (`accounts\`), which signs that account
    out of the bridge. To delete only your voiceprint, delete `voiceprint.npy` and `voicematch.json`.
-3. **Delete the speech models and packages:** `bridge\stt\.venv` and `bridge\stt\models`, and the
+3. **Delete the speech models and packages:** `bridge\stt\.venv` and `bridge\stt\models` (a release install:
+   `%LOCALAPPDATA%\cuff-code\stt`, and the whole `%LOCALAPPDATA%\cuff-code` folder with the versions), and the
    models (two, three if you used `large-v3-turbo`) in `%USERPROFILE%\.cache\huggingface\hub`
    ([MODELS.md](MODELS.md#where-the-files-are-and-removing-them)).
 4. **Delete the computer voice:** `wsl --unregister tontaube` removes the distro, with the server,

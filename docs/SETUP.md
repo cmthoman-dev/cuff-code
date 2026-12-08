@@ -41,14 +41,18 @@ Bluetooth from the watch to the phone; home Wi-Fi, or the phone's tunnel home, f
 - [Chats on your phone and desktop](#chats-on-your-phone-and-desktop)
 - [Releases (for maintainers)](#releases-for-maintainers)
 - [Updating](#updating)
+  - [Updating to https on the home network](#updating-to-https-on-the-home-network)
 - [When something is wrong](#when-something-is-wrong)
 
 ## Quick start
 
 For Windows. macOS and Linux: [below](#macos-and-linux).
 
-**Install these yourself first.** The scripts never install a prerequisite for you; if one is
-missing they print the publisher's download page and stop.
+**What you need.** Node.js comes first, because the bridge and its updater run on it. For the rest, the Windows
+installer checks, and when something is missing it **offers** to install it with the Windows Package Manager
+(`winget`): the exact version pinned in `scripts\prerequisites.json`, from winget's own catalogue, each download
+checked against the hash there. Nothing is installed unasked; say no, or have no `winget`, and it gives the
+publisher's download page and stops. (`install.sh` installs nothing.)
 
 - [Node.js](https://nodejs.org/en/download) 18 or later (18 is the oldest the project's tests run on;
   it and 20 no longer get security fixes from the Node.js project, so a current long-term-support
@@ -63,60 +67,121 @@ The Claude desktop app is not required. Without it the setup page warns that its
 and Claude Projects and the app's own sessions do not show on the watch; chats started from the watch
 or in a terminal work as usual.
 
-**1. Get the code** and open PowerShell in the folder:
+**1. Get the bridge from a release.** From the newest
+[release](https://github.com/cmthoman-dev/cuff-code/releases), download `bridge-bundle-vX.Y.Z.tar.gz`, `SHA256SUMS`
+and `SHA256SUMS.sig` into a new folder, open PowerShell there and
+**[check them](#verifying-a-download)** (the signatures, against the key fingerprints published in the README and
+SECURITY.md). This first check is the one that counts: every later update is checked against the keys in the copy you
+install now. Then unpack it and install it.
+
+**Which window.** Use an ordinary PowerShell window (Start menu, PowerShell) for every command here: not one opened
+"as administrator" (the bridge would then run with administrator rights; the one line that needs them is the firewall
+rule in step 2), and not a terminal inside a packaged app such as the Claude desktop app. Windows keeps what a packaged
+app writes under `%LOCALAPPDATA%` in that app's own folder, so an install made from there would be invisible to
+everything else; `--update` notices this and stops.
 
 ```powershell
-git clone https://github.com/cmthoman-dev/cuff-code.git
+tar -xzf bridge-bundle-vX.Y.Z.tar.gz
+node cuff-code-bridge-X.Y.Z\bridge\bridge.js --update
 ```
 
-(Or download the source of a release and unpack it: [verifying a download](#verifying-a-download).)
-Run the scripts from the folder; do not pipe them from the web, and read them first if you like
-(`install.ps1`, `scripts\common.ps1`): they are plain PowerShell.
-
-**2. Run the installer.** Start with `-WhatIf`, which shows every step and changes nothing:
+**To test a pre-release** (a release candidate, `vX.Y.Z-rc.N`, marked "Pre-release" on the releases page): download
+and check its three files the same way, and add `--pre`, here and for every later update. Without `--pre` a
+pre-release is never installed. The folder and the version are then named `X.Y.Z-rc.N`:
 
 ```powershell
-powershell -NoProfile -ExecutionPolicy Bypass -File .\install.ps1 -WhatIf
+tar -xzf bridge-bundle-vX.Y.Z-rc.N.tar.gz
+node cuff-code-bridge-X.Y.Z-rc.N\bridge\bridge.js --update --pre
 ```
 
-Then run it for real. It asks before each step that changes the computer, in plain words, and
-tells you which command it runs. **To pair a phone, add `-Lan`**: the plain run leaves the bridge
-listening on this computer only (`127.0.0.1`), which is the safe default and enough to look at the
-setup page, but the phone cannot reach it. Read the `-Lan` row below first (plain HTTP, a network you
-trust); the other way is a [TLS tunnel](#1-settings-for-your-home-network).
+`--update --pre` takes the newest published release of either kind, so it moves you from one candidate to the next
+and on to the release itself; a plain `--update` on a candidate waits for that release. The apps of a candidate
+are `watch-app-vX.Y.Z-rc.N.apk` and `phone-app-vX.Y.Z-rc.N.apk` in the same pre-release, and its plugin is
+`cuff-code-pre` ([below](#2-start-the-bridge-with-claude)).
+
+(`tar` comes with Windows 10 and later.) `--update` installs the newest release into the install folder and starts
+the bridge (on this computer only, `127.0.0.1`, until step 2 says otherwise; its folder, `%USERPROFILE%\.cuffcode`, is
+made private to your account as it is created). The install folder is
+`%LOCALAPPDATA%\cuff-code` (`versions\X.Y.Z`, with a `start.js` and `start.ps1` that always start the version in
+use); the signatures are checked again, with the keys of the copy you just checked. The unpacked folder can go
+afterwards. Read the scripts first if you like (`install.ps1`, `scripts\common.ps1`: plain PowerShell); do not pipe
+them from the web.
+
+(A developer can `git clone` the repository and run `.\install.ps1` from the clone instead: that is the developer
+setup, updated with `git pull`. `node bridge\bridge.js --update --switch-to-releases` later moves such an install over
+to releases, the dictation setup and logon task included: [how](BRIDGE.md#versions-and-updating).)
+
+**2. Run the installer** of the installed version:
 
 ```powershell
-powershell -NoProfile -ExecutionPolicy Bypass -File .\install.ps1 -Lan
+powershell -NoProfile -ExecutionPolicy Bypass -File "$env:LOCALAPPDATA\cuff-code\versions\X.Y.Z\install.ps1"
 ```
 
-(`-ExecutionPolicy Bypass` applies to that one run only; Windows' default setting may refuse to run
-a script file at all.) What it does, in order, skipping whatever is already done:
+(`-ExecutionPolicy Bypass` applies to that one run only; Windows' default setting may refuse to run a script file
+at all.) It works in three parts, and only the first needs you:
 
-1. Checks the prerequisites above.
-2. Makes the bridge's folder (`%USERPROFILE%\.cuffcode`) readable only by your account (`icacls`;
-   the file mode that protects the token on macOS and Linux does nothing on Windows), then checks your
-   account can still use it.
-3. Writes `config.json` only where a setting is missing. A setting you made, and the token, are never
-   changed.
-4. Starts the bridge, runs the [doctor](#checking-it-and-removing-it) and opens the setup page.
+1. **It checks this computer and asks its questions, all at once.** Node.js, Claude Code and git must be there.
+   If one is missing, the first question is whether to install it (the pinned version, with `winget`; you accept
+   its own licence by saying yes); no, and it gives the publisher's page and stops. After a new Claude Code,
+   sign in with `claude auth login`. Then:
+   - *Who may reach the bridge?* This computer only, or your home network. To pair a phone, pick the home
+     network: when this computer has exactly one home-network address (a private IPv4 on a network Windows calls
+     Private, with a default gateway) the installer recommends listening on that address only; the other choice is
+     every network adapter. The network gets **https only**, with a certificate the bridge makes itself and whose
+     key the pairing code pins ([step 1](#1-settings-for-your-home-network)); anyone there with the token could
+     still use the bridge, so keep it private.
+   - *Add the Claude Code plugin?* It starts the bridge with every Claude session and sends permission prompts to
+     the watch ([step 2 of the reference](#2-start-the-bridge-with-claude)); a release candidate gets
+     `cuff-code-pre`.
+   - *Start the bridge when you sign in to Windows?* A logon task, for a bridge that is up whether or not Claude is.
+   - *Set up dictation?* Asked when Python 3.12 is installed, or can be: without it the question says that yes
+     also installs the pinned Python 3.12 ([step 6](#6-optional-dictation-on-your-computer)).
+   - *Set up the natural computer voice?* Asked when WSL 2 is installed (a Windows feature that needs an
+     administrator and a restart, so the installer does not install it); read [MODELS.md](MODELS.md) for its model
+     licence first ([step 7](#7-optional-a-natural-voice-from-your-computer)).
+
+   Enter takes the answer in capitals. What is already set up (a setting in `config.json`, an installed plugin, an
+   existing task) is not asked about and not changed.
+2. **It installs what you agreed to and shows the plan**, each step in a line or two, and asks once whether to go
+   ahead. Say no and nothing but those installs has changed. (`-WhatIf` shows the plan with the exact commands and
+   file paths, and installs nothing.)
+3. **It does all of it without stopping:** makes the bridge's folder (`%USERPROFILE%\.cuffcode`) readable only
+   by your account, writes `config.json` only where a setting is missing (a setting you made, and the token, are
+   never changed), adds the firewall rule, sets up what you chose, starts the bridge, runs the
+   [doctor](#checking-it-and-removing-it) and opens the pairing page. It ends with what is left for you: the two
+   apps, and pairing.
+
+**Administrator rights.** Nothing needs them except the firewall rule for the home network ("Cuff Code bridge
+(LAN)": inbound, TCP, the bridge's port, the Private network profile only, this Node.js program only, from your own
+subnet only). For that one command Windows asks for approval once, in its own prompt; the rest of the installer keeps
+running as you. Decline, and the command is printed for you to run later in an administrator PowerShell; until the
+rule exists the phone cannot reach the bridge (the doctor says so). Do not run the installer itself as administrator:
+it would start the bridge with administrator rights.
+
+**With options, it asks nothing but the go-ahead** and does what the options say; `-Yes` skips the go-ahead too, for
+unattended runs:
 
 | Add | What it does |
 | --- | --- |
-| `-WhatIf` | Shows each step and what it would do. Nothing is changed. |
-| `-Yes` | Does not ask: answers yes to the steps you asked for. For unattended runs. |
-| `-Lan` | Lets your phone reach the bridge over your home network. The default is this computer only (`127.0.0.1`). It sets `CUFF_HOST` (if you have not set it) to `0.0.0.0`, or, when this computer has exactly one home-network address (a private IPv4 on a network Windows calls Private, with a default gateway) and you answer yes to the question about it, to that address (`install.sh` does the same when there is exactly one private address; `-Yes` always keeps `0.0.0.0`). It makes a firewall rule, "Cuff Code bridge (LAN)": inbound, TCP, the bridge's port, the Private network profile only, this Node.js program only, from your own subnet only (`LocalSubnet`). **The bridge speaks plain HTTP (no TLS): use it only on a network you trust**, or leave `-Lan` out and reach it through a TLS tunnel ([step 1](#1-settings-for-your-home-network)). |
-| `-Dictation` | Makes the speech server's Python environment (several GB) from the pinned package list, from pypi.org only (no extra index, none of your pip settings, ready-built packages only; every hash is checked when the repository has a hash-locked list). The speech models download the first time you dictate, at the exact versions in `bridge\stt\models.json`. See [step 6](#6-optional-dictation-on-your-computer). |
-| `-Tts` | Sets up the natural computer voice in its own WSL distro (several GB) by running `bridge\tts\setup.sh` in it, after saying what that does. The server's files belong to an unprivileged user in the distro, not root. The model weights have their own licence: read [MODELS.md](MODELS.md) first. See [step 7](#7-optional-a-natural-voice-from-your-computer). |
-| `-Port 8480`, `-StateDir D:\somewhere`, `-NodePath C:\...\node.exe`, `-NoStart`, `-NoBrowser` | The port (saved in `config.json` only if it has none), another folder for the bridge's files, a particular Node.js, and "do not start it" / "do not open the page". |
+| `-WhatIf` | Shows the plan (after the questions, or for the options given) and changes nothing. |
+| `-Yes` | Unattended: no questions at all. It never asks Windows for administrator rights; the firewall command is printed. |
+| `-InstallMissing` | Installs what is missing (Node.js, Claude Code, git; Python 3.12 with `-Dictation`) with `winget` at the pinned versions, without asking. By using it you accept each package's own licence. |
+| `-Lan` | The home network may reach the bridge: `CUFF_HOST` (if you have not set it) becomes `0.0.0.0`, every network adapter, and the firewall rule is added. For one address only, answer the question in a plain run, or set `CUFF_HOST` yourself. |
+| `-Plugin` | Adds the Claude Code plugin. |
+| `-StartAtSignIn` | Adds the logon task "Cuff Code bridge". |
+| `-Dictation` | Makes the speech server's Python environment (several GB; in `%LOCALAPPDATA%\cuff-code\stt` for a release install, shared by every version so an update keeps it, or in `bridge\stt` of a clone) from the pinned package list, from pypi.org only (no extra index, none of your pip settings, ready-built packages only; every hash is checked when the repository has a hash-locked list). The speech models download the first time you dictate, at the exact versions in `bridge\stt\models.json`. |
+| `-Tts` | Sets up the natural computer voice in its own WSL distro (several GB) by running `bridge\tts\setup.sh` in it. The server's files belong to an unprivileged user in the distro, not root. |
+| `-Port 8480`, `-StateDir D:\somewhere`, `-NodePath C:\...\node.exe`, `-NoStart`, `-NoBrowser`, `-NoElevate` | The port (saved in `config.json` only if it has none), another folder for the bridge's files, a particular Node.js, "do not start it", "do not open the page", and "never ask for administrator rights". |
 | `-DistroName name`, `-WslLocation C:\somewhere` | With `-Tts`: the name of the WSL distro (default `tontaube`; letters, digits, `.`, `_` and `-`) and the folder it is made in (default `%LOCALAPPDATA%\cuff-code\wsl\<name>`). A distro of that name that already exists is used as it is. |
 
-**Administrator rights.** Nothing needs them except creating the firewall rule of `-Lan`. The
-installer says so before that step and never raises itself: when the window is not elevated it prints
-the exact `New-NetFirewallRule` command for you to run in an administrator PowerShell, and carries on.
+A second run changes nothing that is already done, so run it again any time to add something you said no to. The
+commands below that say `node bridge\start.js` are, for this install, `node "$env:LOCALAPPDATA\cuff-code\start.js"`
+with the same options (`--setup`, `--doctor`, `--restart`, `--update`).
 
 **3. Install the two apps.** This is the one part the scripts do not do: download the signed APKs from
-the project's [Releases](https://github.com/cmthoman-dev/cuff-code/releases) page (once the first
-release is published; [check them first](#verifying-a-download)), or build them from the source, then
+the project's [Releases](https://github.com/cmthoman-dev/cuff-code/releases) page (`watch-app-vX.Y.Z.apk` and
+`phone-app-vX.Y.Z.apk`, or `...-vX.Y.Z-rc.N.apk` for a pre-release, from the same release as the bridge: the check
+in step 1 covered them if you downloaded them into the same folder), or build them from the source, then
 put the phone app on the phone and the watch app on the watch
 ([steps 3 and 4](#3-get-the-apps) below).
 
@@ -131,7 +196,7 @@ node bridge\start.js --doctor          # or: .\doctor.ps1
 ```
 
 One line per check, `OK`, `WARN` or `FAIL`, and what to do about each: Node.js and Claude Code
-versions; the address the bridge listens on and whether that is all interfaces over plain HTTP; whether
+versions; the address the bridge listens on, and whether that is all interfaces; whether
 the port answers and really is your bridge (it proves it knows the token without sending it); the
 firewall rule's scope; who can open the bridge folder and the token; whether the speech server is up and
 is the bridge's own; and whether each speech model file has the SHA-256 it should (`--fast` compares
@@ -170,8 +235,11 @@ something ([What each system needs](#what-each-system-needs)).
 ### Verifying a download
 
 Each [release](https://github.com/cmthoman-dev/cuff-code/releases) has the two APKs
-(`watch-app-v1.2.0.apk`, `phone-app-v1.2.0.apk`; the number is the version), a `SHA256SUMS` file and
-the licence lists of the two apps. If you got the project with `git clone` instead, check the commit
+(`watch-app-v1.2.0.apk`, `phone-app-v1.2.0.apk`; the number is the version), the bridge bundle
+(`bridge-bundle-v1.2.0.tar.gz`: the bridge, plugin and installer scripts that
+[`node bridge/bridge.js --update`](BRIDGE.md#versions-and-updating) installs), a `SHA256SUMS` file that lists all three,
+its signatures `SHA256SUMS.sig` (Ed25519 and ML-DSA-65, made by the release workflow), and
+the licence lists of the two apps. The whole product has one version, and a release ships all of it. If you got the project with `git clone` instead, check the commit
 you got with `git log -1`, and build the apps yourself.
 
 Put the files you downloaded in one folder, and check, with either:
@@ -189,16 +257,57 @@ check also that it was built from this repository by its release workflow, with 
 gh attestation verify .\watch-app-v1.2.0.apk --repo cmthoman-dev/cuff-code --signer-workflow cmthoman-dev/cuff-code/.github/workflows/release.yml
 ```
 
-It prints the commit and workflow run that built the file, or fails. Both APKs of a release are
-signed with the same key; Android refuses an update signed with another key.
+It prints the commit and workflow run that built the file, or fails; do the same for
+`bridge-bundle-v1.2.0.tar.gz`. Both APKs of a release are signed with the same key; Android refuses an update signed
+with another key.
+
+**The signatures.** What shows a release is the maintainer's is `SHA256SUMS.sig`: two signatures of `SHA256SUMS`, by an
+Ed25519 key and an ML-DSA-65 key. Their fingerprints are published in three places that should agree: the
+[README](../README.md#release-signing-keys), [SECURITY.md](../SECURITY.md#release-signing-keys) and the release's own
+notes. `node bridge/bridge.js --update` checks the signatures by itself, with the keys of the copy that is installed;
+the **first** copy you install has nothing before it, so check that one by hand, in one of two ways.
+
+With `scripts/verify-release.js` (one file, no dependencies, Node.js 24.6.0 or later for the ML-DSA signature): fetch
+it and the key file at the release's commit (the release notes have the exact lines, with the commit filled in), read
+it, and run it in the folder with the downloads, giving the two published fingerprints:
+
+```powershell
+curl.exe -fsSLO https://raw.githubusercontent.com/cmthoman-dev/cuff-code/<commit>/scripts/verify-release.js
+curl.exe -fsSLO https://raw.githubusercontent.com/cmthoman-dev/cuff-code/<commit>/bridge/release-key.pub
+node verify-release.js --keys release-key.pub --fingerprint <Ed25519 fingerprint> --fingerprint <ML-DSA-65 fingerprint>
+```
+
+It refuses a key file whose keys are not those fingerprints, checks both signatures, and checks every downloaded file
+against `SHA256SUMS`; it ends with "All good" or with what failed. On an older Node.js it refuses, because it cannot
+check ML-DSA (`--ed25519-only` accepts Ed25519 alone, and says so).
+
+Or with OpenSSL (3.0 or later for Ed25519; **3.5 or later for ML-DSA**), for example in Git Bash, macOS or Linux:
+
+```bash
+awk '/BEGIN PUBLIC KEY/{n++; f=1} f{print > ("key" n ".pem")} /END PUBLIC KEY/{f=0}' release-key.pub
+openssl pkey -pubin -in key1.pem -outform DER | openssl dgst -sha256     # must be the Ed25519 fingerprint
+openssl pkey -pubin -in key2.pem -outform DER | openssl dgst -sha256     # must be the ML-DSA-65 fingerprint
+grep '^ed25519 ' SHA256SUMS.sig | cut -d' ' -f3 | base64 -d > ed25519.sig
+grep '^ml-dsa-65 ' SHA256SUMS.sig | cut -d' ' -f3 | base64 -d > ml-dsa-65.sig
+openssl pkeyutl -verify -pubin -inkey key1.pem -rawin -in SHA256SUMS -sigfile ed25519.sig
+openssl pkeyutl -verify -pubin -inkey key2.pem -rawin -in SHA256SUMS -sigfile ml-dsa-65.sig
+sha256sum --check --ignore-missing SHA256SUMS
+```
+
+Both `pkeyutl` lines must print "Signature Verified Successfully", and `sha256sum` "OK" for each file you downloaded.
+(`release-key.pub` lists the Ed25519 key first; `openssl pkey -pubin -in key1.pem -noout -text | head -n 1` names a
+key's kind. After a key rotation the file lists more keys: use the pair whose fingerprints are published.) The
+attestation above is an extra check, of which commit and workflow built the files. What the signatures cannot
+protect against: [SECURITY.md](../SECURITY.md#updates-what-the-signatures-protect-and-what-they-do-not).
+
 
 ### What the quick start leaves out
 
-The installer starts the bridge once. **Nothing starts it again after a restart of the computer** until
-you add the [plugin](#2-start-the-bridge-with-claude) (it starts the bridge with each Claude session
-and sends permission prompts to the watch) or a
-[logon task](#2-start-the-bridge-with-claude) (it starts the bridge when you sign in to Windows). Other
-optional extras that stay manual: the
+The installer starts the bridge once. **Nothing starts it again after a restart of the computer** unless you said
+yes to the [plugin](#2-start-the-bridge-with-claude) (it starts the bridge with each Claude session
+and sends permission prompts to the watch) or the
+[logon task](#2-start-the-bridge-with-claude) (it starts the bridge when you sign in to Windows); run the installer
+again to add either. Optional extras that stay manual: the
 [Watch relay thread](#5-optional-the-watch-relay-thread), [notifications](#8-optional-notifications-and-replies-from-the-claude-app)
 and a [second account](#9-optional-a-second-claudeai-account). Licences of the software and models
 this project uses: [THIRD_PARTY_LICENSES.md](../THIRD_PARTY_LICENSES.md), [MODELS.md](MODELS.md);
@@ -261,7 +370,7 @@ and what has not:
 | The `cuff-code` plugin (starts the bridge, sends permission prompts, holds helper limits) | yes | its hooks are plain `sh` and Node.js, nothing Windows-only, so it should work: **untested** | the same: **untested** |
 | Notification-area icon | yes | no | no |
 | Dictation and the computer voice ([step 6](#6-optional-dictation-on-your-computer), [7](#7-optional-a-natural-voice-from-your-computer)) | yes | no: they use Windows Python and WSL | no: same |
-| Picture cards (thumbnails of files Claude names) | yes | no | no |
+| Pictures in chats ([BRIDGE.md](BRIDGE.md#pictures)) | yes | made small by ImageMagick if installed (`brew install imagemagick`), else sent as they are up to 1 MB and made small on the watch | the same (`sudo apt install imagemagick`); tested on Linux |
 | Allowing the phone in | Windows Firewall: allow Node.js on private networks when asked | allow `node` to accept incoming connections when asked | open the port to your own network if a firewall is on, for example `sudo ufw allow from 192.168.1.0/24 to any port 8477 proto tcp` (your network's range) |
 | Finding the computer's address | the setup page lists it (or `ipconfig`) | the setup page lists it (or `ipconfig getifaddr en0`) | the setup page lists it (or `hostname -I`) |
 
@@ -291,10 +400,26 @@ Anyone on your network with the bridge's token can run Claude on that computer, 
 private. If Windows Firewall asks about Node.js the first time, allow it on private networks
 (other systems: [What each system needs](#what-each-system-needs)).
 
-**The bridge speaks plain HTTP** (no TLS), and `0.0.0.0` means every network interface of the
-computer: on a shared or public network, anyone there can read the token off the wire or try
-it. The default (`127.0.0.1`) is the safe one, and the setup page warns, in its Checks, when the
-bridge listens on all interfaces. If you leave the computer's own network, pick one of:
+**The phone and watch get https, always.** The first time it starts, the bridge makes its own key
+and a certificate for it (`tls-key.pem` and `tls-cert.pem` in its folder; no certificate authority,
+no openssl, nothing downloaded). Every pairing code carries a fingerprint of the key (its "pin"),
+and the phone and watch then accept that key and no other, whatever the address and however they
+reach it: someone else on the way can neither read the token and your chats nor pretend to be the
+bridge. The apps refuse plain http addresses. Plain http is kept only for the computer's own tools
+(the setup page, the plugin's permission hook, the tray icon, the doctor), and only on the computer
+itself; the phone and watch's requests in plain http are refused, from the network and from the
+computer alike, with a note to pair again
+([Updating to https on the home network](#updating-to-https-on-the-home-network)). The key is kept
+when the certificate is renewed (at each start of the bridge, and once a day while it runs, when it
+has less than 30 days left), so pairing once is enough. The bridge only makes a key when there is
+no key file: if `tls-key.pem` is there but can't be read (a virus scan or backup holding it), the
+bridge leaves it alone and runs without https until it can read it, and says so in its log and
+under **Checks** on the setup page; restart the bridge once the file is free.
+
+`0.0.0.0` means every network interface of the computer: on a shared or public network, anyone there
+can try the token. The default (`127.0.0.1`) is the safe one, and the setup page warns, in its
+Checks, when the bridge listens on all interfaces. If you leave the computer's own network, pick one
+of:
 
 - **Bind to one address.** Put this computer's address on your home network instead of `0.0.0.0`,
   for example `{ "CUFF_HOST": "192.168.1.20" }` (the setup page lists the addresses). The
@@ -305,11 +430,11 @@ bridge listens on all interfaces. If you leave the computer's own network, pick 
 - **Firewall to the phone.** Allow port 8477 in only from your phone's address or your home network's
   range (the `ufw` and Windows Firewall lines in [What each system needs](#what-each-system-needs)),
   and on Windows keep the Node.js rule to private networks.
-- **A TLS tunnel.** Keep `127.0.0.1` and reach the bridge through a tunnel that adds HTTPS, such as
-  `cloudflared tunnel --url http://localhost:8477` (`cloudflared` is Cloudflare's program, which you
-  [install yourself](https://developers.cloudflare.com/cloudflare-one/connections/connect-networks/downloads/);
-  [the tunnel section](#without-the-phone) is the place to start), then give that `https://`
-  address as the bridge address when pairing.
+- **A route of your own.** Keep `127.0.0.1` and reach the bridge some other way you choose (a VPN,
+  a tunnel, a forwarded port), then give that `https://` address as the bridge address when pairing.
+  How you route to the bridge is up to you; the apps hold it to the pin whatever the route. So the
+  route must carry the bridge's own https to port 8477 untouched (TCP passthrough to
+  `localhost:8477`), not answer https itself with a certificate of its own: that would fail the pin.
 
 The plugin's hooks run `node` through `sh`. If a session was started without Node.js on its PATH (a
 background service that started before Node.js was installed), the hooks use the Node.js the bridge
@@ -326,22 +451,29 @@ Windows-only.
 
 The repository is also a Claude Code plugin, `cuff-code`. Once installed, every Claude session
 that starts (in the desktop app or a terminal) checks that the bridge is running and starts it in
-the background if it is not. Install it from your clone:
+the background if it is not: the release in use, from the install folder, when there is one. Install it
+from GitHub:
 
 ```powershell
-claude plugin marketplace add .
+claude plugin marketplace add cmthoman-dev/cuff-code
 ```
 
 ```powershell
 claude plugin install cuff-code@cuff-code
 ```
 
-Or, without a clone, straight from GitHub (the bridge then runs from Claude's copy of the plugin,
-and `claude plugin update cuff-code` brings a new version):
-
-```powershell
-claude plugin install cuff-code --marketplace cmthoman-dev/cuff-code
-```
+**The plugin is released with the product.** Its marketplace takes it from the repository's `release` branch, which
+moves to a release's tag only when that release is published, so the plugin you have is always the one of a
+published release, with the same version number as the apps and the bridge bundle. It does not change with each
+merge to `main`. To update it after a release: `claude plugin marketplace update cuff-code`, then
+`claude plugin update cuff-code@cuff-code` (or turn on auto-update for the marketplace in `/plugin`); sessions that
+are already running pick the new hooks up when they start again. `claude plugin marketplace add .` from a clone gives
+the same (the marketplace file points at GitHub's `release` branch, not at the clone). **Testing a pre-release:**
+install `cuff-code-pre@cuff-code` instead of `cuff-code@cuff-code` (never both: they are the same plugin). It follows
+the `prerelease` branch, which is at the newest release candidate, or at the release once that is newer. Candidates
+of one version share its version number, so to move from one candidate to the next, uninstall it and install it
+again after `claude plugin marketplace update cuff-code`. To try a hook you are changing,
+start a session with `claude --plugin-dir <clone>` instead.
 
 The plugin does more than start the bridge: it also sends permission prompts to the watch
 ([step 8](#8-optional-notifications-and-replies-from-the-claude-app)), holds helper agents to the
@@ -358,19 +490,20 @@ The bridge writes its access token to `%USERPROFILE%\.cuffcode\token` on its fir
 stop or restart it, see [BRIDGE.md](BRIDGE.md#starting-and-stopping).
 
 Prefer it to start when you sign in to Windows, whether or not Claude is open? Add a logon task
-instead of (or as well as) the plugin. Run this in PowerShell (Windows PowerShell 5.1 or PowerShell 7)
-from the repository folder, because `$PWD` is the folder it points the task at; a path with spaces is
-fine:
+instead of (or as well as) the plugin. Run this in PowerShell (Windows PowerShell 5.1 or PowerShell 7).
+For a release install it points at the install folder's `start.ps1`, which starts whichever version is in use, so
+updates need no change to the task (from a clone, use `"$PWD\bridge\start.ps1"` in the repository folder instead;
+`--switch-to-releases` moves such a task over later). A path with spaces is fine:
 
 ```powershell
-$action = New-ScheduledTaskAction -Execute 'powershell.exe' -Argument "-NoProfile -WindowStyle Hidden -ExecutionPolicy Bypass -File `"$PWD\bridge\start.ps1`""
+$action = New-ScheduledTaskAction -Execute 'powershell.exe' -Argument "-NoProfile -WindowStyle Hidden -ExecutionPolicy Bypass -File `"$env:LOCALAPPDATA\cuff-code\start.ps1`""
 $trigger = New-ScheduledTaskTrigger -AtLogOn -User $env:USERNAME
 $settings = New-ScheduledTaskSettingsSet -ExecutionTimeLimit ([TimeSpan]::Zero) -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries
 Register-ScheduledTask -TaskName 'Cuff Code bridge' -Action $action -Trigger $trigger -Settings $settings
 ```
 
 The task runs for you when you sign in, with no window, and does what `.\bridge\start.ps1` does:
-nothing if the bridge is already up. Keep the repository folder where it is, or make the task again.
+nothing if the bridge is already up. (For a clone: keep the repository folder where it is, or make the task again.)
 Remove it with `Unregister-ScheduledTask -TaskName 'Cuff Code bridge'` (or `uninstall.ps1`, which
 removes a task of exactly that name). (These are PowerShell's own commands, not `schtasks.exe`, so no
 argument quoting is involved, which is why the same lines work in both PowerShell versions.)
@@ -392,8 +525,10 @@ Open the project's
   contains and their licences (each app also shows its list: **Settings → Licences** on the watch, a
   button on the phone).
 
-Wherever [step 4](#4-install-and-pair) says `app-release.apk` use the watch app file, and where it
-says `mobile-release.apk` use the phone app file. An app you built yourself without a
+Wherever [step 4](#4-install-and-pair) says `app-release.apk` use the watch app file
+(`watch-app-vX.Y.Z.apk`, or `watch-app-vX.Y.Z-rc.N.apk` of a pre-release), and where it
+says `mobile-release.apk` use the phone app file (`phone-app-...`). The apps show their version in their
+settings; a pre-release's says which candidate it is (`2.1.0-rc.3`). An app you built yourself without a
 [signing key](#signing-key) carries the debug key of your machine, and Android will not install a release over
 it: uninstall the old app first (on the watch and on the phone).
 
@@ -526,7 +661,8 @@ watch, choose the **release** build variant and Run. (Not tested here.)
 
 **c. adb on the command line.** Install Google's
 [platform-tools](https://developer.android.com/tools/releases/platform-tools) (Windows, macOS and
-Linux builds; adb is in them), put its folder on your PATH, then:
+Linux builds; adb is in them) and put its folder on your PATH, or write the full path to `adb` in each line
+(`C:\platform-tools\adb.exe ...`). Then, in the folder with the APK:
 
 ```bash
 adb pair <pairing-address:port>
@@ -535,8 +671,11 @@ adb devices
 adb -s <watch> install -r app-release.apk
 ```
 
-`adb pair` asks for the pairing code. Check that `adb devices` lists the watch (and the phone, if
-you want to use adb there too) before installing. Optionally,
+`adb pair` asks for the pairing code, and is needed once per computer. The connect address is the
+`address:port` on the watch's main **Wireless debugging** screen (not the one under **Pair new device**); its
+port changes each time wireless debugging is switched on, and `adb mdns services` lists it when the watch
+is on the same network. `<watch>` is the watch's name in the first column of `adb devices`. Check that
+`adb devices` lists the watch (and the phone, if you want to use adb there too) before installing. Optionally,
 `adb -s <watch> shell cmd package compile -m speed -f dev.cuffcode` compiles the app ahead of
 time so it opens faster (`bridge/pair.ps1` does this too).
 
@@ -558,14 +697,16 @@ same one the watch uses for everything else).
    Only a browser on that computer can use this page, and only when opened that way
    ([Setup page](BRIDGE.md#setup-page)).
 2. Under **Pair the watch**, check the address in the box. It is this computer's address on your
-   network, which the phone must be able to reach (on the same Wi-Fi, or through its tunnel
-   home); click another listed address to use that, or type your tunnel's URL.
+   network, as `https://`, which the phone must be able to reach (on the same Wi-Fi, or however it
+   reaches home); click another listed address to use that, or type the `https://` address of a
+   route of your own. Whatever the address, the code holds the pin of the bridge's key.
 3. Press **Show pairing code**. A QR code and a link appear; they hide again after two minutes.
 4. On the phone, open **Cuff Code** and tap **Scan pairing code**. Google's scanner opens (the
    first time it may need a moment to download a part of Play services; it needs no camera
    permission for this app). Point it at the code.
-5. The phone checks that it can reach the bridge and that the bridge accepts the token, then sends
-   the address and token to the watch over the Wear OS link. It says **Paired** when the watch has
+5. The phone checks that it can reach the bridge, that the bridge shows the pinned key (if not, it
+   stops: something else answered, and the token was not sent) and that it accepts the token, then
+   sends the address, token and pin to the watch over the Wear OS link. It says **Paired** when the watch has
    saved them. If the watch was on its setup screen, it leaves it by itself.
 6. Open **Cuff Code** on the watch. Your sessions and projects should list. Add the **Cuff Code** tile
    from the watch's tile editor.
@@ -575,16 +716,10 @@ to the phone (a message to yourself works), then paste it into Cuff Code's box a
 with this link**, or tap **Paste from clipboard** first. Tapping the link in another app also
 opens Cuff Code; it asks before pairing, because a link from outside could name any bridge.
 
-**Or type it on the watch.** **Settings → Bridge setup** takes the Bridge URL and the Token (the
-token is in `token` in the bridge's `.cuffcode` folder). It works, but a 32-character token is
-slow to enter. The address and token can also be baked into a build with
-`./gradlew assembleRelease -PbridgeUrl=... -PbridgeToken=...`.
-
-> **Never share an APK built with `-PbridgeUrl` or `-PbridgeToken`.** Those values are compiled
-> into the app (`BuildConfig.BRIDGE_URL` and `BRIDGE_TOKEN`) and anyone who has the file can read
-> the token out of it, even from a release build. Build with them only for your own watch, keep the
-> APK to yourself, and never attach one to a release, an issue or a message. The apps you publish or
-> hand to others must be built without them; pair those with the code or the link instead.
+**Nothing is typed.** The pairing code (scanned, pasted or opened on the phone) is the one way to
+set the bridge's address, token and pin; without the phone, the adb command below carries the same
+three. The watch's **Settings → Bridge setup** shows which bridge it is paired with and how to pair
+again, and nothing on it can be typed or edited, so the pin always goes with the address.
 
 How this stays safe:
 
@@ -596,14 +731,14 @@ How this stays safe:
   only from its own paired phone, and only from the phone app built with the same key as the
   watch app.
 - A pairing link opened from outside the app asks you first, so a web page or message cannot quietly
-  point the watch at another bridge. The question shows the host and port the link really names
-  (a link such as `http://192.168.1.5@evil.com` is read as a link to evil.com, and refused when it
+  point the watch at another bridge. The question shows the host and port the link really names,
+  and the start of the pin (to compare with the one under **Checks** on the setup page)
+  (a link such as `https://192.168.1.5@evil.com` is read as a link to evil.com, and refused when it
   has a user name in it at all).
-- The bridge speaks plain http on your home network, which is fine there. If you give the phone or
-  watch a plain-http address that is not on a private network (not 10.x, 172.16-31.x, 192.168.x,
-  169.254.x, 100.64-127.x, `localhost`, `*.local` or a bare machine name with no dots, or the IPv6
-  equivalents), both apps warn you
-  that the token would cross the internet unencrypted. Use an https tunnel or a VPN for that.
+- The phone and watch talk to the bridge over https only, held to the key in the pairing code,
+  whatever the route: anything that answers in its place, a certificate a public authority signed
+  included, is refused before the token is sent, and nothing is readable on the way. Both apps
+  refuse plain http addresses and pairing codes without a pin, and never fall back to plain http.
 - The phone only makes requests for the watch to the bridge the watch is paired with, not to any
   address the watch names.
 - Both apps keep the token encrypted on the device, with a key in the Android Keystore. (Where a
@@ -612,17 +747,20 @@ How this stays safe:
 ### Pair with adb instead
 
 Still there as a shortcut when the watch and phone are already on adb. On Windows,
-`bridge\pair.ps1` installs both apps and sends the watch the address and token:
+`bridge\pair.ps1` installs both apps and sends the watch the pairing link:
 
 ```powershell
 .\bridge\pair.ps1
 ```
 
 It finds the phone and watch in `adb devices`, installs the relay on the phone and the app on the
-watch, and sends the watch the bridge's address (this computer's address on your network, port
-8477, or the port in `config.json` or `CUFF_PORT`) and token (from the folder
-`CUFF_STATE_DIR` names, if set). Pass `-Url http://<address>:8477` if it guesses the wrong
-address, or `-PairOnly` to send them again later. It needs Windows PowerShell and adb on your PATH or in `ANDROID_HOME`.
+watch, and sends the watch the same pairing link the setup page shows
+(`cuffcode://pair?url=...&token=...&pin=...`), for the bridge's address (`https://`, this computer's
+address on your network, port 8477, or the port in `config.json` or `CUFF_PORT`), with its token and
+pin (from the folder `CUFF_STATE_DIR` names, if set; the pin is worked out by `bridge/tls-cert.js`
+with Node, whatever the address). Pass `-Url https://<address>:8477` if it guesses the wrong address
+(plain `http://` is refused), or `-PairOnly` to send it again later. It needs Windows PowerShell and
+adb on your PATH or in `ANDROID_HOME`.
 
 The adb command that pairs the watch (this script's, and the one below) has the token in it, as an
 argument: while it runs, any program on the computer that lists processes can read it, and a shell
@@ -631,27 +769,34 @@ logs the token. Don't paste the command into a chat, an issue or a terminal that
 if the token has been seen, delete `~/.cuffcode/token`, restart the bridge and pair again. The
 pairing code on the setup page (above) is the way that never puts it in a command.
 
-Any app on the watch can start Claude with an address and token like this, so the watch does not
-save them straight away: it shows **Pair with host:port?** (never the token) and saves them only
-when you tap **Pair**. Cancel, or swipe back, and nothing changes. After sending the command, look
-at the watch and tap Pair.
+The watch takes only that link (the `link` extra), parsed exactly as the phone app parses a scanned
+code: an `https://` address, a token and a pin together, or nothing. An address, token or pin on its
+own (`--es url`, as older commands sent) is not taken. Any app on the watch could start Claude with a
+link like this, so the watch does not save it straight away: it shows **Pair with host:port?** and
+**Key** with the first 12 characters of the pin (never the token), and saves them only when you tap
+**Pair**. Check that the key matches the one under **Checks** on the bridge's setup page. Cancel, or
+swipe back, and nothing changes. After sending the command, look at the watch and tap Pair.
 
 On any system, by hand (the setup page shows this same command under **With adb instead**,
-with the token filled in when you press Copy command):
+with the link filled in when you press Copy command):
 
 ```bash
 adb -s <phone> install -r mobile-release.apk
 adb -s <watch> install -r app-release.apk
-adb -s <watch> shell am start -n dev.cuffcode/.MainActivity --es url "http://<computer-address>:8477" --es token "<token>"
+adb -s <watch> shell am start -n dev.cuffcode/.MainActivity --es link "'cuffcode://pair?url=https%3A%2F%2F<computer-address>%3A8477&token=<token>&pin=<pin>'"
 ```
+
+Keep both pairs of quotes: adb hands the command to the watch's shell, and the single quotes keep the
+link's `&` signs from ending it there. The link is the one under **Copy link** on the setup page; `node
+bridge/tls-cert.js --pin ~/.cuffcode` prints the pin.
 
 ### Without the phone
 
 **Settings → Bridge setup → Connection** switches the watch to its own Wi-Fi or LTE. That needs a
-bridge address the watch can reach by itself, for example an HTTPS tunnel such as
-`cloudflared tunnel --url http://localhost:8477`. With no phone app there is nothing to scan:
-type the address and token on the watch, or pair it with adb as above. Reply notifications need
-the phone connection.
+bridge address the watch can reach by itself: the bridge's own address while the watch is on your
+Wi-Fi, or, away from it, a route of your own that passes https through to the bridge (held to the
+pin as from the phone). With no phone app there is nothing to scan: pair it with adb as above
+(`pair.ps1`, or the command from the setup page). Reply notifications need the phone connection.
 
 Even with the phone connection, when the phone can't reach the bridge and the watch already has
 Wi-Fi up, the watch tries the bridge directly. It never turns Wi-Fi on for this.
@@ -711,11 +856,13 @@ A session reads that file when it starts, so one already open needs restarting t
 
 ## 6. Optional: dictation on your computer
 
-Tapping **Reply** and speaking sends your voice through the phone to the bridge computer, where a
-speech server turns it into text as you talk. Without it (or when the computer, or the phone, cannot be
-reached) dictation falls back to the watch's own speech recogniser by itself, and to the keyboard if the
-watch has none; the "Starting speech on your computer" and failure screens also have a **Watch**
-button for the same thing. Three models do the work, all on this computer
+The watch dictates with its own speech recogniser to start with, which needs nothing from this step.
+With this step done and **Settings → Dictation** on the watch set to **Computer**, tapping **Reply** and
+speaking sends your voice through the phone to the bridge computer, where a speech server turns it into
+text as you talk. When the computer, or the phone, cannot be reached, dictation falls back to the watch's
+recogniser by itself, and to the keyboard if the watch has none; the "Starting speech on your computer"
+and failure screens also have a **Watch** button for the same thing. Three models do the work, all on
+this computer
 ([ARCHITECTURE.md](ARCHITECTURE.md#the-models) says what each does):
 
 - **Whisper** (distil-small.en, through faster-whisper): speech to words.
@@ -736,7 +883,8 @@ optional GPU file, below), and the models from Hugging Face and GitHub. The pack
 restrictions are in [MODELS.md](MODELS.md).
 
 1. Make the speech server's Python environment and install its packages (several minutes; run
-   from the repository folder):
+   from the repository folder). These lines are for a clone; for a release install the environment goes in
+   `%LOCALAPPDATA%\cuff-code\stt\.venv` instead (shared by every version: use `install.ps1 -Dictation` there):
 
    ```powershell
    py -3.12 -m venv bridge\stt\.venv
@@ -761,8 +909,12 @@ restrictions are in [MODELS.md](MODELS.md).
    `... -m pip install -r bridge\stt\requirements-gpu.txt -c bridge\stt\constraints.txt`. They
    are not hash-checked. Without them the server runs on the processor (it says so in its log).
 
-2. That is all: there is nothing to start. The bridge starts the server the first time you
-   dictate and keeps it running. The first start downloads Whisper and the punctuation model
+2. On the watch, open **Settings → Dictation** and choose **Computer** (it is **Watch** until you do; a watch
+   updated from a version before this setting, with this step already done, is on **Computer** by itself). The
+   bridge starts the server then, so it is loading before you first dictate, and keeps it running; if it
+   was stopped since, a dictation starts it again. Chosen before step 1 is done, the watch says that the
+   dictation speech server is not installed, with an **Install guide** button that opens this section on
+   your phone, and stays on **Watch**. The first start downloads Whisper and the punctuation model
    (about 500 MB, from Hugging Face, into `%USERPROFILE%\.cache\huggingface`), so the first message may take a
    minute. They download at the exact versions (Hugging Face commits)
    listed in `bridge\stt\models.json`, which also holds each file's SHA-256 for the doctor.
@@ -775,6 +927,10 @@ restrictions are in [MODELS.md](MODELS.md).
    to record again from scratch, long-press Voice match on the watch. With Voice match on, a missing
    voiceprint does not switch the check off: dictation is refused ("record your voice again") until
    you record one or switch Voice match off.
+   Voice match needs the dictation setup of step 1: the voiceprint is made by the computer's speech server. Without
+   it, tapping Voice match says that the dictation speech server is not installed on the computer, with an
+   **Install guide** button that opens this section on your phone. Voice match works on dictation by the
+   computer (**Settings → Dictation → Computer**).
 
 Each pass is written to `%USERPROFILE%\.cuffcode\stt.log`, with each voice-match score, for
 looking into a bad transcript. The log keeps lengths, times, word counts and scores but not what
@@ -829,7 +985,10 @@ server to a commit (the release `v1.2.0`) and the uv installer to a version; bot
 log suggests running the same command from step 2 again. That moves the downloaded model into the
 unprivileged user's home (no new download) and the bridge then starts the server as that user.
 
-On the watch, **Settings → Computer voice** picks the model, speaking style and voice.
+On the watch, **Settings → Computer voice** picks the model, speaking style and voice. If the voice server is not
+installed, switching **Use computer voice** on (or opening **Computer voice**) says so, with an **Install guide**
+button that opens this section on your phone. Conversation mode never shows that screen: it reads in the watch
+voice until the computer's is there.
 
 **Your own voice.** The GPU model can speak in a voice from a recording: put 5 to 60 seconds of
 clean speech from one speaker in `/opt/tontaube/voices/samples/` inside the distro, add an entry
@@ -928,10 +1087,14 @@ when they next start.
 
 ## Releases (for maintainers)
 
-A release is a draft GitHub release made by the **Release** workflow (`.github/workflows/release.yml`)
-when you push a version tag. It runs the tests, builds both apps signed with your release key, checks
-the signatures, and attaches `watch-app-vX.Y.Z.apk`, `phone-app-vX.Y.Z.apk`, `SHA256SUMS` and the
-two licence lists, with a signed [build attestation](#verifying-a-download) for the APKs (only once the
+Changes reach a release through the `staging` branch: pull requests are merged into `staging`, what is there is
+tested as **release candidates**, and merging `staging` into `main` is the release
+([Each release](#each-release) has the steps). A release is a draft GitHub release made by the **Release** workflow
+(`.github/workflows/release.yml`) from a version tag, which the **Staging** workflow makes for you. It runs the tests, builds both apps signed with your release key, checks
+the signatures, and attaches `watch-app-vX.Y.Z.apk`, `phone-app-vX.Y.Z.apk`, the bridge bundle
+`bridge-bundle-vX.Y.Z.tar.gz` (the bridge without its tests, the plugin and the installer scripts, with a `VERSION`
+file in it; `node bridge/bridge.js --update` installs it), `SHA256SUMS` (of those three), its signature
+`SHA256SUMS.sig` and the two licence lists, with a signed [build attestation](#verifying-a-download) for the APKs and the bundle (only once the
 repository is public: GitHub keeps attestations only for public repositories). It leaves the
 release as a **draft**: nothing reaches users until you read it and publish it. It never runs for a
 pull request.
@@ -957,33 +1120,141 @@ pull request.
    unless the APKs carry exactly that certificate.
 6. Optional: a tag ruleset (Settings → Rules) so that only you can create `v*` tags. The workflow also
    refuses a tag whose commit is not on `main`.
+7. Make the **update signing keys** (next section) before the first release: the run fails without them.
 
-**Each release.**
+### The signing key (once)
 
-1. Merge what you want released into `main`; the tests there should pass.
-2. Tag and push (the tag must look like `v1.2.0`: numbers only; the version of both apps and their
-   `versionCode` come from it, and `versionCode` is `major×10000 + minor×100 + patch`, so each release
-   must be a higher number than the last):
+`SHA256SUMS` is signed so that `bridge.js --update` installs a release only if you made it. It is signed **twice**: with an
+Ed25519 key and with an ML-DSA-65 key, the post-quantum signature (a computer that could one day forge Ed25519
+signatures is not expected to forge ML-DSA ones, and the other way round: an installed copy wants both to be good, so a
+forger has to break both; see [Versions and updating](BRIDGE.md#versions-and-updating)). These are different from the APK
+keystore. Their private halves live only in GitHub's secret store, in **one** secret that holds both. You do this once, on
+your own computer, with **Node.js 24.6.0 or later** (the first with ML-DSA in `crypto`; `node -v` shows yours), and nothing is
+ever generated or stored for you:
 
-   ```bash
-   git tag v1.2.0
-   git push origin v1.2.0
-   ```
+1. In a checkout of this repository, in a new branch, run `node scripts/make-release-key.js`. It writes the two **public**
+   keys into `bridge/release-key.pub` (replacing the placeholder), and prints the two **private** keys once, on the screen
+   only: they are not saved anywhere. (It refuses to run over existing keys unless you add `--add` or `--replace`.)
+2. Copy both private keys as one piece: from the first `-----BEGIN PRIVATE KEY-----` to the last `-----END PRIVATE KEY-----`,
+   both blocks included. On GitHub, in **Settings → Environments → release → Environment secrets**, add the secret
+   `RELEASE_SIGNING_KEY` with that text as its value (the same environment as the four keystore secrets, so it too waits for
+   your approval). Then clear the screen and the clipboard. Keep a copy in your password manager if you want one; if the
+   keys are lost, make new ones with `--add` and sign the next release as in the rotation notes below.
+3. Put the two fingerprints it printed into the "Release signing keys" tables of `README.md` and `SECURITY.md`
+   (people checking a first download by hand compare them, and the release notes repeat them; the Release workflow
+   refuses keys that are not listed there, and so do the bridge's tests). Commit `bridge/release-key.pub` with them,
+   open a pull request and merge it **before** you tag a release. (A release is built from the tagged commit, and the
+   bundle carries that file.)
+4. That is all. The Release workflow now stops at once, before building anything, with a message that names the cause, if the
+   secret is missing, if it lacks either key, if `bridge/release-key.pub` is still the placeholder, or if a key in the secret is not
+   the private half of a key in that file. After building it signs `SHA256SUMS` with both keys (`scripts/sign-release.js`),
+   checks the signatures against the file the way the updater will, and attaches `SHA256SUMS.sig` to the draft release.
 
-3. Open the run under **Actions → Release** and approve the `release` environment when it asks.
-   When it ends, the release is waiting under **Releases** as a draft, with the generated release notes. Read it,
-   download one APK and [verify it](#verifying-a-download) if you like, then publish.
-4. If a run fails, the message names the reason (missing secret, wrong password, tag not on `main`,
-   two different certificates, a debug certificate). Fix it and run the workflow again on the same tag:
+Installed copies trust the keys in the `release-key.pub` they already have: the first time, the one in your clone or in the
+bundle you [checked by hand](#verifying-a-download). A clone from before this step (the placeholder) cannot verify an
+update: it needs `git pull` once, then `node bridge/bridge.js --update --switch-to-releases` works. The hybrid check is
+enforced on Node.js 24.6.0 or later; someone updating on an older Node.js gets the Ed25519 check only, with a warning to
+upgrade Node.js (and an install that has checked ML-DSA once refuses that from then on).
+
+Every pull request runs the bridge part of this with throwaway keys (the Bridge workflow's `release-dry-run` job,
+`node scripts/release-dry-run.js`): it builds the bundle twice and compares the bytes, makes keys with
+`make-release-key.js`, signs with `sign-release.js` as the Release workflow does and verifies with
+`verify-release.js` and the updater's rules. So a broken release path shows up before a tag.
+
+**Replacing the keys (rotation).** Run `node scripts/make-release-key.js --add`: the file then lists both pairs. Merge it,
+and **add the new private keys to the secret next to the old ones** (four blocks in all). Make one release: it is signed by both
+pairs, installed copies verify the old signatures (they do not know the new keys yet, and ignore those), and the
+bundle they install carries both pairs of public keys. After that release, remove the old private keys from the secret; later
+releases are signed with the new pair only, which every copy that took that release trusts. When no installed copy is older than
+that release, you may run `--replace` so the file lists the new pair alone.
+
+### Each release
+
+1. **Merge pull requests into `staging`.** The **Pull request** workflow (`.github/workflows/pull-request.yml`) fails
+   one aimed at `main` (unless it is `staging` itself, or labelled `hotfix`), and one whose branch or labels do not
+   say what it is. After each merge the **Staging** workflow (`.github/workflows/staging.yml`) works out the next
+   release's version and says it in the run's summary: the last release, raised by the highest change merged since
+   (`node scripts/next-version.js`):
+
+   | The pull request is | The next release is |
+   | --- | --- |
+   | a `feature` (its branch is `<user>/feature/...`) | a minor release, `2.1.3` to `2.2.0` |
+   | a `fix` or a `refactor` | a patch release, `2.1.3` to `2.1.4` |
+   | `docs`, `test` or `chore` | nothing of its own: it goes out with the next release |
+   | labelled `breaking` | a major release, `2.1.3` to `3.0.0`, whatever its type |
+
+   A label named as a type (`feature`, `fix`, ...) says the type when the branch's name does not. Nobody bumps the
+   version in a pull request; a `VERSION` on `staging` that you wrote by hand and that is already higher is kept.
+2. **Cut a release candidate** when you want to test what is on `staging` as a whole: **Actions → Staging → Run
+   workflow**, on the `staging` branch. It writes the version to `VERSION` and `.claude-plugin/plugin.json` on
+   `staging` if they do not say it yet (one commit, "Version 2.2.0"), tags `staging` `v2.2.0-rc.1` (then `-rc.2`, and
+   so on; the count starts again if a later merge raises the version) and starts the Release workflow on the tag.
+   The candidate is built, signed and checked exactly as a release is, with the version it is a candidate for (the
+   apps say `2.2.0`; the file names, and the bridge in its log and on its setup page, say `2.2.0-rc.1`: the bundle
+   carries a `CANDIDATE` file beside `VERSION`), and is **published as a pre-release**, which nobody gets who did not
+   ask: `bridge.js --update` and the plugin `cuff-code` take full releases only. To test it, install it as a new user
+   would, with `--pre` ([Quick start](#quick-start)): `node bridge\bridge.js --update --pre` takes the newest
+   candidate, and the plugin entry `cuff-code-pre` follows the `prerelease` branch, which the Release workflow moves
+   to each candidate. Fix with more pull requests into `staging`, and cut another. Old pre-releases can be deleted
+   from the releases page once the release is out.
+3. **Release: merge `staging` into `main`** with a pull request, as a **merge commit** (not squashed or rebased, so
+   that `main` contains `staging` and the next release starts from it). The Staging workflow then tags `main`
+   `v2.2.0`, starts the Release workflow on the tag and moves `staging` up to `main`. A tag by hand still works
+   (`git tag v2.2.0 && git push origin v2.2.0`): it must be `v` and the version in `VERSION`, on a commit of `main`,
+   and newer than the last release (`versionCode` is `major×10000 + minor×100 + patch`, so each release must be a
+   higher number than the last).
+
+   A **hotfix** for what is released, when `staging` already holds other things: a pull request into `main` labelled
+   `hotfix` that raises `VERSION` and the plugin's version itself (a patch). Afterwards merge `main` into `staging`
+   with a pull request, since `staging` can then no longer be moved up by itself.
+
+4. Open the run under **Actions → Release** and approve the `release` environment when it asks.
+   When it ends, the release is waiting under **Releases** as a draft, with the generated release notes and
+   `SHA256SUMS.sig`; its notes start with the signing keys' fingerprints and the commands to check the files by hand.
+   Read it, download one APK and [verify it](#verifying-a-download) if you like, then publish
+   (`bridge.js --update` sees only published releases).
+5. Publishing starts the **Publish** workflow (`.github/workflows/publish.yml`), which moves the `release` branch to the
+   tag (a fast-forward, never forced, only to a newer version on `main`). The plugin's marketplace takes the plugin from
+   that branch, so this is the moment plugin users can update to it. The first publish makes the branch; until then,
+   installing the plugin from the marketplace fails, so publish the first release soon after this is merged (or push
+   `release` once by hand to a commit of `main` you trust). Protect the branch (Settings → Branches: no deletion, no force
+   push) and let only the workflow and you push to it.
+6. If a run fails, the message names the reason (missing secret, wrong password, tag not on `main`, a version not newer
+   than the last release, fingerprints not published,
+   two different certificates, a debug certificate, no update signing keys or a placeholder public key file). Fix it and run the workflow again on the same tag:
    **Actions → Release → Run workflow**, choosing the tag (not a branch) under "Use workflow from". Delete
    a draft you do not want first; a second run for a tag that already has a release stops.
 
-The version a plain local build gets is the one in `gradle.properties`; change it there whenever
-you like (it does not affect releases). To try the release build on your own machine, set the four
-`CUFF_*` variables of the [Signing key](#signing-key) section and run
-`./gradlew assembleRelease -PappVersionName=1.2.0 -PappVersionCode=10200`.
+A plain local build gets its version from the same `VERSION` file (`versionCode` worked out from it), so a
+local APK and a release of the same commit carry the same version. To try the release build on your own machine,
+set the four `CUFF_*` variables of the [Signing key](#signing-key) section and run
+`./gradlew assembleRelease`; the release workflow passes `-PappVersionName=1.2.0 -PappVersionCode=10200` explicitly
+(that wins over `VERSION`, and the workflow has already checked they are the same).
 
 ## Updating
+
+The apps, the bridge and the plugin share [one version](BRIDGE.md#versions-and-updating), and a release ships all of
+them. The phone app tells you, when it pairs the watch, if the bridge is not its version.
+
+**The bridge, from a release** (what to use unless you develop it):
+
+```powershell
+node "$env:LOCALAPPDATA\cuff-code\start.js" --update
+```
+
+(The same as `node bridge\bridge.js --update` run from any copy of the release, or `.\start.ps1 -Update` in the install
+folder. With this option the bridge runs the updater and exits; it starts no second server.) It downloads the newest
+release's bridge bundle and `SHA256SUMS` with its signature, **checks the signatures** against the keys of the copy that is
+installed (Ed25519 always; the post-quantum ML-DSA one too, enforced, on Node.js 24.6.0 or later) and refuses without
+good ones, checks the bundle against `SHA256SUMS`, unpacks it next to the older versions, switches to it, restarts the
+bridge and **checks that it answers**; if it does not within about 15 seconds, it goes back to the version before by
+itself. No account or token is needed. `--check-update` only says what is newer, `--version 1.2.0` picks a release, and
+`--rollback` goes back to the version before. The dictation setup is shared by all versions and kept. How it works,
+where it keeps the versions and what it checks: [Versions and updating](BRIDGE.md#versions-and-updating).
+
+**The bridge, from a git checkout** (the developer setup: `install.ps1` run from a clone). To move it over to releases
+instead (the logon task and the dictation setup move with it): `node bridge\bridge.js --update --switch-to-releases`
+([what it does](BRIDGE.md#versions-and-updating)). Otherwise:
 
 ```powershell
 git pull
@@ -993,19 +1264,60 @@ git pull
 .\bridge\start.ps1 -Restart
 ```
 
-(`node bridge/start.js --restart` on macOS or Linux.)
+(`node bridge/start.js --restart` on macOS or Linux. `bridge.js --update` in a checkout says to use git and does nothing.)
 
 If you set up dictation or the computer voice with the installer, run it again with the same `-Dictation`
 or `-Tts` after an update: it notices a changed package list or voice-server version and updates only
-what differs, and does nothing if it is current. If the plugin's version changed and sessions that are
-already running should use it, `node bridge\restart-sessions.js` restarts Claude Code's background
+what differs, and does nothing if it is current (for a release install, run the new version's installer, in
+`%LOCALAPPDATA%\cuff-code\versions\X.Y.Z`).
+
+**The plugin** follows releases on its own: after a release is published, `claude plugin marketplace update cuff-code`
+and `claude plugin update cuff-code@cuff-code` bring it ([step 2](#2-start-the-bridge-with-claude)). If sessions that
+are already running should use the new hooks, `node bridge\restart-sessions.js` restarts Claude Code's background
 services and sessions, which is a bigger step than the update needs
 ([what it does](BRIDGE.md#restarting-the-background-sessions)).
 
-For app changes, build again (step 3) and install the new APKs the same way as the first time
+For the apps, install the release's new APKs (or build again, step 3) the same way as the first time
 ([step 4](#4-install-and-pair)). Installing over the old app keeps its saved bridge address and
-token, so there is nothing to pair again; the watch app is the one that needs adb or an installer
-app again. When the plugin's version has changed, update it too ([Helper limits in every session](#chats-on-your-phone-and-desktop)).
+token, so there is usually nothing to pair again (the move to https below is the exception); the watch
+app is the one that needs adb or an installer app again. When the plugin's version has changed, update it too ([Helper limits in every session](#chats-on-your-phone-and-desktop)).
+
+### Updating to https on the home network
+
+Bridges from before this change answered the phone and watch in plain http; now the network gets
+https, with the bridge's own certificate. What to do, once:
+
+1. Update the bridge and restart it (above). On its first start it makes its key and certificate,
+   and says so in its log. The setup page, the plugin's hook and the tray icon still use
+   `http://localhost:8477`, and the port and firewall rule stay the same (https and http share the
+   port). A route of your own that sent plain http to the bridge (a tunnel or proxy pointed at
+   `http://localhost:8477`) has to pass https through to it instead (TCP passthrough to
+   `localhost:8477`): the bridge no longer serves the phone and watch in plain http, even there.
+2. Install the new phone and watch apps (they know how to hold the bridge to its key; older ones
+   don't).
+3. Change the token. Until they were updated, the old apps sent it in plain http with every request,
+   and with the first one after the bridge's update too (which the bridge refuses unread, but which
+   crossed the network all the same). Delete `token` in the bridge's folder
+   (`%USERPROFILE%\.cuffcode\token`, `~/.cuffcode/token`) and restart the bridge: it makes a new
+   one, and the pairing code in the next step carries it. (If you set `CUFF_TOKEN` yourself, change
+   it there.) The setup page reminds you under **Checks** when it has seen a plain-http request
+   from another machine.
+4. Pair again, whatever address you used before (this computer's, or a route of your own): on the
+   setup page press **Show pairing code** (its address now starts with `https://`, and it holds the
+   pin) and scan it with the phone app ([Pair the watch](#pair-the-watch-no-adb)), or run
+   `pair.ps1 -PairOnly`. Until then the new watch app shows **Not paired** under **Settings →
+   Bridge setup** and asks the bridge nothing.
+
+Old apps that have not been updated get "The bridge uses https now: pair the watch again" from the
+bridge, and the setup page's Checks show which address asked. They send their token in plain http
+with that one request, as they did with every request before; the bridge does not read it, but it
+has crossed the network, which is why step 3 changes it. There is no setting to keep plain http for
+them: update the apps, change the token and pair again.
+
+A paired phone stays paired from then on: the certificate is renewed with the same key, and a new key
+is made only when `tls-key.pem` is gone (deleted, or a new state folder), which needs pairing again.
+A key file that holds no usable key (damaged) is set aside as `tls-key.pem.bad-<time>` and a new key
+made; the bridge's log and the setup page then say that every phone and watch has to pair again.
 
 ## When something is wrong
 
@@ -1016,6 +1328,13 @@ app again. When the plugin's version has changed, update it too ([Helper limits 
 | "Can't reach the Cuff Code app on the phone" | Open Cuff Code on the phone once; exempt it from battery saver. Both apps must come from the same build. |
 | "Bad token" | Pair again: show the code on the setup page and scan it ([Pair the watch](#pair-the-watch-no-adb)). |
 | Scan pairing code: "The bridge refused the token" | The code on the page is out of date (the token changed): press Show pairing code again and scan the new one. |
+| "The bridge uses https now: pair the watch again" | The phone and watch were paired before the bridge used https. Pair again ([Updating to https on the home network](#updating-to-https-on-the-home-network)). |
+| "This is not the bridge you paired with" or "Not paired: whatever answered ... is not the bridge in the code" | Something answered at the bridge's address with a different https key: another computer that took the address, something on the network in the way, or a route of your own (a tunnel or proxy) that answers https itself instead of passing it through to the bridge. The token was not sent. If the bridge's key was made again (its `tls-key.pem` deleted, a new state folder), pair again; for a route of your own, make it pass https through to `localhost:8477` (TCP passthrough); otherwise find out what answers at that address. |
+| Setup page, Checks: "No https: could not read the https key ..." | `tls-key.pem` is there but the bridge could not read it (a virus scan or backup holding it, access denied). The bridge left it as it is and runs without https, so the phone and watch can't reach it. Let whatever holds the file finish (or exclude the bridge's folder from it) and restart the bridge: the same key, so nothing has to pair again. |
+| Setup page, Checks: "The https key file held no usable key ..." | `tls-key.pem` was damaged, so the bridge set it aside (`tls-key.pem.bad-<time>`) and made a new key. Pair the watch again ([Pair the watch](#pair-the-watch-no-adb)). |
+| Watch: "Not paired: that needs the bridge's pairing link" after an adb command | The command is from an older setup page or `pair.ps1` (it sent the address, token and pin on their own). Copy the command from the setup page again, or update and run `pair.ps1`. |
+| The watch's Bridge setup says "Not paired" or "Paired before the bridge used https" | Pair with the code on the setup page ([Pair the watch](#pair-the-watch-no-adb)) or `pair.ps1`. Nothing can be typed on the watch. |
+| Pairing link: "That code is from a bridge that did not use https yet" | Update the bridge, restart it, and scan the new code (its address starts with `https://`). |
 | Scan pairing code: "The phone can't reach ..." | The address in the code is not one the phone reaches. Pick another address on the setup page, check `CUFF_HOST` is `0.0.0.0`, and that the phone is on your Wi-Fi or its tunnel. Pairing still goes ahead, so this may only mean the phone is away from home. |
 | Scan pairing code: "No watch is connected" or "did not answer" | The watch is not connected to the phone (Bluetooth, the Wear OS app), or the watch app is not installed, or it is from a different build than the phone app ([step 3](#3-get-the-apps)). |
 | Scan pairing code: "The scanner could not start" | Google's scanner needs Play services. Paste the pairing link instead ([Pair the watch](#pair-the-watch-no-adb)). |
@@ -1023,10 +1342,11 @@ app again. When the plugin's version has changed, update it too ([Helper limits 
 | A project can't be messaged ("other account") | The bridge's `claude` CLI is signed in to a different claude.ai account than the project. |
 | A model switch or Stop is declined | The relay thread has no rule, or predates it: see step 5. |
 | A permission prompt never reaches the watch | Is the `cuff-code` plugin installed and enabled (`claude plugin list`)? Is **Push new replies** on, and the phone connected? The session may have been started before the plugin was installed: sessions pick hooks up when they start. |
-| Dictation keeps falling back to the watch's own recogniser (it does that by itself when the computer is not ready or cannot be reached), or says the speech server did not start | `bridge\stt\.venv` exists (step 6)? The first start downloads models and can take a minute. `%USERPROFILE%\.cuffcode\stt.log` shows each pass. |
+| Dictation keeps falling back to the watch's own recogniser (it does that by itself when the computer is not ready or cannot be reached), or says the speech server did not start | **Settings → Dictation** on the watch is **Computer**? (**Watch** always uses the watch's recogniser.) `bridge\stt\.venv` (a release install: `%LOCALAPPDATA%\cuff-code\stt\.venv`) exists (step 6)? `--doctor` says where it looks. The first start downloads models and can take a minute. `%USERPROFILE%\.cuffcode\stt.log` shows each pass. |
 | Voice match drops your words, or lets others in | **Settings → Match strictness**: looser or stricter. `stt.log` shows each score. |
 | "Not sent: Session … can't be opened from one of its own commands" | A bridge from before the fix was started from inside that chat. Update (`git pull`) and restart the bridge (`.\bridge\start.ps1 -Restart`). |
 | A chat vanished from the watch while Claude edits files | A bridge from before the worktree fix: update and restart it. The chat comes back when it leaves its worktree either way. |
+| Replies stop being read aloud, and the chat stays *Working…*, while Claude has a helper running in the background (`bridge.log` shows "message queued mid-turn" for each message and no "done") | A bridge from before the fix, which waited for every helper to finish. Update (`git pull`) and restart the bridge (`node bridge/start.js --restart`). A reply is now read once Claude's own turn ends, and the helpers show as working under Helpers. |
 | "Still finishing what it started" or "open in a terminal or an app" | The chat's old process is still at work, or the chat is open elsewhere; it takes messages again when that is done. |
 | The computer voice never starts | `wsl -l -v` should list `tontaube`; the bridge log says why a start failed. Without a working graphics card the default *Natural* voice is replaced by Flash after `CUFF_TTS_LOAD_SEC`: pick Flash or Natural (CPU) in **Settings → Computer voice** to skip the wait. |
 | No reply notification | It needs the phone connection and notifications allowed for Cuff Code on the watch. Battery saver on the phone can delay it. |

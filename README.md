@@ -30,7 +30,7 @@ Beyond reading and replying, you can:
 
 - start a chat, or a new Claude Code session in a folder
 - stop a turn, switch a session's model and effort, compact, rename or archive it
-- dictate to a speech server on your computer (it runs on the CPU) and have replies read aloud
+- dictate on the watch, or to a speech server on your computer (it runs on the CPU), and have replies read aloud
 - conversation mode: replies are read aloud and the microphone opens by itself for your answer, so you can talk back and forth hands-free
 - check weekly usage and the context window
 - use more than one claude.ai account
@@ -59,20 +59,45 @@ them. Every screen is covered in the [user guide](docs/GUIDE.md).
    [Releases](https://github.com/cmthoman-dev/cuff-code/releases) page, and check them against
    `SHA256SUMS` ([how](docs/SETUP.md#verifying-a-download)). You can build them instead with
    `.\gradlew.bat assembleRelease`.
-2. Clone this repository and run the installer. It asks before each step, and `-WhatIf` lists them
-   without changing anything:
+2. Download the bridge bundle `bridge-bundle-vX.Y.Z.tar.gz` from the same release,
+   [check its signatures](docs/SETUP.md#verifying-a-download), unpack it and install it with
+   `node cuff-code-bridge-X.Y.Z\bridge\bridge.js --update` (it installs into `%LOCALAPPDATA%\cuff-code`).
+   Then run the installer from there. It asks its questions once at the start, shows the plan, and then
+   sets everything up without stopping (`-WhatIf` shows the plan and changes nothing):
 
    ```powershell
-   powershell -NoProfile -ExecutionPolicy Bypass -File .\install.ps1 -Lan
+   powershell -NoProfile -ExecutionPolicy Bypass -File "$env:LOCALAPPDATA\cuff-code\versions\X.Y.Z\install.ps1"
    ```
 
-   `-Lan` lets your phone reach the bridge over your home network. Without it the bridge listens on
-   this computer only, and the phone cannot pair. The bridge speaks plain HTTP, so use `-Lan` only on a
-   network you trust. `-Dictation` and `-Tts` add the speech servers. `node bridge/start.js --doctor`
-   checks the result, and `.\uninstall.ps1` removes it.
+   To pair a phone, answer that your home network may reach the bridge; otherwise it listens on
+   this computer only. The network gets https only, with the bridge's own certificate, whose key the
+   pairing code pins. The same questions add the Claude Code plugin and the two speech servers.
+   `node bridge/start.js --doctor` checks the result, and `.\uninstall.ps1` removes it.
 3. Open the phone APK on the phone. Install the watch app over wireless debugging, because Wear OS
    cannot open an APK ([steps](docs/SETUP.md#4-install-and-pair)).
-4. Run `node bridge/start.js --setup`, press Show pairing code, and scan the code with the phone app.
+4. Run `node "$env:LOCALAPPDATA\cuff-code\start.js" --setup` (from a clone: `node bridge/start.js --setup`), press
+   Show pairing code, and scan the code with the phone app.
+
+Updating: `node "$env:LOCALAPPDATA\cuff-code\start.js" --update` downloads the newest release's bridge, checks its
+signatures (Ed25519 and the post-quantum ML-DSA-65, both over the release's checksums, made by the release workflow;
+the hybrid check is enforced on Node.js 24.6.0 or later, and an older Node.js gets Ed25519 alone and a warning) and
+the checksum, installs it, restarts the bridge and checks it answers, going back by itself if it does not;
+`--check-update` only looks and `--rollback` goes back. A clone (the developer setup) is updated with `git pull`
+instead, and `node bridge/bridge.js --update --switch-to-releases` moves one over to releases. You install the
+release's new APKs; the plugin follows releases by itself. The apps, the bridge and the plugin share one version
+([how](docs/BRIDGE.md#versions-and-updating)).
+
+### Release signing keys
+
+Every release's `SHA256SUMS` is signed with these two keys (public halves in
+[`bridge/release-key.pub`](bridge/release-key.pub); the fingerprint is the SHA-256 of the key's public SPKI form, the
+id its first 16 digits). The same table is in [SECURITY.md](SECURITY.md) and in each release's notes: check that they
+agree before you trust a first download ([how](docs/SETUP.md#verifying-a-download)).
+
+| Key | Id | SHA-256 fingerprint |
+| --- | --- | --- |
+| Ed25519 | `f8e84a18fb026548` | `f8e84a18fb026548e7cc6bf976f61695e75c6efba7df6c88f6d58edd18f1e57b` |
+| ML-DSA-65 | `98e73aa225bbfb2f` | `98e73aa225bbfb2f601f132153dfde4ba2a9a7b534f3b0272cc534397c990b79` |
 
 The installer starts the bridge once. It does not start again after a reboot unless you install the
 `cuff-code` plugin, which starts it with each Claude Code session, or add a logon task
@@ -86,7 +111,7 @@ Watch app → phone relay → bridge → claude CLI
 ```
 
 The watch talks to the phone over the usual Wear OS link (Bluetooth). The phone forwards requests to
-the bridge over HTTP, on your home Wi-Fi or through a tunnel home, and the bridge runs the `claude` command and reads Claude Code's own session files.
+the bridge over HTTPS held to the bridge's own key (pinned when you pair), however the phone reaches home, and the bridge runs the `claude` command and reads Claude Code's own session files.
 [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) has the details.
 
 ## Privacy
@@ -105,8 +130,9 @@ figures. Those endpoints are not documented public APIs and may change. Read Ant
 This is a beta from one developer, built and tested on one setup: Windows 11, a Pixel 9 Pro XL and a
 Pixel Watch 4. Much of it was developed through the app itself: each version was used from the watch to
 work with Claude Code on the next. The install and pairing steps have not been tried on many devices. The apps are not in the Play Store. Wear OS 2
-watches, macOS and Linux are untested. Between the phone and the bridge the traffic is plain HTTP, so
-keep it on a network you trust or go through a TLS tunnel.
+watches, macOS and Linux are untested. Between the phone (or watch) and the bridge the traffic is https,
+held to the bridge's own key by the pairing code; a phone paired before that has to be paired again
+([what changes](docs/SETUP.md#updating-to-https-on-the-home-network)).
 
 ## More
 

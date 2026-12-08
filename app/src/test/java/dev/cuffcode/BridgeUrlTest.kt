@@ -8,7 +8,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.io.File
 
-/** What the apps accept as a bridge address, and when they say a plain-http one is not safe. */
+/** What the apps accept as a bridge address, and as a pairing. */
 class BridgeUrlTest {
     private fun origin(text: String) = BridgeUrl.parse(text)?.origin
 
@@ -92,46 +92,22 @@ class BridgeUrlTest {
         assertFalse(BridgeUrl.sameOrigin("http://192.168.1.5:8477", "not a url"))
     }
 
-    @Test fun privateAndLocalAddressesNeedNoWarning() {
-        for (host in listOf(
-            "10.0.0.5", "10.255.255.255", "172.16.0.1", "172.31.255.254", "192.168.1.5", "192.168.0.0", "127.0.0.1", "127.1.2.3",
-            "169.254.10.20", "100.64.0.1", "100.127.255.1",
-            "::1", "[::1]", "fc00::1", "fd12:3456:789a::1", "fe80::1", "febf::1", "::ffff:192.168.1.5", "::ffff:127.0.0.1",
-            "localhost", "LOCALHOST", "pc.local", "My-PC.local.", "foo.localhost", "desktop-ab12", "mypc",
-        )) assertTrue(host, BridgeUrl.isPrivateHost(host))
-    }
-
-    @Test fun otherAddressesAreWarnedAbout() {
-        for (host in listOf(
-            "8.8.8.8", "1.1.1.1", "172.15.0.1", "172.32.0.1", "192.167.1.1", "192.169.1.1", "11.0.0.1", "9.255.255.255", "169.253.1.1", "100.63.0.1", "100.128.0.1",
-            "2001:db8::1", "2606:4700::1", "fe00::1", "fec0::1", "::ffff:8.8.8.8", "::", "fb00::1",
-            "example.com", "bridge.example.com", "evil.com", "192.168.1.5.evil.com", "localhost.evil.com", "pc.local.evil.com",
-            // Numbers some systems read as an address (134744072 is 8.8.8.8), and look-alikes of a private one.
-            "134744072", "0x08080808", "192.168.001.001", "192.168.1", "300.1.1.1", "",
-        )) assertFalse(host, BridgeUrl.isPrivateHost(host))
-    }
-
-    @Test fun onlyPlainHttpToAPublicHostIsWarnedAbout() {
-        assertEquals(BridgeUrl.WARNING, BridgeUrl.warningFor("http://203.0.113.9:8477"))
-        assertEquals(BridgeUrl.WARNING, BridgeUrl.warningFor("http://bridge.example.com"))
-        assertEquals(BridgeUrl.WARNING, BridgeUrl.warningFor("http://[2001:db8::1]:8477/"))
-        assertNull(BridgeUrl.warningFor("https://bridge.example.com"))
-        assertNull(BridgeUrl.warningFor("https://203.0.113.9:8477"))
-        assertNull(BridgeUrl.warningFor("http://192.168.1.5:8477"))
-        assertNull(BridgeUrl.warningFor("http://pc.local:8477"))
-        assertNull(BridgeUrl.warningFor("http://localhost:8477"))
-        // Not an address at all: nothing to say about it.
-        assertNull(BridgeUrl.warningFor(""))
-        assertNull(BridgeUrl.warningFor(null))
-        assertNull(BridgeUrl.warningFor("not a url"))
-        assertNull(BridgeUrl.warningFor("ftp://example.com"))
-    }
-
-    @Test fun anAddressTypedWithoutASchemeIsReadAsTheWatchReadsIt() {
-        assertEquals(BridgeUrl.WARNING, BridgeUrl.warningFor("bridge.example.com:8477"))
-        assertNull(BridgeUrl.warningFor("192.168.1.5:8477"))
-        // Straight from the watch's own Wi-Fi it goes by https unless it says otherwise.
-        assertNull(BridgeUrl.warningFor("bridge.example.com", "https"))
+    @Test fun aPairingIsAnHttpsAddressATokenAndAPin() {
+        val pin = TestBridgeKey.PIN_A
+        assertEquals("https://192.168.1.5:8477", BridgeUrl.pairing("https://192.168.1.5:8477/", "abcdef123456", pin)?.origin)
+        // Whatever the route: a public name, a tunnel, a public certificate authority's certificate in front.
+        assertEquals("https://bridge.example.com", BridgeUrl.pairing("https://bridge.example.com", "abcdef123456", pin)?.origin)
+        // Plain http is no pairing, wherever it points, pin or not.
+        for (plain in listOf("http://192.168.1.5:8477", "http://127.0.0.1:8477", "http://bridge.example.com")) {
+            assertNull(plain, BridgeUrl.pairing(plain, "abcdef123456", pin))
+        }
+        // Nor is one without a pin, with a damaged one, or without a token.
+        for (bad in listOf(null, "", "not-a-pin", pin.dropLast(1))) assertNull(bad, BridgeUrl.pairing("https://192.168.1.5:8477", "abcdef123456", bad))
+        for (bad in listOf(null, "", "short")) assertNull(bad, BridgeUrl.pairing("https://192.168.1.5:8477", bad, pin))
+        // Nor an address that is not just a place.
+        assertNull(BridgeUrl.pairing("https://192.168.1.5:8477@evil.com", "abcdef123456", pin))
+        assertNull(BridgeUrl.pairing("https://192.168.1.5:8477/path", "abcdef123456", pin))
+        assertNull(BridgeUrl.pairing("192.168.1.5:8477", "abcdef123456", pin))
     }
 
     @Test fun bothAppsCarryTheSameCopy() {

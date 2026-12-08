@@ -65,6 +65,7 @@ function newState() {
     uses: new Map(), // tool_use id -> what was called, until its result arrives
     jobs: new Map(), // tool_use id -> job
     jobIds: new Map(), // the harness's task id (or agent id) -> job
+    settled: new Set(), // tool_use ids of Agent/Task calls answered without starting a background job (refused, or run in the foreground)
   };
 }
 
@@ -211,7 +212,13 @@ function resultOf(st, b, e, at) {
   // A call that went to the background: it asked to, or the harness moved it there (a command that
   // ran too long), or an agent launched asynchronously.
   const taskId = String(r.backgroundTaskId || r.agentId || (/Command running in background with ID: (\w+)/.exec(text) || [])[1] || (/agentId: (\w+)/.exec(text) || [])[1] || '');
-  if (b.is_error || !(use.bg || r.backgroundTaskId || r.isAsync || r.status === 'async_launched')) return;
+  if (b.is_error || !(use.bg || r.backgroundTaskId || r.isAsync || r.status === 'async_launched')) {
+    if (bgName[use.name] === 'agent') {
+      st.settled.add(use.id);
+      if (st.settled.size > 500) st.settled.delete(st.settled.values().next().value);
+    }
+    return;
+  }
   const agent = String(r.agentId || (/agentId: (\w+)/.exec(text) || [])[1] || '');
   addJob(st, use, taskId, at, agent);
 }
@@ -352,8 +359,9 @@ function tasksOf(file, now) {
 
 // The helper agents of the session whose transcript is [file]: how many have been started and have
 // not reported back (and were not stopped), the ones still at work as far as the transcript tells
-// (a job with no report for half a day is taken as lost, not as running), and the tool_use ids of
-// every one it has seen start. Throws if the file cannot be read.
+// (a job with no report for half a day is taken as lost, not as running), the tool_use ids of
+// every one it has seen start, and of the Agent calls it has seen answered without starting one
+// (refused by a hook, failed, or run in the foreground). Throws if the file cannot be read.
 function helperState(file, now) {
   const st = read(file);
   now = now || Date.now();
@@ -364,7 +372,7 @@ function helperState(file, now) {
     started.add(j.id);
     if (j.state === 'running' && !(j.started && now - j.started > LOST_AFTER)) running++;
   }
-  return { running, started };
+  return { running, started, settled: new Set(st.settled) };
 }
 
 // How many helper agents are at work (0 if the transcript cannot be read).

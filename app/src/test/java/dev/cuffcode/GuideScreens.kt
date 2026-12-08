@@ -1,6 +1,7 @@
 package dev.cuffcode
 
 import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onRoot
@@ -10,8 +11,7 @@ import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipe
 import androidx.test.core.app.ApplicationProvider
 import com.github.takahirom.roborazzi.captureRoboImage
-import java.net.InetAddress
-import java.net.ServerSocket
+import javax.net.ssl.SSLServerSocket
 import kotlin.concurrent.thread
 import org.json.JSONArray
 import org.json.JSONObject
@@ -41,9 +41,9 @@ class GuideScreens {
 
     @Before
     fun pointAtPretendBridge() {
+        // Paired as the phone app pairs it: the pretend bridge's https address, a token and the pin of its key.
         Settings(context).apply {
-            url = "http://127.0.0.1:${server.localPort}"
-            token = "guide"
+            pair(TestBridgeKey.link("https://127.0.0.1:${server.localPort}", "guide-token"))
             viaPhone = false
         }
         CuffThemes.current = CuffThemes.default
@@ -575,6 +575,21 @@ class GuideScreens {
     private val chat = Screen.Chat(PROJECT, "s-trail", "Trail map offline mode", helpers = 2)
     private val project = Screen.Project("chan_trail", "Trailhead")
 
+    /** A setting with two answers opens a screen with both, the one in use marked (here: Dictation, on the watch). */
+    @Test fun choiceDictation() = shot("choice-dictation", Screen.Home, Screen.Display,
+        Screen.Choice("Dictation", listOf("Watch" to "No setup needed", "Computer" to "Your speech server"), 0) { null }, ready = "Computer")
+
+    /** A setting with more answers opens the same kind of screen (here: Send after a pause, off). */
+    @Test fun choiceAutoSend() = shot("choice-send-after-a-pause", Screen.Home, Screen.Display,
+        Screen.Choice("Send after a pause", VOICE_AUTO_SENDS.map { (if (it > 0) "$it seconds" else "Off") to "" }, 0) { null }, ready = "5 seconds")
+
+    @Test fun notSetUpDictation() = shot("not-set-up-dictation", Screen.Home, Screen.NotSetUp(Missing.DICTATION), ready = "dictation speech server")
+    @Test fun notSetUpVoice() = shot("not-set-up-voice", Screen.Home, Screen.NotSetUp(Missing.VOICE), ready = "computer voice server")
+    @Test fun notSetUpVoiceMatch() = shot("not-set-up-voice-match", Screen.Home, Screen.NotSetUp(Missing.VOICE_MATCH), ready = "dictation speech server")
+
+    /** Asked before something that started the app (a pairing link from outside it) points the watch at a bridge. */
+    @Test fun pairConfirm() = shot("pair-confirm", Screen.Home, Screen.PairConfirm(TestBridgeKey.link("https://192.168.1.20:8477", "guide-token")) {}, ready = "Pair with")
+
     @Test fun home() = shot("home", Screen.Home, ready = "Trailhead", nudge = 0.18f)
     @Test fun homeUpdates() { seedSeen(); shot("home-updates", Screen.Home, ready = "Trailhead", page = "Pick a map style", settle = 10) }
     @Test fun homeLower() = shot("home-lower", Screen.Home, ready = "Trailhead", scroll = 9)
@@ -619,8 +634,11 @@ class GuideScreens {
     @Test fun modelCompact() = shot("model-compact", Screen.Home, chat, Screen.Model(PROJECT, "s-rc", "Fix the sync test"), ready = "Opus 5.5 · high", scroll = 20, tap = "Max", after = 2)
     @Test fun archive() = shot("archive", Screen.Home, Screen.Archive(PROJECT, "s-icons", "Swap the app icons for the new set"), ready = "Archive chat?")
     @Test fun setup() {
-        Settings(context).url = "http://192.168.1.20:8477" // an address as it would be at home (this screen asks nothing of it)
+        Settings(context).pair(TestBridgeKey.link("https://192.168.1.20:8477", "guide-token")) // an address as it would be at home (this screen asks nothing of it)
         shot("bridge-setup", Screen.Home, Screen.Display, Screen.Setup, ready = "Bridge setup", nudge = 0.25f)
+        // Nothing to type: the address, token and pin come from pairing only.
+        compose.onNode(hasText("Paired with 192.168.1.20:8477")).assertExists()
+        for (typed in listOf("Bridge URL", "Token", "Not set")) compose.onAllNodes(hasText(typed)).assertCountEquals(0)
     }
     @Test fun helpers() = shot("helpers", Screen.Home, chat, Screen.Model(PROJECT, "s-trail", "Trail map offline mode", helpers = 2), Screen.Helpers(PROJECT, "s-trail", "Trail map offline mode"), ready = "Explore")
     @Test fun folders() = shot("folders", Screen.Home, Screen.Folders, ready = "trailhead-app")
@@ -633,15 +651,15 @@ class GuideScreens {
     @Test fun settings1() = shot("settings-1", Screen.Home, Screen.Display, ready = "Weekly usage ring", scroll = 3)
     @Test fun settings2() = shot("settings-2", Screen.Home, Screen.Display, ready = "Weekly usage ring", scroll = 7, nudge = 0.12f)
     @Test fun settings3() = shot("settings-3", Screen.Home, Screen.Display, ready = "Weekly usage ring", scroll = 13)
-    @Test fun settings4() = shot("settings-4", Screen.Home, Screen.Display, ready = "Weekly usage ring", scroll = 17)
-    @Test fun settings5() = shot("settings-5", Screen.Home, Screen.Display, ready = "Weekly usage ring", scroll = 21)
-    @Test fun settings6() = shot("settings-6", Screen.Home, Screen.Display, ready = "Weekly usage ring", scroll = 26, nudge = 0.12f)
-    @Test fun settings7() = shot("settings-7", Screen.Home, Screen.Display, ready = "Weekly usage ring", scroll = 30)
-    @Test fun settings8() = shot("settings-8", Screen.Home, Screen.Display, ready = "Weekly usage ring", scroll = 34)
-    @Test fun settings9() = shot("settings-9", Screen.Home, Screen.Display, ready = "Weekly usage ring", scroll = 39)
-    @Test fun settings10() = shot("settings-10", Screen.Home, Screen.Display, ready = "Weekly usage ring", scroll = 43)
-    @Test fun settings11() = shot("settings-11", Screen.Home, Screen.Display, ready = "Weekly usage ring", scroll = 45)
-    @Test fun settings12() = shot("settings-12", Screen.Home, Screen.Display, ready = "Weekly usage ring", scroll = 49)
+    @Test fun settings4() = shot("settings-4", Screen.Home, Screen.Display, ready = "Weekly usage ring", scroll = 18)
+    @Test fun settings5() = shot("settings-5", Screen.Home, Screen.Display, ready = "Weekly usage ring", scroll = 22)
+    @Test fun settings6() = shot("settings-6", Screen.Home, Screen.Display, ready = "Weekly usage ring", scroll = 27, nudge = 0.12f)
+    @Test fun settings7() = shot("settings-7", Screen.Home, Screen.Display, ready = "Weekly usage ring", scroll = 31)
+    @Test fun settings8() = shot("settings-8", Screen.Home, Screen.Display, ready = "Weekly usage ring", scroll = 35)
+    @Test fun settings9() = shot("settings-9", Screen.Home, Screen.Display, ready = "Weekly usage ring", scroll = 40)
+    @Test fun settings10() = shot("settings-10", Screen.Home, Screen.Display, ready = "Weekly usage ring", scroll = 44)
+    @Test fun settings11() = shot("settings-11", Screen.Home, Screen.Display, ready = "Weekly usage ring", scroll = 46)
+    @Test fun settings12() = shot("settings-12", Screen.Home, Screen.Display, ready = "Weekly usage ring", scroll = 50)
 
     /** The theme picker, and a chat in each colour scheme (the default first): the rings, bubbles, badge and buttons all follow it. */
     @Test fun themes() = shot("themes", Screen.Home, Screen.Display, Screen.Themes, ready = "Amber", scroll = 1)
@@ -672,7 +690,8 @@ class GuideScreens {
 
     companion object {
         const val PROJECT = "D--code-trailhead-app"
-        lateinit var server: ServerSocket
+        /** The pretend bridge: https with a key of its own, as the bridge has ([TestBridgeKey]). */
+        lateinit var server: SSLServerSocket
         /** The pretend bridge answers once this is counted down (open unless a test closes it). */
         /** How many requests the pretend bridge has answered (counted from [letAnswersLand]). */
         private val served = java.util.concurrent.atomic.AtomicInteger()
@@ -693,7 +712,7 @@ class GuideScreens {
 
         @BeforeClass @JvmStatic
         fun start() {
-            server = ServerSocket(0, 50, InetAddress.getByName("127.0.0.1"))
+            server = TestBridgeKey.serverSocket()
             thread(isDaemon = true) {
                 while (!server.isClosed) {
                     val socket = try { server.accept() } catch (e: Exception) { break }
@@ -751,6 +770,10 @@ class GuideScreens {
             "/api/voicematch" -> voiceMatch
             else -> obj("ok" to true)
         }
+
+        /** What the pretend computer has set up (the "not set up" pictures turn these off). */
+        @Volatile var dictationSetUp = true
+        @Volatile var voiceSetUp = true
 
         private val voiceMatch = obj("on" to true, "enrolled" to true, "level" to 0.45, "levels" to arr(0.55, 0.45, 0.38, 0.3))
 
@@ -926,6 +949,7 @@ class GuideScreens {
                 "engine" to "v1", "running" to "v1", "state" to "ready",
             )
             "/api/voicematch" -> voiceMatch
+            "/api/setup" -> obj("dictation" to dictationSetUp, "voice" to voiceSetUp)
             "/api/usage" -> obj("weekly" to 42, "at" to now, "context" to 46, "fable" to 12).also { if (fiveHour >= 0) it.put("fiveHour", fiveHour) }
             "/api/settings" -> obj("workers" to obj("max" to 3, "model" to "sonnet", "effort" to "high"))
             else -> obj()

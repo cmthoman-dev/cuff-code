@@ -9,8 +9,6 @@ import android.content.Context
 import com.google.android.gms.tasks.Tasks
 import com.google.android.gms.wearable.Wearable
 import org.json.JSONObject
-import java.net.HttpURLConnection
-import java.net.URL
 import java.util.concurrent.TimeUnit
 import kotlin.concurrent.thread
 
@@ -36,7 +34,7 @@ object Poll {
     /** The watch's setting: [config] is {url, token, minutes}; zero minutes switches the check off. */
     fun set(context: Context, node: String, config: JSONObject) {
         // Not a bridge address (or one with a user name in it): nothing is kept, nothing is asked of it.
-        require(Bridge.learn(context, config.optString("url"))) { "That is not a bridge address" }
+        require(Bridge.learn(context, config.optString("url"), Bridge.pinIn(config))) { "That is not a bridge address" }
         val minutes = config.optInt("minutes")
         val before = prefs(context)
         val same = before.getInt("minutes", 0) == minutes && before.getString("url", "") == config.optString("url")
@@ -104,7 +102,7 @@ class PollJob : JobService() {
         val base = prefs.getString("url", "").orEmpty()
         val node = prefs.getString("node", "").orEmpty()
         if (base.isEmpty() || node.isEmpty()) return
-        val conn = URL(base + "/api/news?since=" + prefs.getLong("since", 0)).openConnection() as HttpURLConnection
+        val conn = Bridge.open(this, base + "/api/news?since=" + prefs.getLong("since", 0))
         val reply = try {
             conn.connectTimeout = 8_000
             conn.readTimeout = 40_000

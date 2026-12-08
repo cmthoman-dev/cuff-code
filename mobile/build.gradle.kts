@@ -28,7 +28,7 @@ android {
         applicationId = "dev.cuffcode"
         minSdk = 26
         targetSdk = 36
-        // Both apps take the version from gradle.properties (or -PappVersionName / -PappVersionCode).
+        // Both apps take the version from the VERSION file (build.gradle.kts), or -PappVersionName / -PappVersionCode.
         versionCode = rootProject.property("appVersionCode").toString().toInt()
         versionName = rootProject.property("appVersionName").toString()
     }
@@ -67,4 +67,6 @@ dependencies {
     // the app needs no camera permission.
     implementation("com.google.android.gms:play-services-code-scanner:16.1.0")
     testImplementation("junit:junit:4.13.2")
+    // The relay's bridge and pin, kept in SharedPreferences (BridgeTest).
+    testImplementation("org.robolectric:robolectric:4.18.1")
 }

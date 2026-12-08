@@ -61,7 +61,7 @@ flowchart LR
   APP -- "Bluetooth (Wear Data Layer):<br/>requests, audio channel" --> RELAY
   APP -. "own Wi-Fi or LTE,<br/>when set to skip the phone" .-> BRIDGE
   APP --> WTTS
-  RELAY -- "HTTP + token,<br/>home Wi-Fi or tunnel" --> BRIDGE
+  RELAY -- "HTTPS (pinned key) + token,<br/>home Wi-Fi or tunnel" --> BRIDGE
   BRIDGE -- "starts; types messages in<br/>(claude attach); Esc to stop" --> BG
   BRIDGE -- "runs" --> CLI
   BG --> API
@@ -82,15 +82,17 @@ flowchart LR
 ```
 
 Only the computer talks to the internet (through Claude Code). The phone reaches the bridge over
-your home network, or the phone's tunnel back to it. The speech servers listen only on the
-computer itself (`127.0.0.1`).
+your home network, or whatever route back to it you set up, in https held to the bridge's own key,
+always; plain http is only for the computer's own tools, on the computer itself
+([BRIDGE.md](BRIDGE.md#https-on-the-home-network)). The speech
+servers listen only on the computer itself (`127.0.0.1`).
 
 ## A message, step by step
 
 1. **You type or dictate** on the watch. The watch sends the request to the phone over Bluetooth
    (Wear OS's Data Layer, path `/cuff-code/http`).
-2. **The phone makes the HTTP request** to the bridge, with the bridge's token, and hands the
-   answer back to the watch. Its other jobs: carrying dictation audio (a Data Layer channel), holding
+2. **The phone makes the HTTPS request** to the bridge, with the bridge's token, accepting only the
+   key named by the pin from pairing, and hands the answer back to the watch. Its other jobs: carrying dictation audio (a Data Layer channel), holding
    the bridge's `/api/sync` and `/api/push` requests for the watch, and reply and permission
    notifications. It reads no notification of the Claude app.
 3. **The bridge hands it to Claude:**
@@ -126,30 +128,42 @@ computer itself (`127.0.0.1`).
 
 ## Pairing
 
-The watch app is where the bridge's address and token live; the phone app is handed them by the
-watch with its requests. Pairing is just putting the two on the watch, and it needs no adb:
+The watch app is where the bridge's address, token and pin live; the phone app is handed them by the
+watch with its requests. Pairing is the only way to put them on the watch (nothing is typed there),
+and it needs no adb:
 
 1. The bridge's setup page (`GET /setup/pairing`, reachable only from the bridge computer itself,
    from a browser the page was opened in with the key in `~/.cuffcode/setup-key`)
-   makes a link, `cuffcode://pair?url=<address>&token=<token>`, and draws it as a QR code.
+   makes a link, `cuffcode://pair?url=<address>&token=<token>&pin=<pin>`, and draws it as a QR code.
+   The address is `https://` (plain http is refused); the pin is the SHA-256 of the bridge's https
+   key, in every code whatever the address.
 2. The phone app scans the code (Google's code scanner), or takes the link pasted or opened. It
-   asks the bridge for `/api/settings` with the token, to say whether it can reach it, then sends
-   `{url, token}` to the watch as a Wear OS request on `/cuff-code/pair`.
-3. The watch app's listener (`DoneListener`) checks the shape, saves both in its settings and
-   answers `{"ok": true}`, which the phone shows as "Paired".
+   asks the bridge for `/api/settings` with the token, held to the pin (a different key stops the
+   pairing before the token is sent), to say whether it can reach it and whether its `version` is the
+   app's own (the whole product has one version: [BRIDGE.md](BRIDGE.md#versions-and-updating)), then sends the link itself,
+   `{"link": "cuffcode://pair?..."}`, to the watch as a Wear OS request on `/cuff-code/pair`.
+3. The watch app's listener (`DoneListener`) parses the link with the same parser the phone used
+   (`BridgeUrl.Link.parse`: an https address, a token and a pin, all three), saves them in its
+   settings (`Settings.pair` takes nothing but a parsed link) and
+   answers `{"ok": true}`, which the phone shows as "Paired". From then on every message the watch
+   sends the phone with the address and token carries the pin too, and the phone keeps it with the
+   address (`Bridge.kt`); every connection either app opens to the bridge goes through
+   `BridgeTls.kt`, which accepts that key and nothing else.
 
 Only the watch app and the phone app built with the same key can use that path, and the token
-travels only over the Wear OS link. The older way, `adb shell am start ... --es url ... --es token ...`,
-still works ([SETUP.md](SETUP.md#pair-with-adb-instead)), but the watch app is exported, so any app
-on the watch could send the same command: nothing is saved until a screen on the watch has shown the
-address it names (never the token) and you tapped Pair. Getting the watch app onto the watch is a
+travels only over the Wear OS link. Without the phone, `adb shell am start ... --es link "'cuffcode://pair?...'"`
+carries the same pairing link ([SETUP.md](SETUP.md#pair-with-adb-instead)), parsed by the same code
+(`BridgeUrl.Link.parse`); no address, token or pin is taken on its own, on any path. The watch app is
+exported, so any app on the watch could send the same command: nothing is saved until a screen on
+the watch has shown the address it names and the start of the pin (never the token) and you tapped Pair. Getting the watch app onto the watch is a
 separate matter that does need developer options ([SETUP.md](SETUP.md#install-on-the-watch)).
 
 Addresses are checked by one small parser in each app (`BridgeUrl.kt`; the apps share no code, so
 the two copies are identical and a test fails if they differ). It takes the address apart rather than
-matching a pattern: only http and https, a host, an optional port, no user name or path. The same
-file decides whether a plain-http address leaves the home network (private ranges, `localhost`,
-`*.local`), which is when the apps warn that the token would cross the internet in clear. The phone
+matching a pattern: a scheme, a host, an optional port, no user name or path; a pairing
+(`BridgeUrl.pairing`) has to be https, with a token and a pin. The pin is checked by `BridgeTls.kt`,
+kept identical in both apps the same way, which refuses plain http and a missing pin before
+connecting. The phone
 app relays the watch's requests only to the bridge the watch last named in pairing, the check for
 replies, the live sync or a wait (`Bridge.kt`); it is not a proxy for other addresses.
 
@@ -164,7 +178,9 @@ Claude can hand long work (a build, edits across many files) to helper agents th
 background, end its turn, and report back when they finish, so you can keep talking. A hook,
 `bridge/workers.js`, runs before each helper starts in every Claude session on the computer
 (added by the bridge to its own chats, and by the cuff-code plugin to the Claude app and
-terminals). It refuses one more than the number allowed at once, and lowers a helper's model and
+terminals). It refuses one more than the number allowed at once (counted from the chat's
+transcript, plus helpers allowed a moment ago that it doesn't show yet, each call once even where
+both copies of the hook run), and lowers a helper's model and
 effort to the ceiling set on the watch (Settings, or a chat's own Model screen), unless you asked
 Claude for a stronger one. It skips Claude Project threads, which follow their project's own
 rules for helpers. Its reports show under **Helpers** (in the chat's model menu) on the watch, not in the chat; the helpers a chat has running, and its other background jobs, are on the chat's second page.
@@ -277,12 +293,12 @@ from, its licence, its restrictions and the credit lines its authors ask for are
 | **Whisper distil-small.en** ([faster-whisper](https://github.com/SYSTRAN/faster-whisper), CTranslate2) | Dictation: speech to words | NVIDIA graphics card (about 0.5 GB of its memory, ~0.15 s a pass); the CPU without one | Hugging Face, `Systran/faster-distil-whisper-small.en` | Hugging Face cache (`%USERPROFILE%\.cache\huggingface`), on first start |
 | **Silero VAD** | Dictation: finds where speech is | CPU | Bundled with faster-whisper | Nothing to download |
 | **punct_cap_seg_en** ([punctuators](https://github.com/1-800-BAD-CODE/punctuators), ONNX) | Dictation: punctuation and capitals for the live and final text | CPU, ~45 ms | Hugging Face, `1-800-BAD-CODE/punct_cap_seg_en` | Hugging Face cache, on first start |
-| **CAM++** (WeSpeaker, VoxCeleb, ONNX through [sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx)) | Voice match: a voiceprint of your voice, and a score for each half second | CPU, ~25 ms | sherpa-onnx's speaker-recognition release, ~29 MB | `bridge\stt\models\`, the first time voice match is used |
+| **CAM++** (WeSpeaker, VoxCeleb, ONNX through [sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx)) | Voice match: a voiceprint of your voice, and a score for each half second | CPU, ~25 ms | sherpa-onnx's speaker-recognition release, ~29 MB | `bridge\stt\models\` (a release install: `%LOCALAPPDATA%\cuff-code\stt\models\`), the first time voice match is used |
 | **Tontaube V1.1** ([Tontaube](https://github.com/craitech/tontaube)) | Reading replies aloud: the *Natural* model, every voice and speaking style | NVIDIA graphics card, about 6 GB free; or the CPU (*Natural (CPU)*, `LITE_DEVICE=cpu`, about real time) | Tontaube's release | Inside the `tontaube` WSL distro, on first start |
 | **Tontaube Flash** | Reading replies aloud: the *Flash* model, one voice; also stands in when the graphics card is busy | CPU | Tontaube's release | Inside the `tontaube` WSL distro |
 
 The two speech servers are separate. **Speech to text** (the first four) is a Windows Python
-program in `bridge\stt`; the bridge starts it the first time you dictate and keeps it running.
+program in `bridge\stt`; the bridge starts it when Dictation is set to Computer on the watch (or at the next dictation, if it was stopped since) and keeps it running.
 **Text to speech** (Tontaube) runs in its own WSL distro; the bridge starts it when conversation mode
 needs it and stops it after 10 minutes without use (Flash or Natural (CPU), when picked, stays up).
 
