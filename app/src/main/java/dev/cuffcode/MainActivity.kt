@@ -219,19 +219,29 @@ class MainActivity : ComponentActivity() {
         }
     }
     private val handler = android.os.Handler(android.os.Looper.getMainLooper())
+    /** Conversation mode with a chat in front: the Screen timeout setting and the wrist-roll gesture (see ScreenKeeper). */
+    private val screen = ScreenKeeper(this) { Voice.on && Showing.session.isNotEmpty() }
     private val ambient = androidx.wear.ambient.AmbientLifecycleObserver(this, object : androidx.wear.ambient.AmbientLifecycleObserver.AmbientLifecycleCallback {
         override fun onEnterAmbient(ambientDetails: androidx.wear.ambient.AmbientLifecycleObserver.AmbientDetails) {
             Showing.ambient = true
             Dimmed.tick()
             handler.postDelayed(toWatchFace, AMBIENT_BACK_MS)
+            screen.ambient(true)
         }
         // The watch's own ambient update, about once a minute: the dimmed chat's clock moves on with it.
         override fun onUpdateAmbient() { Dimmed.tick() }
         override fun onExitAmbient() {
             Showing.ambient = false
             handler.removeCallbacks(toWatchFace)
+            screen.ambient(false)
         }
     })
+
+    // A touch or a turn of the crown (both come through here) starts the Screen timeout's count again.
+    override fun onUserInteraction() {
+        super.onUserInteraction()
+        screen.touched()
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -247,8 +257,8 @@ class MainActivity : ComponentActivity() {
         api.savedHome()?.let { runCatching { Rings.weekly = Parse.home(it).weekly } }
         Voice.on = settings.speak
         Voice.computer = settings.computerVoice
-        // A "Waiting for the reply" notice left by a run of the app that was ended has nothing behind it.
-        if (!Showing.awaitingVoice && !Voice.busy()) Waiting.clear(this)
+        // A notice left by a run of the app that was ended has nothing behind it.
+        Waiting.clear(this)
         if (Voice.on) Voice.speaker(this).warm()
         CuffThemes.current = CuffThemes.byId(settings.theme)
         Rings.showWeekly = settings.weeklyRing
@@ -271,18 +281,28 @@ class MainActivity : ComponentActivity() {
         Showing.resumed = true
         Showing.screenOffAt = 0
         DoneListener.clearWake(this)
+        // Back in front: the ongoing activity shows again if something is still going on (see Waiting).
+        Waiting.update(this)
         // Back from the dictation screen with the screen still dim: the pushes must not wait for a
         // redraw to be switched on again (a dimmed screen is hardly redrawn).
         if (Voice.on && ::settings.isInitialized && settings.configured) api?.let { Live.front(it, this, true) }
+        screen.resume()
     }
 
     override fun onPause() {
+        screen.pause()
         Showing.resumed = false
         api?.let { Live.front(it, this, false) } // nothing is sent to a watch that isn't looked at
         Showing.paused(this)
         // Only the wake itself turns the screen on, not every return to the app.
         if (android.os.Build.VERSION.SDK_INT >= 27) { setTurnScreenOn(false); setShowWhenLocked(false) }
         super.onPause()
+    }
+
+    override fun onStop() {
+        super.onStop()
+        // Left the app (not the screen dimming or going off over it): the ongoing activity goes now, unless a wait still needs it.
+        Waiting.stopped(this)
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -724,6 +744,22 @@ fun rememberTextInput(label: String, onText: (String) -> Unit): () -> Unit {
 }
 
 /**
+ * Long-press Reply: switches conversation mode ([NoticePermission.switch]), its lines read by [speaker];
+ * [stopped] ends what conversation mode was doing in the chat when it turns off.
+ */
+@Composable
+fun rememberConversationSwitch(settings: Settings, speaker: Reader, stopped: () -> Unit): () -> Unit {
+    val context = LocalContext.current
+    val line: (String) -> Unit = { speaker.say(it, reply = false) }
+    val ask = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted -> NoticePermission.answered(context, granted, line) }
+    val onStopped by rememberUpdatedState(stopped)
+    return {
+        NoticePermission.switch(context, settings, line, { onStopped() }, { ask.launch(it) },
+            { (context as? android.app.Activity)?.shouldShowRequestPermissionRationale(NoticePermission.PERMISSION) == true })
+    }
+}
+
+/**
  * Opens the microphone and hands what was said to [onText]. First the phone's Whisper ([VoiceActivity]:
  * you review the text and tap Send); when the phone can't, the watch's own speech input, opened
  * by itself (nothing to tap); [fallback] (the keyboard)
@@ -777,6 +813,8 @@ fun RowChip(
     swatch: CuffScheme? = null,
     /** A long press, when the row has one. */
     onLong: (() -> Unit)? = null,
+    /** How many lines [secondary] may take before it is cut: one, unless every word of it must show. */
+    secondaryLines: Int = 1,
     onClick: () -> Unit,
 ) {
     // A chip has no long press of its own: time the press, and let the tap that ends it pass.
@@ -805,7 +843,7 @@ fun RowChip(
     }
     Chip(
         label = { Text(label, maxLines = 2, overflow = TextOverflow.Ellipsis) },
-        secondaryLabel = secondary?.let { { Text(it, maxLines = 1, overflow = TextOverflow.Ellipsis) } },
+        secondaryLabel = secondary?.let { { Text(it, maxLines = secondaryLines, overflow = TextOverflow.Ellipsis) } },
         onClick = { if (held) held = false else onClick() },
         interactionSource = source,
         enabled = enabled,
@@ -988,7 +1026,7 @@ fun describe(item: Item): String {
     val parts = mutableListOf<String>()
     if (item.threads > 0) parts += count(item.threads, "thread", "threads")
     if (item.helpers > 0) parts += count(item.helpers, "helper", "helpers")
-    parts += if (item.paused.isNotEmpty()) "Paused" else if (item.asking) "Needs your answer" else if (item.busy) "Working…" else ago(item.updated)
+    parts += if (item.paused.isNotEmpty()) "Paused" else if (item.permission) PermissionPrompts.WAITING else if (item.asking) "Needs your answer" else if (item.busy) "Working…" else ago(item.updated)
     return parts.joinToString(" · ")
 }
 
@@ -996,7 +1034,7 @@ fun describe(p: ClaudeProject): String {
     val parts = mutableListOf<String>()
     if (p.otherAccount) parts += "Other account" else if (p.account.isNotEmpty()) parts += p.account
     parts += count(p.threads, "thread", "threads")
-    parts += if (p.paused.isNotEmpty()) "paused" else if (p.asking) "needs you" else if (p.busy) "working" else ago(p.updated)
+    parts += if (p.paused.isNotEmpty()) "paused" else if (p.permission) PermissionPrompts.WAITING.lowercase() else if (p.asking) "needs you" else if (p.busy) "working" else ago(p.updated)
     return parts.joinToString(" · ")
 }
 
@@ -1447,6 +1485,17 @@ fun DisplayScreen(settings: Settings, api: Api, go: (Screen) -> Unit) {
                 })
             }
         }
+        item {
+            // How long conversation mode keeps the screen lit after a touch, the crown, a reply starting to be read or the
+            // microphone opening (reading, waiting and dictating alike); the system timeout to start with.
+            val timeout = settings.screenTimeout
+            RowChip("Screen timeout", if (timeout > 0) "Lit for ${screenTimeoutLabel(timeout)}" else "System default") {
+                go(Screen.Choice("Screen timeout", SCREEN_TIMEOUTS.map { screenTimeoutLabel(it) to "" }, SCREEN_TIMEOUTS.indexOf(timeout)) { i ->
+                    settings.screenTimeout = SCREEN_TIMEOUTS[i]
+                    null
+                })
+            }
+        }
         item { Header("Notifications") }
         item {
             // A notification when Claude has answered and the chat is no longer open; the phone does the waiting.
@@ -1457,6 +1506,8 @@ fun DisplayScreen(settings: Settings, api: Api, go: (Screen) -> Unit) {
                     permission = { i -> if (i == 0 && android.os.Build.VERSION.SDK_INT >= 33) android.Manifest.permission.POST_NOTIFICATIONS else null },
                 ) { i ->
                     settings.notify = i == 0
+                    // (Notifications may just have been allowed: conversation mode's notice goes up now if something needs it.)
+                    Waiting.update(context)
                     Background.launch { runCatching { api.syncPoll() } }
                     null
                 })
@@ -1841,6 +1892,7 @@ fun ProjectScreen(api: Api, project: Screen.Project, go: (Screen) -> Unit) {
             } catch (e: Exception) {
                 error = "Not sent: ${e.message ?: "can't reach the bridge"}"
                 pending = null
+                Waiting.notSent(context) // no reply is coming: no wait for one (it held for 15 minutes)
             }
             sending = false
         }
@@ -1873,6 +1925,8 @@ fun ProjectScreen(api: Api, project: Screen.Project, go: (Screen) -> Unit) {
     var readOpened by remember { mutableStateOf(project.readFrom == 0L || "${project.id}:${project.readFrom}" in readFromUsed) }
     val noticeRead = { readOpened = true; readFromUsed.add("${project.id}:${project.readFrom}") }
     val hear = rememberVoiceInput(send, fallback = message) { listening = false }
+    // Long-press Reply switches conversation mode (asking for notifications as it turns on: see NoticePermission).
+    val switchConversation = rememberConversationSwitch(settings, speaker) { voiceTurn = false; speaker.stop() }
     val listen = { auto: Boolean -> listening = true; hear(auto) }
     // What was cut off by leaving counts as unread again, so it is read from there on coming back.
     LaunchedEffect(Showing.resumed) {
@@ -2125,11 +2179,7 @@ fun ProjectScreen(api: Api, project: Screen.Project, go: (Screen) -> Unit) {
             edge.reply.value = EdgeAction(
                 label, can,
                 onClick = { voiceTurn = false; unprompted = false; speaker.stop(); if (Voice.on) listen(false) else message() },
-                onLong = {
-                    Voice.on = !Voice.on
-                    settings.speak = Voice.on
-                    if (Voice.on) speaker.say("Conversation mode on") else { voiceTurn = false; speaker.stop() }
-                },
+                onLong = switchConversation,
                 voice = if (otherAccount) null else Voice.on,
             )
         }
@@ -2169,7 +2219,7 @@ fun ChatEntry(entry: FeedEntry, onLong: (() -> Unit)? = null, open: (() -> Unit)
 fun threadLine(t: Item): String {
     if (t.paused.isNotEmpty()) return t.paused
     val about = t.status.ifEmpty { if (t.helpers > 0) count(t.helpers, "helper", "helpers") else "" }
-    return listOf(if (t.asking) "Needs your answer" else if (t.busy) "Working…" else ago(t.updated), about).filter { it.isNotEmpty() }.joinToString(" · ")
+    return listOf(if (t.permission) PermissionPrompts.WAITING else if (t.asking) "Needs your answer" else if (t.busy) "Working…" else ago(t.updated), about).filter { it.isNotEmpty() }.joinToString(" · ")
 }
 
 /**
@@ -2444,6 +2494,11 @@ fun ChatScreen(api: Api, chat: Screen.Chat, go: (Screen) -> Unit) {
     var asked by remember { mutableStateOf<PendingQuestion?>(null) }
     var answeredTool by remember { mutableStateOf("") }
     var answering by remember { mutableStateOf(false) }
+    // The permission prompt it is blocked on (null: none, or an older bridge), the answer given to it from here
+    // (with the prompt's id, until the chat shows it gone), and whether that answer is on its way.
+    var permission by remember { mutableStateOf(kept?.permission) }
+    var permitted by remember { mutableStateOf<Pair<String, PermissionPrompts.Answer>?>(null) }
+    var permitting by remember { mutableStateOf(false) }
     var model by remember { mutableStateOf("") }
     var sending by remember { mutableStateOf(false) }
     var waiting by remember { mutableStateOf(false) }
@@ -2617,6 +2672,7 @@ fun ChatScreen(api: Api, chat: Screen.Chat, go: (Screen) -> Unit) {
                 busy = thread.busy
                 ask = thread.ask
                 asked = thread.pending
+                permission = thread.permission
                 model = thread.model
                 ringRef.context.intValue = thread.context
                 if (cloudId.isEmpty() && thread.cloud.isNotEmpty()) cloudId = thread.cloud
@@ -2713,6 +2769,7 @@ fun ChatScreen(api: Api, chat: Screen.Chat, go: (Screen) -> Unit) {
                 error = "Not sent: ${e.message ?: "can't reach the bridge"}"
                 sending = false
                 pending = null
+                Waiting.notSent(context) // no reply is coming (dimmed, the effect on `expecting` waits for a redraw)
             }
         }
     }
@@ -2721,6 +2778,8 @@ fun ChatScreen(api: Api, chat: Screen.Chat, go: (Screen) -> Unit) {
     // Conversation mode: read the finished reply, then open the input for your answer. The screen stays
     // awake only while a reply is awaited or being read.
     val hear = rememberVoiceInput(say, fallback = reply) { listening = false }
+    // Long-press Reply switches conversation mode (asking for notifications as it turns on: see NoticePermission).
+    val switchConversation = rememberConversationSwitch(settings, speaker) { voiceTurn = false; speaker.stop() }
     val listen = { auto: Boolean -> listening = true; hear(auto) }
 
     // Answering the question dialog it waits on by tapping (see AnswerQuestions): the draft lives as long as
@@ -2746,11 +2805,39 @@ fun ChatScreen(api: Api, chat: Screen.Chat, go: (Screen) -> Unit) {
                 throw e
             } catch (e: Exception) {
                 error = e.message ?: "Can't reach the bridge"
+                Waiting.notSent(context) // the answer didn't go: nothing else would end the wait begun for it
             }
             answering = false
         }
     }
     val answerGoOn: () -> Unit = { draft?.let { d -> if (d.last) submitAnswer() else d.step += 1 } }
+    // Answering the permission prompt it is blocked on, from here (see PermissionPrompts): the same answer as the
+    // notification's, which comes off the watch at once (the bridge says so too, however it was answered).
+    val answerPermission: (PermissionPrompt, PermissionPrompts.Answer) -> Unit = answer@{ p, a ->
+        if (permitting) return@answer
+        permitting = true
+        permitted = p.id to a
+        error = null
+        PermissionNotice.clear(context, p.id)
+        // What Claude does next is read aloud and told of like the reply to a message.
+        if (Voice.on) beginVoiceTurn("")
+        scope.launch {
+            try {
+                api.answerPermission(p.id, a.allow, a.option)
+                session?.let { api.notifyWhenDone(chat.project, it, chat.title) }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                // Answered at the computer (or it stopped waiting) first: nothing to answer here any more.
+                error = if (PermissionPrompts.over(e.message)) PermissionPrompts.ANSWERED_ELSEWHERE else "Not sent: ${e.message ?: "can't reach the bridge"}"
+                permitted = null
+            }
+            permitting = false
+        }
+    }
+    // The prompt as this chat shows it (not in a helper's chat), and the answer given to it from here, if any.
+    val prompt = permission?.takeIf { !readOnly }
+    val promptAnswer = permitted?.takeIf { it.first == prompt?.id }?.second
     // "Other": said (the same voice entry as Reply, with its voice match) or typed; for a single question it is the answer.
     val useOther: (String) -> Unit = { text ->
         draft?.let { d ->
@@ -2841,7 +2928,8 @@ fun ChatScreen(api: Api, chat: Screen.Chat, go: (Screen) -> Unit) {
     // DoneListener) instead of notifying.
     val expecting = busy || waiting || sending
     DisposableEffect(Unit) { onDispose { if (Showing.awaitingVoice) Waiting.stop(context) } }
-    LaunchedEffect(expecting) {
+    // (Conversation mode too: turned on while Claude works, the reply is awaited from then on.)
+    LaunchedEffect(expecting, Voice.on) {
         if (expecting && Voice.on && !Showing.awaitingVoice) Waiting.start(context, chat.title)
         else if (!expecting && Showing.awaitingVoice) {
             // The turn is over as far as this chat can see. The phone's word that it ended (which
@@ -2878,6 +2966,9 @@ fun ChatScreen(api: Api, chat: Screen.Chat, go: (Screen) -> Unit) {
                     listening -> "Listening"
                     speaker.speaking -> if (speaker.paused) "Paused" else "Reading"
                     sending -> "Sending"
+                    // Blocked on a permission prompt not yet answered from here. (Read from the state itself: this
+                    // flow outlives the redraw that made `prompt`.)
+                    !readOnly && permission != null && permitted?.first != permission?.id -> PermissionPrompts.WAITING
                     // A question that waits comes first, as in the chat itself (the turn is still "busy" on it),
                     // unless its answer is on the way.
                     ask.isNotEmpty() && !(asked != null && asked?.tool == answeredTool) -> "Needs your answer"
@@ -2887,8 +2978,9 @@ fun ChatScreen(api: Api, chat: Screen.Chat, go: (Screen) -> Unit) {
                     loading -> "Loading"
                     else -> "Your turn"
                 }
-                // (Only a waiting question is drawn dimmed, not a reply's words.)
-                val said = if (status == "Needs your answer") Dimmed.question(ask) else ""
+                // (Only a waiting question or prompt is drawn dimmed, not a reply's words.)
+                val said = if (status == "Needs your answer") Dimmed.question(ask)
+                    else if (status == PermissionPrompts.WAITING) permission?.let { Dimmed.question(PermissionPrompts.summary(it)) }.orEmpty() else ""
                 Triple(Renamed.names[session.orEmpty()] ?: chat.title, status, said)
             }
         }.collect { Dimmed.show(dimmedBy, it?.first.orEmpty(), it?.let { t -> t.second to t.third }) { dimReply() } }
@@ -2908,6 +3000,8 @@ fun ChatScreen(api: Api, chat: Screen.Chat, go: (Screen) -> Unit) {
     }
     // The next question of a dialog being answered by tapping comes in under the last message: bring it to the top.
     LaunchedEffect(answerStep) { if (answerStep > 0 && placed) listState.animateScrollToItem(last) }
+    // A permission prompt that comes in while the chat is open is brought into view under the last message.
+    LaunchedEffect(prompt?.id) { if (prompt != null && placed) listState.animateScrollToItem(last) }
 
     // The pages beside the chat: its tasks and jobs as last fetched (not for a helper's chat, nor before
     // there is a session), then the updates of the other chats; and which page is showing.
@@ -3016,11 +3110,16 @@ fun ChatScreen(api: Api, chat: Screen.Chat, go: (Screen) -> Unit) {
                             onBack = { if (tapping.step > 0) tapping.step -= 1 },
                         )
                     }
+                    // Blocked on a permission prompt: what it asks, and its answers as buttons (until one is given here).
+                    if (prompt != null && promptAnswer == null) permissionPrompt(prompt, permitting) { a -> answerPermission(prompt, a) }
                     item {
                         when {
                             readOnly -> Note(if (busy) "Helper is working…" else "Helper agent · read only")
                             sending -> Note("Sending…")
                             waiting && !busy -> Note("Sent · waiting for the thread…")
+                            // The prompt's answer is on its way (or in): Claude carries on in a moment.
+                            promptAnswer != null -> Note(PermissionPrompts.sent(promptAnswer, permitting))
+                            prompt != null -> Spacer(Modifier.height(8.dp))
                             // The answer is on its way (or in): Claude carries on in a moment.
                             ask.isNotEmpty() && asked != null && asked?.tool == answeredTool -> Note(if (answering) "Sending…" else "Answer sent")
                             tapping != null -> Spacer(Modifier.height(8.dp))
@@ -3078,11 +3177,7 @@ fun ChatScreen(api: Api, chat: Screen.Chat, go: (Screen) -> Unit) {
                             // In conversation mode Reply opens the microphone straight away.
                             onClick = { voiceTurn = false; unprompted = false; watching = false; follow = false; speaker.stop(); if (Voice.on) listen(false) else reply() },
                             // Long-press switches conversation mode, and says so.
-                            onLong = {
-                                Voice.on = !Voice.on
-                                settings.speak = Voice.on
-                                if (Voice.on) speaker.say("Conversation mode on") else { voiceTurn = false; speaker.stop() }
-                            },
+                            onLong = switchConversation,
                             voice = Voice.on,
                         )
                     }

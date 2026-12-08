@@ -18,7 +18,8 @@ import android.view.KeyEvent
  * The last [history] messages read are kept for Previous.
  */
 class Playlist(private val history: Int = 10) {
-    class Entry(val text: String, val marks: List<String>)
+    /** [reply]: Claude's writing, not a line the app says, such as "Conversation mode on". */
+    class Entry(val text: String, val marks: List<String>, val reply: Boolean = true)
 
     private val entries = ArrayList<Entry>()
 
@@ -43,8 +44,8 @@ class Playlist(private val history: Int = 10) {
     /** What to read now: null when paused or when everything has been read. */
     val toRead: Entry? get() = if (paused) null else current
 
-    fun add(text: String, marks: List<String> = emptyList()) {
-        entries.add(Entry(text, marks))
+    fun add(text: String, marks: List<String> = emptyList(), reply: Boolean = true) {
+        entries.add(Entry(text, marks, reply))
         trim()
     }
 
@@ -114,6 +115,9 @@ class Playlist(private val history: Int = 10) {
         paused = false
         return left
     }
+
+    /** Claude's writing is being read or is still to be (not only lines the app says). */
+    fun replyLeft(): Boolean = entries.drop(at).any { it.reply }
 
     /** The texts not yet read to their end. */
     fun unread(): List<String> = entries.drop(at).map { it.text }

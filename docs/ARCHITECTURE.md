@@ -12,6 +12,7 @@ What talks to what, and the speech models that run on your computer. Setup is in
 - [Permission prompts](#permission-prompts)
 - [Dictation](#dictation)
 - [Reading replies aloud](#reading-replies-aloud)
+- [The always-on notices](#the-always-on-notices)
 - [The models](#the-models)
 - [Files the speech parts keep](#files-the-speech-parts-keep)
 - [Internal names](#internal-names)
@@ -194,9 +195,14 @@ computer is about to ask for permission. It posts the request to the bridge
 the phone passes it to the watch (`/cuff-code/permission`), and the watch shows a notification
 with **Allow** and **Deny**. The answer goes back through the phone to the bridge
 (`/api/permission/answer`) and to the hook, which tells the session. The prompt also shows on the
-computer; the first answer wins, and the bridge takes the watch's notification down if the
-computer answered. With no answer in time, or no bridge, the hook says nothing and the session
-asks at the computer as usual. Details and settings:
+computer, and in its chat on the watch: the bridge sends the prompt a session is blocked on with
+the chat's messages (`GET /api/messages`, `permission`) and marks the chat `permission` in the home
+list, so the watch shows the prompt and its answers in the chat and *Waiting for permission* in the
+lists. An answer there goes to the same `/api/permission/answer` (it can also pick one of the
+"don't ask again" choices the prompt offers, which the hook hands back to Claude Code). The first answer
+wins, and however the prompt ends the bridge has the watch take its notification down. With no
+answer in time, or no bridge, the hook says nothing and the session asks at the computer as usual.
+Details and settings:
 [BRIDGE.md](BRIDGE.md#permission-prompts); on the watch:
 [GUIDE.md](GUIDE.md#permission-requests).
 
@@ -287,7 +293,72 @@ reading's length once the bridge has sent all of it, else by the voice's usual s
 progress for the watch's voice) is taken back to the start of its sentence, and resuming asks for the text from
 there, a new reading like any other. The bridge needs nothing for this. Reading aloud is also a platform
 `MediaSession` (`ReadAloudSession`): a headset's or earbuds' media keys and the system's media controls reach
-it, active while a message is read or paused and for a minute after.
+it, active while a message is read or paused and for a minute after. It posts no notification of its own,
+so it never competes with the ongoing notice below; the watch's media controls show it by themselves.
+
+## The always-on notices
+
+Two notices stay up while they are needed, and only then. Each says what it is there for, and goes the
+moment that ends.
+
+**On the watch: conversation mode's ongoing activity** (the small status icon; `Waiting.kt`, decided in
+`Ongoing.kt`, tested in `OngoingTest` and `WaitingTest`). With the screen dimmed, the watch keeps an app
+that has an ongoing activity in front, instead of sending it back to the watch face after a while. Going
+back would stop what conversation mode is doing: leaving the chat pauses a reading, and the dictation
+screen stops recording when it is stopped. It shows only in conversation mode, and is worked out afresh
+from the app's state each time that changes:
+
+| State | Shown | Why (what breaks without it) | Says |
+| --- | --- | --- | --- |
+| The microphone is open on the dictation screen | Yes | The screen dims while you speak; sent back to the watch face, the dictation screen is stopped and recording ends mid-answer. | *Listening for you* |
+| The dictation screen is up, the microphone not open yet | Yes | As above: it opens at once, or once its permission is answered. | *Opening the microphone* |
+| The microphone has closed, the computer is writing down the last words | Yes | The finished text is sent from this screen; stopped, it would wait until you came back. | *Writing down what you said* |
+| The text is on the dictation screen, waiting for a touch to send | Yes | The text you said is only on that screen. Whether it is needed here is not yet checked on a watch. | *Your message is ready to send* |
+| The dictation stopped on an error | No | Nothing is recorded or kept: going back to the watch face loses nothing. | |
+| A reply is being read aloud (or a chat, from a message you long-pressed) | Yes | Leaving the chat pauses the reading: it would be cut off as the watch went back. | *Reading the reply* |
+| You paused the reading of a reply (the playback controls, or a headset's key) | Yes | Resuming reads on from the sentence it paused in, in the chat; it would be lost if the watch went back meanwhile. A pause left for ten minutes ends the reading, and the notice with it. | *Reading paused* |
+| The app reads out a short line, such as *Conversation mode on* | No | It is over in a moment and is not a reply; nothing is lost if the watch goes back meanwhile. (Where the computer voice is still loading, the reader can wait minutes on it: shown, it said *Reading the reply* all that while.) | |
+| The reading paused less than 30 seconds ago (more of the reply may come) | Yes | The next part of the reply is read in the chat; it would not be if the app had gone back between parts. | *Waiting for more of the reply* |
+| A reply to what you said is awaited (or Claude is working when conversation mode is turned on) | Yes | The chat must still be in front, dimmed, when the reply comes, to read it there with the screen left dim (`DoneListener`); otherwise only a full-screen notification can bring it back, which Android 14 and later may refuse. | *Waiting for the reply* |
+| A reply is awaited and you left the app (watch face, another app) | Only if the phone will say when the reply has come (reply notifications on, through the phone) | Nothing needs the app in front then; the notice is a way back to the chat (tap the icon). Without the phone's word nothing would ever end the wait, so it is not shown. | *Waiting for the reply* |
+| Left the app, nothing awaited | No | Reading stops and the microphone closes on leaving anyway. | |
+| The screen awake, nothing of the above | No | The app is already in front. | |
+| Conversation mode off | No | Nothing is read aloud or dictated with the screen dim. | |
+| Notifications not allowed (Android 13 and later) | Never posted | Android drops it. Turning conversation mode on asks for them (below). | |
+
+What comes first when more than one holds: the dictation screen, then a reading, then a paused reading,
+then the wait, then the pause after a reading. Leaving the app is noticed as one of its screens stops with the screen on and
+none of the others is up (going from the chat to the dictation screen and back is not leaving: the new
+screen is up before the old one stops). It is acted on at once: moments after nothing of the app shows,
+Wear OS freezes its process, and a look put off until later never happens. A chat blocked
+on a permission prompt (*Waiting for permission* in the chat and the lists) still counts as Claude working
+here, so the notice says *Waiting for the reply*; a separate line for it would go in `Ongoing.of`.
+
+The notice is a notification, so on Android 13 and later it needs the notifications permission, which the
+app otherwise asks for only when reply notifications are switched on. Turning conversation mode on (a long
+press on Reply) asks for it when it is missing (`NoticePermission.kt`, tested in `NoticePermissionTest`): the
+first time, and again on a later turning-on while Android would still show the question (after one
+refusal); not at all once Android stops showing it, and never at app start or for conversation mode left
+on from before. Conversation mode turns on whatever the answer. Granted, the notice goes up at once for
+whatever needs it; refused, the watch says *Without notifications, the watch may leave the chat when the
+screen dims.*
+
+It used to say *Listening* when the microphone was closed: the dictation screen set it whenever it came
+to the front, whatever it showed (the text to check, an error), and it stayed for half a minute after
+the screen closed. Its "reading" flag made a later *Reading the reply* stay instead of *Waiting for the
+reply* and the other way round. A wait also stayed up for good when the message or a tapped answer
+didn't go, or when conversation mode was turned off: these now end it.
+
+**On the phone: the foreground notice** (`VoiceKeepAlive.kt`, tested in `VoiceKeepAliveTest`). In the
+background Android freezes the phone app seconds after it last did something; a foreground service
+isn't frozen. It is silent and of the lowest importance, in the *Voice messages* channel.
+
+| State | Shown | Why (what breaks without it) | Says |
+| --- | --- | --- | --- |
+| A voice message is being relayed from the watch to the computer | Yes | Frozen partway, the message is cut off mid-sentence. Whether notification access alone would keep the relay going is not yet checked on a phone, so it shows with it too. | *Relaying a voice message from the watch* |
+| The watch app is in front and the phone has no notification access | Yes | The request held open to the bridge for the watch's screen (`SyncLink.kt`) freezes, and the watch's screen stops updating. | *Keeping the watch's screen up to date* |
+| The watch app is in front, notification access granted | No | The notification listener keeps the app running. | |
+| Neither | No | | |
 
 ## The models
 
@@ -302,7 +373,7 @@ from, its licence, its restrictions and the credit lines its authors ask for are
 | **Whisper distil-small.en** ([faster-whisper](https://github.com/SYSTRAN/faster-whisper), CTranslate2) | Dictation: speech to words | NVIDIA graphics card (about 0.5 GB of its memory, ~0.15 s a pass); the CPU without one | Hugging Face, `Systran/faster-distil-whisper-small.en` | Hugging Face cache (`%USERPROFILE%\.cache\huggingface`), on first start |
 | **Silero VAD** | Dictation: finds where speech is | CPU | Bundled with faster-whisper | Nothing to download |
 | **punct_cap_seg_en** ([punctuators](https://github.com/1-800-BAD-CODE/punctuators), ONNX) | Dictation: punctuation and capitals for the live and final text | CPU, ~45 ms | Hugging Face, `1-800-BAD-CODE/punct_cap_seg_en` | Hugging Face cache, on first start |
-| **CAM++** (WeSpeaker, VoxCeleb, ONNX through [sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx)) | Voice match: a voiceprint of your voice, and a score for each half second | CPU, ~25 ms | sherpa-onnx's speaker-recognition release, ~29 MB | `bridge\stt\models\` (a release install: `%LOCALAPPDATA%\cuff-code\stt\models\`), the first time voice match is used |
+| **CAM++** (WeSpeaker, VoxCeleb, ONNX through [sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx)) | Voice match: a voiceprint of your voice, and a score for each half second | CPU, ~25 ms | Hugging Face, `csukuangfj/speaker-embedding-models` (sherpa-onnx's export), ~29 MB | `bridge\stt\models\` (a release install: `%LOCALAPPDATA%\cuff-code\stt\models\`), the first time voice match is used |
 | **Tontaube V1.1** ([Tontaube](https://github.com/craitech/tontaube)) | Reading replies aloud: the *Natural* model, every voice and speaking style | NVIDIA graphics card, about 6 GB free; or the CPU (*Natural (CPU)*, `LITE_DEVICE=cpu`, about real time) | Tontaube's release | Inside the `tontaube` WSL distro, on first start |
 | **Tontaube Flash** | Reading replies aloud: the *Flash* model, one voice; also stands in when the graphics card is busy | CPU | Tontaube's release | Inside the `tontaube` WSL distro |
 

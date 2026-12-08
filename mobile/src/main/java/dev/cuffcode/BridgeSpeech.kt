@@ -33,13 +33,14 @@ object BridgeSpeech {
 
     /**
      * Streams [audio] (from the watch, until it ends) to the bridge and each answer line to [line].
-     * Returns when the bridge has sent its last line.
+     * Returns when the bridge has sent its last line. [sample]: the watch said this is a voice sample for
+     * Voice match (true) or a message (false); null when it didn't say (an older watch).
      */
-    fun stream(context: Context, url: String, token: String, pause: Double, audio: InputStream, line: (String) -> Unit) {
+    fun stream(context: Context, url: String, token: String, pause: Double, audio: InputStream, sample: Boolean? = null, line: (String) -> Unit) {
         // https only, held to the bridge's pinned key before the token goes over it; plain http is refused unopened.
         if (!BridgeTls.isHttps(url)) throw BridgeTls.NotPaired("The bridge is reached over https only: pair the watch again")
         val pin = Bridge.pinFor(context, url) ?: throw BridgeTls.NotPaired("That is not the bridge this phone relays to")
-        val u = URL("$url/api/transcribe?pause=$pause")
+        val u = URL(path(url, pause, sample))
         val port = if (u.port > 0) u.port else 443
         val raw = Socket().apply { tcpNoDelay = true; connect(InetSocketAddress(u.host, port), 5000) }
         val sock = try { BridgeTls.secureSocket(raw, u.host, port, pin) } catch (e: Exception) { raw.close(); throw e }
@@ -81,6 +82,13 @@ object BridgeSpeech {
     }
 
     private const val SILENT_MAX_MS = 7 * 60_000
+
+    /** Whether the watch's first line ([where]) says the audio is a voice sample (true) or a message (false); null: it didn't say. */
+    internal fun sampleOf(where: JSONObject): Boolean? = if (where.has("sample")) where.optBoolean("sample") else null
+
+    /** The upload's address: the pause, and whether it is a voice sample ("sample=1") or a message ("sample=0") when the watch said. */
+    internal fun path(url: String, pause: Double, sample: Boolean?): String =
+        "$url/api/transcribe?pause=$pause" + when (sample) { true -> "&sample=1"; false -> "&sample=0"; null -> "" }
 
     private fun chunk(out: OutputStream, buf: ByteArray, n: Int) {
         out.write("${Integer.toHexString(n)}\r\n".toByteArray())

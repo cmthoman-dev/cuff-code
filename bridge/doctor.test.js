@@ -367,6 +367,20 @@ test('the speaker model is compared with the SHA-256 in models.json', async () =
   assert.strictEqual(small['speaker-model'].status, 'FAIL');
 });
 
+test('a speaker model download the speech server refused is a FAIL, with its reason and what to do', async () => {
+  const file = path.join(ROOT, 'bridge', 'stt', 'models', 'wespeaker_en_voxceleb_CAM++.onnx');
+  const note = JSON.stringify({ time: '2026-01-02T03:04:05', reason: 'the speaker model download was refused and not used: it gave 14 bytes with SHA-256 ' + 'a'.repeat(64) });
+  const r = await run({ ports: bridgeUp, files: { [file + '.refused.json']: note } });
+  assert.strictEqual(r['speaker-model'].status, 'FAIL');
+  assert.match(r['speaker-model'].text, /speaker model missing: Voice match cannot record a voice sample\. The last try \(2026-01-02T03:04:05\) was refused: the speaker model download was refused and not used: it gave 14 bytes/);
+  assert.ok(r['speaker-model'].fix.includes(PINS.speaker.sha256) && r['speaker-model'].fix.includes(file), r['speaker-model'].fix);
+  // The expected file in place: OK, whatever an old note says.
+  const fixed = await run({ ports: bridgeUp, files: { [file]: { size: PINS.speaker.size, sha: PINS.speaker.sha256 }, [file + '.refused.json']: note } });
+  assert.strictEqual(fixed['speaker-model'].status, 'OK');
+  // Never refused, not there: not an error (Voice match not set up yet).
+  assert.strictEqual((await run({ ports: bridgeUp }))['speaker-model'].status, 'OK');
+});
+
 test('main: the exit code is 1 on a FAIL, 0 with only warnings', async () => {
   const lines = [];
   assert.strictEqual(await doctor.main([], machine({ ports: {} }), (s) => lines.push(s)), 1);
@@ -391,6 +405,10 @@ test('models.json: full commits, SHA-256 for every file, speaker checksum equals
   const server = fs.readFileSync(path.join(__dirname, 'stt', 'server.py'), 'utf8');
   assert.strictEqual(/SPK_SHA256 = "([0-9a-f]{64})"/.exec(server)[1], PINS.speaker.sha256);
   assert.ok(server.includes(PINS.speaker.file.split('/').pop()));
+  // The speaker model comes from a Hugging Face commit too, never a branch or a release asset (which can be replaced).
+  assert.match(PINS.speaker.revision, /^[0-9a-f]{40}$/);
+  assert.match(PINS.speaker.repo, /^[^/]+\/[^/]+$/);
+  assert.ok(!/releases\/download/.test(server), 'server.py downloads nothing from a release asset');
   for (const m of PINS.huggingface) {
     assert.match(m.revision, /^[0-9a-f]{40}$/, m.name);
     for (const f of m.files) { assert.match(f.sha256, /^[0-9a-f]{64}$/); assert.ok(f.size > 0); }

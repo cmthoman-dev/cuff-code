@@ -230,6 +230,15 @@ class Reader(private val api: Api, private val local: Speaker, private val app: 
     /** Paused by you: the place is kept, and resuming reads on from the sentence it stopped in. */
     val paused: Boolean get() = held
 
+    /**
+     * Claude's writing is being read, or is waiting its turn to be: not only a line the app says, such as
+     * "Conversation mode on" (see [Waiting]). Not while paused: then [pausedReply].
+     */
+    val readingReply: Boolean get() = speaking && synchronized(lock) { !list.paused && list.replyLeft() }
+
+    /** A reading of Claude's writing is paused (see [Waiting]: the notice says so and keeps the app in front). */
+    val pausedReply: Boolean get() = synchronized(lock) { list.paused && list.current?.reply == true }
+
     init {
         scope.launch {
             while (true) {
@@ -291,16 +300,21 @@ class Reader(private val api: Api, private val local: Speaker, private val app: 
         }
     }
 
-    /** [marks]: what the caller counted as read for this text, given back by [pause] if it wasn't read through. */
-    fun say(text: String, marks: List<String> = emptyList()) {
+    /**
+     * [marks]: what the caller counted as read for this text, given back by [pause] if it wasn't read through.
+     * [reply]: what Claude wrote (a reply, or a chat read from a message on), not a line the app says, such as
+     * "Conversation mode on".
+     */
+    fun say(text: String, marks: List<String> = emptyList(), reply: Boolean = true) {
         if (text.isBlank()) return
-        // Keeps the app in front while this is read, dimmed (see Waiting).
-        if (Voice.on) Waiting.reading(app)
         synchronized(lock) {
-            list.add(text, marks)
+            list.add(text, marks, reply)
             changed()
         }
         wake.trySend(Unit)
+        // Keeps the app in front while this is read, dimmed (see Waiting). (Once it counts as being read.) A line
+        // the app says, such as "Conversation mode on", is over in a moment and needs nothing kept in front for it.
+        if (Voice.on && reply) Waiting.reading(app)
     }
 
     /** The texts asked for and not yet read to their end. */
@@ -442,19 +456,18 @@ class Reader(private val api: Api, private val local: Speaker, private val app: 
      * that moves anything, the reading under way ends and the loop starts on the new place (nothing, when paused).
      */
     private fun control(change: Playlist.(Int) -> Unit) {
-        val playing = synchronized(lock) {
+        synchronized(lock) {
             val was = listOf(list.at, list.from, list.paused, list.size)
             list.change(if (list.paused) list.from else heard())
             if (listOf(list.at, list.from, list.paused, list.size) == was) return
             epoch++
             changed()
             if (list.paused) endPauseLater(epoch)
-            list.reading && !list.paused
         }
         player?.stop()
         local.stop()
-        // Reading again: kept in front, dimmed, as for any reading (see Waiting).
-        if (playing && Voice.on) Waiting.reading(app)
+        // The notice follows: reading again, or paused (see Waiting).
+        if (Voice.on) Waiting.reading(app)
         wake.trySend(Unit)
     }
 

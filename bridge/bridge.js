@@ -40,6 +40,7 @@ const tlsCert = require('./tls-cert.js');
 const pictureRules = require('./pictures.js');
 const { validEmail, noteText, noteId, cutSummary, installCrashGuard, inside } = require('./safe.js');
 const answerTools = require('./answers.js');
+const { permissionOptions } = require('./permissions.js');
 const { bridgeVersion, bridgeCandidate, isGitCheckout } = require('./version.js');
 const { speechHome, releaseRootOf } = require('./releases.js');
 
@@ -2217,6 +2218,8 @@ function sessionItem(r, idx, thread) {
     busy: isBusy(r),
     // Stopped mid-turn on a question for you.
     asking: !!asking(r.file, r.mtime),
+    // Blocked on a permission prompt (its turn is still open, so it is busy too).
+    permission: permissionWaits(r.id),
     cloud: r.cloud || '',
     // The name the thread gave itself, which the coordinator's chat uses for it.
     alt: thread ? oneLine(threadScan(r).renamed || '').slice(0, 80) : '',
@@ -2239,7 +2242,7 @@ function cliSessions(known) {
       if (known.has(s.id) || s.stat.mtimeMs < since) continue;
       const meta = sessionMeta(s.file, s.stat);
       if (meta.empty || !meta.cwd || !fs.existsSync(meta.cwd)) continue;
-      out.push({ project, id: s.id, title: meta.title, updated: Math.round(s.stat.mtimeMs), threads: 0, helpers: 0, busy: running.has(s.id) || Date.now() - s.stat.mtimeMs < 20_000, cloud: '' });
+      out.push({ project, id: s.id, title: meta.title, updated: Math.round(s.stat.mtimeMs), threads: 0, helpers: 0, busy: running.has(s.id) || Date.now() - s.stat.mtimeMs < 20_000, permission: permissionWaits(s.id), cloud: '' });
     }
   }
   return out;
@@ -2258,6 +2261,8 @@ function projectSummary(p) {
     busy: real.some(isBusy),
     // A thread stopped on a question, or the coordinator has question cards waiting on you.
     asking: p.threads.some((r) => !!asking(r.file, r.mtime)) || waitingCards(p.id).length > 0,
+    // One of its threads is blocked on a permission prompt.
+    permission: p.threads.some((r) => permissionWaits(r.id)),
     // On another claude.ai account than the CLI's: the watch can read it but not message it.
     otherAccount: !!cliOrg && !p.threads.some((r) => accountOf(r.org)),
     account: accounts.length > 1 ? ((accountOf(p.threads[0].org) || {}).name || '') : '',
@@ -2956,22 +2961,25 @@ function permissionAsk(body, req) {
   const where = body.cwd ? path.basename(String(body.cwd)).slice(0, 80) : '';
   // The chat's project, as the watch names it: the folder its transcript is in.
   const project = body.transcript_path ? path.basename(path.dirname(String(body.transcript_path))).slice(0, 200) : '';
-  const p = { id, time: Date.now(), tool: String(body.tool_name || 'Tool').slice(0, 80), summary: permissionSummary(body.tool_input), where, session: String(body.session_id || '').slice(0, 80), project };
+  // The "don't ask again" choices the prompt offers (permissions.js), offered only to a hook that can carry one
+  // back (hookVersion 3 or later): an older one would take the answer for a plain Allow.
+  const options = Number(body.hookVersion) >= 3 ? permissionOptions(body.permission_suggestions) : [];
+  const p = { id, time: Date.now(), tool: String(body.tool_name || 'Tool').slice(0, 80), summary: permissionSummary(body.tool_input), where, session: String(body.session_id || '').slice(0, 80), project, options };
   while (permissions.size >= MAX_PERMISSIONS) permissions.values().next().value.resolve('none');
   const wait = Math.min(Math.max(Number(body.wait) || 90, 10), 8 * 3600) * 1000;
   return new Promise((resolve) => {
     let timer;
-    const done = (answer) => {
+    // [suggestion]: with an allow, which of the hook's permission_suggestions goes with it (its place there).
+    const done = (answer, suggestion) => {
       if (!permissions.has(id)) return;
       permissions.delete(id);
       clearTimeout(timer);
-      resolve({ answer });
-      // Answered at the computer, or gave up: take the notification off the watch.
-      if (answer === 'none') {
-        push.items.push({ kind: 'permission', done: true, seq: ++push.seq, id, time: Date.now(), session: p.session, project: '', title: '', text: '' });
-        if (push.items.length > 40) push.items = push.items.slice(-40);
-        for (const wake of [...push.waiters]) wake();
-      }
+      resolve(Number.isInteger(suggestion) ? { answer, suggestion } : { answer });
+      // However it ended (answered at the computer, in the chat on the watch, on the notification, or it
+      // gave up): the notification comes off the watch. The chat shows it gone at its next look.
+      push.items.push({ kind: 'permission', done: true, seq: ++push.seq, id, time: Date.now(), session: p.session, project: '', title: '', text: '' });
+      if (push.items.length > 40) push.items = push.items.slice(-40);
+      for (const wake of [...push.waiters]) wake();
     };
     p.resolve = done;
     timer = setTimeout(() => done('none'), wait);
@@ -2985,15 +2993,49 @@ function permissionAsk(body, req) {
   });
 }
 
+// A prompt as the watch is shown it: the choices besides Allow and Deny without their place in the hook's list.
+const permissionView = ({ resolve, options, ...p }) => ({ ...p, options: options.map(({ label, detail }) => ({ label, detail })) });
+
 function permissionList() {
-  return { items: [...permissions.values()].map(({ resolve, ...p }) => p) };
+  return { items: [...permissions.values()].map(permissionView) };
 }
 
+// Whether a permission prompt of [session] is waiting: its chat then reads "Waiting for permission".
+function permissionWaits(session) {
+  if (!session) return false;
+  for (const p of permissions.values()) if (p.session === session) return true;
+  return false;
+}
+
+// The permission prompt [session] is blocked on, for its chat to show and answer: the oldest still waiting
+// (Claude Code asks them one after another), with how many more wait behind it; null when none. Read from
+// what the bridge holds, nothing on disk: a chat's look at it costs no time.
+function sessionPermission(session) {
+  let first = null;
+  let count = 0;
+  for (const p of permissions.values()) {
+    if (p.session !== session) continue;
+    count++;
+    if (!first) first = p;
+  }
+  if (!first) return null;
+  const { id, time, tool, summary, where, options } = permissionView(first);
+  return { id, time, tool, text: summary, where, options, more: count - 1 };
+}
+
+// `option`: with "allow": true, which of the prompt's choices besides plain Allow (its place in `options`).
 function permissionAnswer(body) {
   const p = permissions.get(String(body.id || ''));
   if (!p) throw httpError(404, 'Already answered, or it timed out');
   // Only a real true allows: "false", "no", 0 and the rest of what a truthy test lets through mean deny.
-  p.resolve(body.allow === true ? 'allow' : 'deny');
+  const allow = body.allow === true;
+  let suggestion;
+  if (allow && body.option !== undefined && body.option !== null) {
+    const o = Number.isInteger(body.option) ? p.options[body.option] : undefined;
+    if (!o) throw httpError(400, 'No such choice');
+    suggestion = o.n;
+  }
+  p.resolve(allow ? 'allow' : 'deny', suggestion);
   return { ok: true };
 }
 
@@ -4777,6 +4819,9 @@ async function route(req) {
       const pending = pendingQuestion(session, file, fs.statSync(file).mtimeMs);
       if (pending) reply.pending = pending;
     } catch {}
+    // The permission prompt it is blocked on, answered with POST /api/permission/answer; left out when none.
+    const permission = sessionPermission(session);
+    if (permission) reply.permission = permission;
     return reply;
   }
   // The chat's task list and the background jobs it started, read from its transcript
@@ -5389,6 +5434,18 @@ async function sttEnsure() {
   return false;
 }
 
+/**
+ * Whether an upload to /api/transcribe is a voice sample (for the voiceprint) rather than a message.
+ * [marker]: its `sample` query value. A watch that knows it says so on every upload: "1" is a sample, "0"
+ * a message, whatever else was asked. An older watch says nothing: then it is a sample only right after
+ * POST /api/voicematch {record} ([armed]), as before.
+ */
+function sttIsSample(marker, armed) {
+  if (marker === '1') return true;
+  if (marker === '0') return false;
+  return !!armed;
+}
+
 /** Pipes one voice message through to the speech server and its answers back, both as they come. */
 async function sttStream(req, res) {
   for (let i = 0; i < 40 && !(await sttEnsure()) && Date.now() >= stt.foreignUntil; i++) await new Promise((r) => setTimeout(r, 500));
@@ -5399,13 +5456,24 @@ async function sttStream(req, res) {
   sock.setNoDelay(true);
   // First line: the settings for this message (seconds of quiet that end a sentence, voice match), or,
   // right after the watch asked to record your voice, that this is the sample for the voiceprint.
-  const pause = Math.min(Math.max(Number(new URL(req.url, 'http://x').searchParams.get('pause')) || 2, 0.5), 10);
-  const enrolling = Date.now() < voiceMatch.enrollUntil;
+  const params = new URL(req.url, 'http://x').searchParams;
+  const pause = Math.min(Math.max(Number(params.get('pause')) || 2, 0.5), 10);
+  const enrolling = sttIsSample(params.get('sample'), Date.now() < voiceMatch.enrollUntil);
   voiceMatch.enrollUntil = 0;
   sock.write(JSON.stringify({ ...(enrolling ? { enroll: true, file: VOICEPRINT_FILE } : { pause, match: voiceMatchInfo().on, level: voiceMatch.level }), ...sttSign() }) + '\n');
   if (enrolling) {
-    // Saved: voice match goes on, as that's what the sample was recorded for.
-    sock.on('data', (d) => { if (String(d).includes('"saved"')) { try { voiceMatchSet(true); } catch {} } });
+    // A sample's answer is "saved" or an error, never words. Saved: voice match goes on, as that's what the
+    // sample was recorded for. Not saved: said once in this log, so a refused speaker model is not missed.
+    let answer = '';
+    sock.on('data', (d) => {
+      if (answer.length < 4096) answer += String(d);
+      if (String(d).includes('"saved"')) { try { voiceMatchSet(true); } catch {} }
+    });
+    sock.on('end', () => {
+      let reply = null;
+      try { reply = JSON.parse(answer.split('\n')[0]); } catch {}
+      if (reply && reply.error) console.log(`[${new Date().toISOString()}] ERROR voice match: the voice sample was not saved: ${reply.error}`);
+    });
   }
   req.pipe(sock); // ends (half-closes) the socket when the audio ends
   sock.pipe(res);
@@ -5449,7 +5517,7 @@ function voiceMatchSet(on) {
 
 /**
  * POST /api/voicematch: {on} turns it on or off; {level} sets the strictness (one of VOICE_MATCH_LEVELS); {record: true} makes the next voice message (within
- * two minutes) the sample your voiceprint is made from. The sample comes the usual way, through the
+ * two minutes) the sample your voiceprint is made from, for an upload that doesn't say what it is (see sttIsSample). The sample comes the usual way, through the
  * phone, which only carries small requests otherwise.
  */
 function voiceMatchPost(body) {

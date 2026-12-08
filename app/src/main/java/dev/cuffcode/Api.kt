@@ -95,7 +95,19 @@ data class Thread(
     val model: String = "",
     /** The question dialog it has stopped on, when the bridge sends it as something to tap (older ones don't). */
     val pending: PendingQuestion? = null,
+    /** The permission prompt it is blocked on, to answer here (see [PermissionPrompts]); null when none, or an older bridge. */
+    val permission: PermissionPrompt? = null,
 )
+
+/**
+ * A permission prompt a chat is blocked on: [id] answers it (the same one its notification answers), "Allow
+ * [tool]?" with the command or file in [text] and the folder in [where]. [options] are the choices the
+ * prompt offers besides Allow and Deny ("Always allow …"), in the order the bridge numbers them; [more] says how many
+ * more prompts of the chat wait behind this one.
+ */
+data class PermissionPrompt(val id: String, val tool: String, val text: String, val where: String, val options: List<PermissionOption>, val more: Int = 0)
+
+data class PermissionOption(val label: String, val detail: String)
 
 /**
  * The question dialog (Claude's AskUserQuestion) a session has stopped on: [tool] names the call, so an
@@ -131,10 +143,12 @@ data class Item(
     val asking: Boolean = false,
     /** Why it can't answer now (the Claude app is on another account), or empty. */
     val paused: String = "",
+    /** Blocked on a permission prompt: "Waiting for permission" rather than working (it is [busy] too). */
+    val permission: Boolean = false,
 )
 
-/** A Claude Project with threads on this computer. Its coordinator runs in the cloud. */
-data class ClaudeProject(val id: String, val name: String, val threads: Int, val updated: Long, val busy: Boolean, val otherAccount: Boolean, val asking: Boolean = false, val account: String = "", val paused: String = "")
+/** A Claude Project with threads on this computer. Its coordinator runs in the cloud. [permission]: a thread of it waits on a permission prompt. */
+data class ClaudeProject(val id: String, val name: String, val threads: Int, val updated: Long, val busy: Boolean, val otherAccount: Boolean, val asking: Boolean = false, val account: String = "", val paused: String = "", val permission: Boolean = false)
 
 /** A claude.ai account the bridge is signed in to; [weekly] as in [Home], -1 when not known. */
 data class Account(val id: String, val name: String, val weekly: Int, val email: String = "", val resets: Long = 0, val inApp: Boolean = false, val fable: Int = -1,
@@ -242,6 +256,14 @@ class Settings(context: Context) {
         get() = prefs.getInt("voiceAutoSend", 0).let { if (it in VOICE_AUTO_SENDS) it else 0 }
         set(value) = prefs.edit().putInt("voiceAutoSend", value).apply()
 
+    /**
+     * Conversation mode: seconds the app keeps the screen lit after a touch, a turn of the crown or new activity
+     * (see [ScreenKeeper]); 0, the default, leaves it to the system timeout (see [SCREEN_TIMEOUTS]).
+     */
+    var screenTimeout: Int
+        get() = prefs.getInt("screenTimeout", 0).let { if (it in SCREEN_TIMEOUTS) it else 0 }
+        set(value) = prefs.edit().putInt("screenTimeout", value).apply()
+
     /** Conversation mode: replies are read aloud. */
     var speak: Boolean
         get() = prefs.getBoolean("speak", false)
@@ -283,6 +305,11 @@ class Settings(context: Context) {
     var relayFallback: Boolean
         get() = prefs.getBoolean("relayFallback", false)
         set(value) = prefs.edit().putBoolean("relayFallback", value).apply()
+
+    /** Turning conversation mode on has asked for notifications before (see [NoticePermission]). */
+    var noticeAsked: Boolean
+        get() = prefs.getBoolean("noticeAsked", false)
+        set(value) = prefs.edit().putBoolean("noticeAsked", value).apply()
 
     /** A notification when Claude has answered a message you sent and the chat is no longer open. */
     var notify: Boolean
@@ -407,11 +434,26 @@ object Parse {
         o.getString("project"), o.getString("id"), o.getString("title"), o.getLong("updated"),
         o.optInt("threads"), o.optInt("helpers"), o.optBoolean("busy"), o.optString("cloud"),
         o.optString("alt"), o.optBoolean("resolved"), o.optString("status"), o.optBoolean("asking"), o.optString("paused"),
+        o.optBoolean("permission"),
     )
 
     private fun project(o: JSONObject) = ClaudeProject(
         o.getString("id"), o.getString("name"), o.optInt("threads"), o.optLong("updated"), o.optBoolean("busy"), o.optBoolean("otherAccount"), o.optBoolean("asking"), o.optString("account"), o.optString("paused"),
+        o.optBoolean("permission"),
     )
+
+    /** The permission prompt a chat is blocked on (null when none, or in a shape this app can't answer). */
+    fun permission(o: JSONObject?): PermissionPrompt? {
+        if (o == null) return null
+        val id = o.optString("id")
+        if (id.isEmpty()) return null
+        return PermissionPrompt(
+            id, o.optString("tool").ifEmpty { "this" }, o.optString("text"), o.optString("where"),
+            o.optJSONArray("options")?.objects().orEmpty().map { PermissionOption(it.optString("label"), it.optString("detail")) }
+                .takeWhile { it.label.isNotEmpty() },
+            o.optInt("more"),
+        )
+    }
 
     fun home(o: JSONObject): Home = readReply { homeOf(o) }
 
@@ -693,7 +735,7 @@ class Api(private val settings: Settings, private val context: Context) {
         val messages = List(a.length()) { a.getJSONObject(it) }.map {
             Message(it.getString("role") == "user", it.getString("text"), it.optString("label"), it.optLong("time"), Parse.cards(it.optJSONArray("cards")))
         }
-        Thread(messages, o.getBoolean("busy"), o.optString("error"), o.optString("cloud"), o.optInt("context", -1), o.optString("ask"), o.optString("model"), Parse.pending(o.optJSONObject("pending")))
+        Thread(messages, o.getBoolean("busy"), o.optString("error"), o.optString("cloud"), o.optInt("context", -1), o.optString("ask"), o.optString("model"), Parse.pending(o.optJSONObject("pending")), Parse.permission(o.optJSONObject("permission")))
     }
 
     /** A chat's task list and the background jobs it started (the chat's second page). */
@@ -860,8 +902,15 @@ class Api(private val settings: Settings, private val context: Context) {
     /** Asks the project's coordinator to start a Watch relay thread; returns when it was asked. */
     suspend fun relaySetup(project: String): Long = request("/api/relay/setup", JSONObject().put("project", project)).optLong("at")
 
-    /** Answers a permission prompt a session on the computer is waiting on (see [PermissionNotice]). */
-    suspend fun answerPermission(id: String, allow: Boolean) { request("/api/permission/answer", JSONObject().put("id", id).put("allow", allow)) }
+    /**
+     * Answers a permission prompt a session on the computer is waiting on (from its notification, [PermissionNotice],
+     * or its chat). [option]: with [allow], which of the choices the prompt offers besides plain Allow ([PermissionPrompt.options]).
+     */
+    suspend fun answerPermission(id: String, allow: Boolean, option: Int? = null) {
+        val body = JSONObject().put("id", id).put("allow", allow)
+        if (allow && option != null) body.put("option", option)
+        request("/api/permission/answer", body)
+    }
 
     suspend fun relayFallback(on: Boolean) { request("/api/settings", JSONObject().put("relayFallback", on)) }
 

@@ -39,7 +39,12 @@ object Showing {
             if (Voice.busy()) spokeAt = System.currentTimeMillis()
             return System.currentTimeMillis() - spokeAt < READ_GAP_MS
         }
-        set(on) { if (speaking && !on) spokeAt = System.currentTimeMillis(); speaking = on }
+        set(on) {
+            if (speaking && !on) spokeAt = System.currentTimeMillis()
+            // A reply starting to be read is new activity: the Screen timeout's count starts again.
+            if (on && !speaking) ScreenKeeper.activity()
+            speaking = on
+        }
     @Volatile private var speaking = false
     @Volatile private var spokeAt = 0L
     private const val READ_GAP_MS = 30_000L

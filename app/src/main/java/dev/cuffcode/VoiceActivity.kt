@@ -81,7 +81,7 @@ import kotlin.math.sqrt
  */
 class VoiceActivity : ComponentActivity() {
 
-    private enum class Stage { CHECKING, LISTENING, WORKING, REVIEW, FAILED }
+    internal enum class Stage { CHECKING, LISTENING, WORKING, REVIEW, FAILED }
 
     private fun buzz() {
         runCatching {
@@ -91,7 +91,13 @@ class VoiceActivity : ComponentActivity() {
         }
     }
 
-    private var stage by mutableStateOf(Stage.CHECKING)
+    private val stageState = mutableStateOf(Stage.CHECKING)
+    /** Where this screen is; each change is told to the ongoing activity in conversation mode (see [reportDictation]). */
+    private var stage: Stage
+        get() = stageState.value
+        set(now) { stageState.value = now; reportDictation() }
+    /** The microphone is open (between its start and its stop in [record]). */
+    @Volatile private var micOpen = false
     private var level by mutableFloatStateOf(0f)
     /** The last couple of seconds of loudness, newest last: the wave along the top edge. */
     private val wave = androidx.compose.runtime.mutableStateListOf<Float>().apply { repeat(WAVE_BARS) { add(0f) } }
@@ -131,6 +137,8 @@ class VoiceActivity : ComponentActivity() {
     private val autoMs by lazy { if (enrolling) 0 else Settings(this).voiceAutoSend * 1000 }
     /** Recording the sample your voiceprint is made from (Settings, Voice match), not a message. */
     private val enrolling by lazy { intent.getBooleanExtra(EXTRA_ENROLL, false) }
+    /** Voice samples started on this screen (the first is announced to the bridge by Settings, the rest by [start]). */
+    private var samples = 0
     /**
      * The quiet that sends the message by itself, counted per read of the microphone (see [SendTimer]).
      * With Voice match on, the PC says which parts were you ({"voice"}), and that decides it.
@@ -148,6 +156,8 @@ class VoiceActivity : ComponentActivity() {
      * recording and sending in ambient mode, as a plain dark text screen.
      */
     private val dim by lazy { !enrolling && intent.getBooleanExtra(EXTRA_DIM, false) }
+    /** Conversation mode: the Screen timeout setting and the wrist-roll gesture, as in the chat (see [ScreenKeeper]). Only used when [dim]. */
+    private val screen by lazy { ScreenKeeper(this) { dim } }
     /** The screen is dimmed (ambient mode). Compose state, to draw the plain dark screen. */
     private var ambient by mutableStateOf(false)
     @Volatile private var ambientNow = false
@@ -173,21 +183,24 @@ class VoiceActivity : ComponentActivity() {
 
     override fun onDestroy() {
         closeChannel()
+        if (dim) Waiting.dictation(this, Ongoing.Dictation.NONE)
         super.onDestroy()
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         if (dim) {
-            // Conversation mode keeps the screen dim all through: it neither turns the screen on nor holds it
-            // on. Ambient aware, this screen stays in front, resumed and recording, as the watch dims
-            // (and, opened while it is already dim, is told so at once).
+            // Conversation mode doesn't turn the screen on, and holds it lit only for the Screen timeout setting
+            // (none by default: the system timeout), as the chat does. Ambient aware, this screen stays in
+            // front, resumed and recording, as the watch dims (and, opened while it is already dim, is told so at once).
             lifecycle.addObserver(androidx.wear.ambient.AmbientLifecycleObserver(this, object : androidx.wear.ambient.AmbientLifecycleObserver.AmbientLifecycleCallback {
                 override fun onEnterAmbient(ambientDetails: androidx.wear.ambient.AmbientLifecycleObserver.AmbientDetails) {
                     ambientNow = true; ambient = true; Showing.ambient = true
+                    screen.ambient(true)
                 }
                 override fun onExitAmbient() {
                     ambientNow = false; ambient = false; Showing.ambient = false
+                    screen.ambient(false)
                     // Woken by a touch or the crown while listening: you want to check or fix what you
                     // said, so sending by itself pauses at once, as if Send were held. Hold Send to resume.
                     if (stage == Stage.LISTENING) autoOff = true
@@ -210,13 +223,37 @@ class VoiceActivity : ComponentActivity() {
         Showing.dictating = true
         Showing.screenOffAt = 0
         // Dim: the watch keeps this screen in front while the app has an ongoing activity.
-        if (dim) Waiting.listening(this)
+        reportDictation()
+        if (dim) screen.resume()
+    }
+
+    // Conversation mode: a touch or a turn of the crown starts the Screen timeout's count again.
+    override fun onUserInteraction() {
+        super.onUserInteraction()
+        if (dim) screen.touched()
     }
 
     override fun onPause() {
+        if (dim) screen.pause()
         Showing.dictating = false
         Showing.paused(this)
         super.onPause()
+    }
+
+    /** Closed (sent, cancelled, handed to the watch's dictation): the ongoing activity is told at once. */
+    override fun finish() {
+        if (dim) Waiting.dictation(this, Ongoing.Dictation.NONE)
+        super.finish()
+    }
+
+    /**
+     * Conversation mode: tells the ongoing activity where this screen is. It says "Listening" only while the
+     * microphone is really open ([micOpen]): once it closes, the screen is writing down what was said.
+     */
+    private fun reportDictation() {
+        // (Closing, it has already said so: a late word from the microphone's thread must not put it back.)
+        if (!dim || isFinishing || isDestroyed) return
+        Waiting.dictation(this, dictationNow(stage, micOpen))
     }
 
     override fun onStop() {
@@ -227,6 +264,8 @@ class VoiceActivity : ComponentActivity() {
         // Before the phone has the audio (the microphone is open, the channel isn't yet): nothing to keep.
         // (Not while the microphone question covers this screen: its answer is what starts the recording.)
         else if ((stage == Stage.CHECKING || stage == Stage.LISTENING) && !askingMic) { MicLog.why("screen stopped before the channel was open (stage=$stage): cancelled"); recording?.cancel(); closeChannel(); finish() }
+        // Left the app from here: the ongoing activity goes now, before Wear OS freezes the app (see Waiting.stopped).
+        Waiting.stopped(this)
     }
 
     private fun fallback() {
@@ -243,6 +282,8 @@ class VoiceActivity : ComponentActivity() {
     }
 
     private fun send() {
+        // A voice sample is never a message: it ends saved (in [start]) or not at all.
+        if (enrolling) { MicLog.why("send refused: a voice sample is not a message"); return }
         setResult(Activity.RESULT_OK, Intent().putExtra(EXTRA_TEXT, text.trim()))
         finish()
     }
@@ -274,12 +315,19 @@ class VoiceActivity : ComponentActivity() {
         removed.clear()
         parts = emptyList()
         note = ""
+        // The upload itself says it is a voice sample ([where], [DirectSpeech.path]). A bridge or phone app from
+        // before that goes by being told just before instead (Settings tells it for the first one): Again tells it once more.
+        val again = enrolling && samples++ > 0
         recording = lifecycleScope.launch {
-            val result = runCatching { listen() }
+            val result = runCatching {
+                if (again) Api(Settings(this@VoiceActivity), this@VoiceActivity).recordVoiceMatch()
+                listen()
+            }
             result.onSuccess { said ->
                 if (enrolling) {
-                    if (said == "saved") { setResult(Activity.RESULT_OK, Intent().putExtra(EXTRA_TEXT, said)); finish() }
-                    else { problem = if (said.isBlank()) "Didn't hear you: read the text aloud" else said; stage = Stage.FAILED }
+                    val problemNow = VoiceMatchProblem.reply(said)
+                    if (problemNow == null) { setResult(Activity.RESULT_OK, Intent().putExtra(EXTRA_TEXT, said)); finish() }
+                    else { problem = problemNow; stage = Stage.FAILED }
                     return@onSuccess
                 }
                 if (idleClosed) { cancel(); return@onSuccess }
@@ -298,6 +346,13 @@ class VoiceActivity : ComponentActivity() {
                     // way round it. Say what is missing and stay, rather than closing as a dictation would.
                     MicLog.why("voice match can't record: ${e.why}")
                     problem = VoiceMatchProblem.text(e.why, serverError)
+                    stage = Stage.FAILED
+                    return@onFailure
+                }
+                if (enrolling) {
+                    // Never the check screen with Send: a sample is not a message. Say why nothing was saved.
+                    MicLog.why("voice sample not saved: ${e.message}")
+                    problem = VoiceMatchProblem.error(e.message)
                     stage = Stage.FAILED
                     return@onFailure
                 }
@@ -374,7 +429,8 @@ class VoiceActivity : ComponentActivity() {
     }
 
     /** The bridge (the PC whose speech server turns it into text), for the phone to relay to. */
-    private fun where(): String = Settings(this).let { JSONObject().put("url", it.url).put("token", it.token).put("pin", it.pin).put("pause", it.voicePause).toString() }
+    /** ([sample]: the audio is a voice sample for Voice match, which the bridge only ever saves as one, or a message.) */
+    private fun where(): String = Settings(this).let { JSONObject().put("url", it.url).put("token", it.token).put("pin", it.pin).put("pause", it.voicePause).put("sample", enrolling).toString() }
 
     /** The phone to relay through, and whether it is nearby (Bluetooth) or only reached through the cloud. */
     private class Phone(val id: String, val nearby: Boolean)
@@ -448,7 +504,8 @@ class VoiceActivity : ComponentActivity() {
                 // may still be: its answer comes late on a slow channel, and the final text is voice-matched
                 // there, so what isn't you is not in it.)
                 if (!timer.heard && !timer.sawSound) return@coroutineScope ""
-                val reply = withContext(Dispatchers.IO) { link.final.get(60, TimeUnit.SECONDS) }
+                // A first voice sample may wait on the computer fetching its speaker model: longer than a message.
+                val reply = withContext(Dispatchers.IO) { link.final.get(if (enrolling) ENROLL_REPLY_S else 60L, TimeUnit.SECONDS) }
                 link.reader.interrupt()
                 if (reply.has("error")) throw Exception(reply.getString("error"))
                 reply.optString("text")
@@ -527,7 +584,7 @@ class VoiceActivity : ComponentActivity() {
             }
             if (!up) { pipe.discard(); throw NeedsFallback("the speech server isn't ready") }
             return withContext(Dispatchers.IO) {
-                val d = try { diag.timed("dopen") { DirectSpeech.open(base, settings.token, settings.pin, settings.voicePause.toDouble(), probe) } }
+                val d = try { diag.timed("dopen") { DirectSpeech.open(base, settings.token, settings.pin, settings.voicePause.toDouble(), probe, enrolling) } }
                 catch (e: Exception) { throw DirectUnreachable(e.message ?: "the stream wouldn't open") }
                 openDirect = d.close
                 val link = answers(d.input, "The PC")
@@ -602,6 +659,8 @@ class VoiceActivity : ComponentActivity() {
         try {
             diag.begin(android.os.SystemClock.elapsedRealtime() - startedAt)
             mic.startRecording()
+            micOpen = true
+            ui.post { reportDictation() }
             // Listening from here: the screen says so (and the wave moves) before the computer is checked.
             // Opened by itself after a reading: a short buzz, so you know to answer without looking; the
             // buzz itself is not you talking.
@@ -657,6 +716,9 @@ class VoiceActivity : ComponentActivity() {
             }
         } finally {
             // Each on its own: a microphone that never started throws on stop, and the rest must still happen.
+            // (Not "Listening" from here on, whatever the stage still says for a moment.)
+            micOpen = false
+            ui.post { reportDictation() }
             diag.end(totalMs)
             runCatching { mic.stop() }
             runCatching { noise?.release() }
@@ -670,7 +732,9 @@ class VoiceActivity : ComponentActivity() {
         // The screen stays on while it listens and works. On the text to check, or an error, only for
         // a while: left there (the watch put down), the screen goes off on its own timeout.
         androidx.compose.runtime.LaunchedEffect(stage) {
-            if (dim) return@LaunchedEffect // conversation mode: the screen is left to dim
+            // Conversation mode: the Screen timeout setting holds it (see ScreenKeeper); the microphone opening
+            // is new activity, and starts its count again.
+            if (dim) { if (stage == Stage.LISTENING) screen.touched(); return@LaunchedEffect }
             window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
             if (stage == Stage.REVIEW || stage == Stage.FAILED) {
                 kotlinx.coroutines.delay(SCREEN_ON_AFTER_MS)
@@ -678,11 +742,11 @@ class VoiceActivity : ComponentActivity() {
             }
         }
         // Conversation mode, the one exception: with sending by itself paused, nothing would ever send from a
-        // dimmed screen, so the screen stays lit, its buttons showing, until you resume or send.
+        // dimmed screen, so the screen stays lit, its buttons showing, until you resume or send (whatever the
+        // Screen timeout; the wrist-roll gesture doesn't dim it either).
         androidx.compose.runtime.LaunchedEffect(autoOff, stage) {
             if (!dim) return@LaunchedEffect
-            if (autoOff && stage == Stage.LISTENING) window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
-            else window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+            screen.pin(autoOff && stage == Stage.LISTENING)
         }
         if (dim && ambient) { AmbientScreen(); return }
         Box(Modifier.fillMaxSize().background(Color.Black), contentAlignment = Alignment.Center) {
@@ -796,7 +860,7 @@ class VoiceActivity : ComponentActivity() {
                     Spacer(Modifier.height(8.dp))
                     Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                         // Not set up on the computer: trying again cannot help; the guide can.
-                        if (enrolling && problem == VoiceMatchProblem.NOT_SET_UP) Button(onClick = { SetupGuide.openOnPhone(this@VoiceActivity, Missing.VOICE_MATCH) { ok -> note = if (ok) SetupGuide.OPENED else SetupGuide.NO_PHONE } }) { Text("Install\nguide", fontSize = 11.sp, textAlign = TextAlign.Center) }
+                        if (enrolling && VoiceMatchProblem.needsGuide(problem)) Button(onClick = { SetupGuide.openOnPhone(this@VoiceActivity, Missing.VOICE_MATCH) { ok -> note = if (ok) SetupGuide.OPENED else SetupGuide.NO_PHONE } }) { Text("Install\nguide", fontSize = 11.sp, textAlign = TextAlign.Center) }
                         else Button(onClick = { start() }) { Text("Again", fontSize = 12.sp) }
                         // Recording a voiceprint has no watch dictation to fall back to: Close leaves, saving nothing.
                         if (enrolling) Button(onClick = ::cancel, colors = ButtonDefaults.secondaryButtonColors()) { Text("Close", fontSize = 12.sp) }
@@ -951,16 +1015,29 @@ class VoiceActivity : ComponentActivity() {
     }
 
     companion object {
+        /**
+         * What the ongoing activity is told of a screen at [stage]: listening only while the microphone is
+         * open ([micOpen]); between its stop and the stage moving on, it is already writing down what was said.
+         */
+        internal fun dictationNow(stage: Stage, micOpen: Boolean): Ongoing.Dictation = when (stage) {
+            Stage.CHECKING -> if (micOpen) Ongoing.Dictation.LISTENING else Ongoing.Dictation.STARTING
+            Stage.LISTENING -> if (micOpen) Ongoing.Dictation.LISTENING else Ongoing.Dictation.WRITING
+            Stage.WORKING -> Ongoing.Dictation.WRITING
+            Stage.REVIEW -> Ongoing.Dictation.REVIEW
+            Stage.FAILED -> Ongoing.Dictation.FAILED
+        }
         private const val WAVE_BARS = 12
         const val EXTRA_TEXT = "text"
         /** Extra: opened by itself after a reply was read aloud; closes if you say nothing for [IdleClose.AFTER_MS]. */
         const val EXTRA_AUTO = "auto"
-        /** Extra: opened in conversation mode. The screen is left to dim (it neither turns on nor is held on), and this screen records in ambient mode. */
+        /** Extra: opened in conversation mode. The screen is not turned on, is held lit only for the Screen timeout setting (see [ScreenKeeper]), and this screen records in ambient mode. */
         const val EXTRA_DIM = "dim"
         /** Extra: record the sample your voiceprint is made from (Settings, Voice match). */
         const val EXTRA_ENROLL = "enroll"
         /** The sample stops by itself after this; about 15 seconds of reading is plenty. */
         private const val ENROLL_MS = 30_000
+        /** How long a voice sample's answer may take, in seconds: the first one waits on a ~29 MB download on the computer. */
+        private const val ENROLL_REPLY_S = 180L
         /** What to read for the sample: a mix of sounds, in your usual voice. */
         private const val PASSAGE = "Read aloud, in your normal voice:\n\nHi Claude, can you check the build and run the tests? If they pass, commit the changes and push them. Then give me a short summary of what changed and anything I should look at."
         /** The audio kept for a channel that isn't open yet is capped at this much; past it the watch's dictation is used. */

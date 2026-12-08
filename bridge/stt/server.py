@@ -512,7 +512,10 @@ def log(line: str):
 # beside its versions, so an update finds them), else next to this file as in a git checkout.
 STT_HOME = os.environ.get("CUFF_STT_HOME") or os.path.dirname(os.path.abspath(__file__))
 SPK_MODEL = os.path.join(STT_HOME, "models", "wespeaker_en_voxceleb_CAM++.onnx")
-SPK_URL = "https://github.com/k2-fsa/sherpa-onnx/releases/download/speaker-recongition-models/wespeaker_en_voxceleb_CAM++.onnx"
+# Where it is downloaded from: the commit pinned in models.json, on Hugging Face (a release asset, where it
+# used to come from, can be replaced; a commit cannot). Hugging Face answers with a redirect to its file
+# store, which urlopen follows.
+SPK_URL = f"https://huggingface.co/{PINS['speaker']['repo']}/resolve/{PINS['speaker']['revision']}/{PINS['speaker']['name']}"
 # Cosine similarity a half second (heard with the second before it) needs to count as you (the watch
 # sets it per message: Match strictness). Same
 # speaker scored 0.64-0.91 in tests, another voice 0.30-0.47; stt.log shows each score, to tune.
@@ -543,6 +546,33 @@ def file_sha256(path: str) -> str:
     return h.hexdigest()
 
 
+def spk_pin(key: str):
+    return PINS.get("speaker", {}).get(key, "?")
+
+
+# Why the speaker model was last refused, beside it, for the doctor (bridge/doctor.js) to report; removed
+# once the expected file is in place.
+def spk_refused_file() -> str:
+    return SPK_MODEL + ".refused.json"
+
+
+def speaker_refused(what: str, got_size=None, got_sha=None):
+    """Says, once for this attempt, that Voice match can't have its speaker model: one ERROR line in stt.log
+    (what happened, expected against what came, which file, what to do), and a note for the doctor."""
+    log(f"ERROR voice match: {what}. Voice match cannot record a voice sample or check a voice until the expected file "
+        f"is at {SPK_MODEL}: see docs/SETUP.md, Voice match.")
+    note = {"time": time.strftime("%Y-%m-%dT%H:%M:%S"), "reason": what, "file": SPK_MODEL, "url": SPK_URL,
+            "expected_size": spk_pin("size"), "expected_sha256": SPK_SHA256}
+    if got_size is not None:
+        note.update(got_size=got_size, got_sha256=got_sha)
+    try:
+        os.makedirs(os.path.dirname(spk_refused_file()), exist_ok=True)
+        with open(spk_refused_file(), "w", encoding="utf-8") as f:
+            json.dump(note, f)
+    except OSError:
+        pass
+
+
 def speaker():
     """The speaker model, loaded (and the first time downloaded) on first use."""
     global spk
@@ -554,16 +584,36 @@ def speaker():
                 import urllib.request
                 os.makedirs(os.path.dirname(SPK_MODEL), exist_ok=True)
                 # A stalled download gives up (and the message with it) rather than hold every message.
-                with urllib.request.urlopen(SPK_URL, timeout=30) as got, open(SPK_MODEL + ".part", "wb") as f:
-                    shutil.copyfileobj(got, f)
+                try:
+                    with urllib.request.urlopen(SPK_URL, timeout=30) as got, open(SPK_MODEL + ".part", "wb") as f:
+                        shutil.copyfileobj(got, f)
+                except Exception as e:  # noqa: BLE001
+                    speaker_refused(f"the speaker model could not be downloaded from {SPK_URL} ({e or type(e).__name__})")
+                    raise
                 # Checked before it is put in place: a file that isn't the known model is never kept.
-                if file_sha256(SPK_MODEL + ".part") != SPK_SHA256:
+                got_sha = file_sha256(SPK_MODEL + ".part")
+                if got_sha != SPK_SHA256:
+                    got_size = os.path.getsize(SPK_MODEL + ".part")
                     os.remove(SPK_MODEL + ".part")
+                    speaker_refused(f"the speaker model download was refused and not used: {SPK_URL} gave {got_size} bytes with "
+                                    f"SHA-256 {got_sha}, expected {spk_pin('size')} bytes with SHA-256 {SPK_SHA256} (pinned in bridge/stt/models.json)",
+                                    got_size, got_sha)
                     raise RuntimeError("the downloaded speaker model is not the expected file (checksum differs)")
                 os.replace(SPK_MODEL + ".part", SPK_MODEL)
-            elif file_sha256(SPK_MODEL) != SPK_SHA256:
-                raise RuntimeError(f"{SPK_MODEL} is not the expected speaker model (checksum differs): delete it to download it again")
+            else:
+                got_sha = file_sha256(SPK_MODEL)
+                if got_sha != SPK_SHA256:
+                    got_size = os.path.getsize(SPK_MODEL)
+                    speaker_refused(f"the speaker model in place is not used: it is {got_size} bytes with SHA-256 {got_sha}, expected "
+                                    f"{spk_pin('size')} bytes with SHA-256 {SPK_SHA256} (pinned in bridge/stt/models.json); delete it to download it again",
+                                    got_size, got_sha)
+                    raise RuntimeError(f"{SPK_MODEL} is not the expected speaker model (checksum differs): delete it to download it again")
             spk = sherpa_onnx.SpeakerEmbeddingExtractor(sherpa_onnx.SpeakerEmbeddingExtractorConfig(model=SPK_MODEL, num_threads=2))
+            # In place and the expected file: an earlier refusal no longer stands.
+            try:
+                os.remove(spk_refused_file())
+            except OSError:
+                pass
         return spk
 
 
@@ -1128,7 +1178,20 @@ class Message(socketserver.BaseRequestHandler):
 
     def enroll(self, sock: socket.socket, data: bytearray, file: str):
         """A voice sample in, until the bridge half-closes: saves the voiceprint, answers with how
-        many seconds of speech it had, or an error."""
+        many seconds of speech it had, or an error. stt.log notes each sample: its length and whether
+        it was saved, or why not (in numbers and this program's own words, never what was said)."""
+        # The speaker model loads (the first time, a ~29 MB download) while you read, not after: done
+        # after the sample, the download alone could outlast the watch's wait for the answer.
+        loaded = {}
+
+        def load():
+            try:
+                speaker()
+            except Exception as e:  # noqa: BLE001
+                loaded["error"] = e
+
+        loader = threading.Thread(target=load, daemon=True)
+        loader.start()
         try:
             while True:
                 chunk = sock.recv(65536)
@@ -1138,10 +1201,16 @@ class Message(socketserver.BaseRequestHandler):
                 if len(data) > MAX_SAMPLE:
                     raise ValueError("That voice sample is far longer than the 15 seconds or so it needs")
             audio =np.frombuffer(bytes(data[: len(data) // 2 * 2]), dtype="<i2").astype(np.float32) / 32768
+            loader.join()
+            if "error" in loaded:
+                e = loaded["error"]
+                raise RuntimeError(str(e) if "speaker model" in str(e) else f"the speaker model could not be downloaded ({e or type(e).__name__})")
             seconds = enroll(audio, file)
             reply = {"text": "saved", "seconds": round(seconds, 1)}
+            log(f"voice sample saved: {len(data) / (RATE * 2):.1f}s in, {seconds:.1f}s of it speech")
         except Exception as e:  # noqa: BLE001
             reply = {"error": str(e) or type(e).__name__}
+            log(f"voice sample not saved ({len(data) / (RATE * 2):.1f}s in): {reply['error']}")
         try:
             sock.sendall((json.dumps(reply) + "\n").encode())
             sock.shutdown(socket.SHUT_RDWR)
