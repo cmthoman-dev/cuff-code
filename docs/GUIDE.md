@@ -21,6 +21,7 @@ scroll. A long press does something extra where this guide says so. In a chat, s
   - [Threads](#threads)
 - [Chats](#chats)
   - [Answering a question with taps](#answering-a-question-with-taps)
+  - [Answering a permission prompt in the chat](#answering-a-permission-prompt-in-the-chat)
   - [Model and effort](#model-and-effort)
   - [Tasks and background jobs](#tasks-and-background-jobs)
   - [Updates: switching chats](#updates-switching-chats)
@@ -65,7 +66,8 @@ scroll. A long press does something extra where this guide says so. In a chat, s
 <img src="guide/annotated/home-lower.png" width="340" alt="Home screen, further down">
 
 1. **Your sessions**: your Claude desktop and terminal sessions by title, with their helpers and
-   when they last changed. *Working…* means Claude is busy in it; *Paused* means it belongs to a
+   when they last changed. *Working…* means Claude is busy in it; *Waiting for permission* that it is
+   blocked on a permission prompt ([in the chat](#answering-a-permission-prompt-in-the-chat)); *Paused* means it belongs to a
    claude.ai account the Claude app isn't signed in to, so it can't answer until you switch the app
    to that account. Long-press one to archive it.
 2. **Another session**: open any of them to read and reply.
@@ -257,6 +259,53 @@ Code; see [the bridge](BRIDGE.md#answering-a-sessions-question-from-the-watch)),
 running since before the question was asked. Where it isn't, the question shows as text with *Answer
 at the computer or in the Claude app*, as a plan to approve always does. Typing your answer into Reply
 isn't offered while a question waits.
+
+#### Answering a permission prompt in the chat
+
+When Claude is about to do something it needs your permission for (run a command, edit a file), the
+[notification](#permission-requests) comes, and the prompt also shows in the chat it belongs to, under
+the last message, for as long as it waits. So a notification you dismissed or missed is not the end of
+it: open the chat.
+
+<img src="guide/annotated/chat-permission.png" width="340" alt="A chat waiting for permission">
+
+1. **Waiting for permission**, and the folder the chat works in. The chat shows this instead of
+   *Claude is working…*, and so do the lists ([below](#waiting-for-permission-in-the-lists)).
+2. **What it asks**: *Allow* and the tool, with the command or file name under it (a long command is
+   cut at 300 characters, and says so). When more prompts of the chat wait behind this one, it says how
+   many; the next shows once this one is answered.
+
+<img src="guide/annotated/chat-permission-lower.png" width="340" alt="The answers to a permission prompt">
+
+1. **Allow**: just this once.
+2. **The choices the prompt offers**, if any: *Always allow* a command like this one in this
+   project, *Allow this session*, or *Allow all edits* for this session. These are the "Yes, and don't
+   ask again" lines of the prompt at the computer, and do the same. The button shows all of what the
+   choice allows, over as many lines as it takes, and where it applies (*this project*, *everywhere*)
+   on the last line, never cut. (They need the *cuff-code* plugin
+   from this release; with an older one only Allow and Deny show.)
+3. **Deny**: Claude is told no ("Denied from the watch.").
+
+The answer is the same as the notification's: whichever you answer first, in the chat, on the
+notification or at the computer, counts, and the prompt leaves the other two. The chat says *Allowed ·
+Claude carries on* (or *Denied*) and goes back to *Claude is working…*. A tap that comes after the prompt
+was answered elsewhere says *Already answered*.
+
+<img src="guide/annotated/chat-dim-permission.png" width="340" alt="A dimmed chat waiting for permission">
+
+Dimmed in conversation mode:
+
+1. **Waiting for permission** is the chat's status line.
+2. **What it asks**, as on the card. Tap to light the screen and answer.
+
+##### Waiting for permission in the lists
+
+<img src="guide/annotated/home-permission.png" width="340" alt="A chat waiting for permission in the list">
+
+1. **Waiting for permission**: a chat blocked on a prompt says so in Your sessions, a project's
+   threads say so in *Threads*, and the project's row says *waiting for permission*. The
+   [tile](#tile) counts it among the chats that need you, and the [Updates](#updates-switching-chats)
+   page lists it first, as *Asks permission*.
 
 ### Model and effort
 
@@ -473,9 +522,12 @@ only says *A chat needs you*: the command stays hidden until you open the notifi
 
 1. **Allow** lets it go ahead; **Deny** refuses it ("Denied from the watch."). A short message on
    the watch confirms.
-2. The same prompt waits on the computer. Whichever you answer first counts, and when you answer
-   at the computer the notification leaves the watch.
-3. Left alone, nothing changes: the computer keeps asking, for up to 8 hours.
+2. The same prompt waits on the computer, and in its chat on the watch, where it can be answered too,
+   with the "don't ask again" choices the prompt offers as well
+   ([Answering a permission prompt in the chat](#answering-a-permission-prompt-in-the-chat)).
+   Whichever you answer first counts, and the notification leaves the watch however it was answered.
+3. Left alone, nothing changes: the computer keeps asking, for up to 8 hours, and the chat says
+   *Waiting for permission*.
 
 A question Claude asks with options is not a permission request: there is no Allow for it, as that
 would skip the question. It comes as a question notification, and you answer it
