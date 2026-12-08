@@ -1,0 +1,211 @@
+package dev.cuffcode
+
+import android.app.Notification
+import android.app.NotificationManager
+import android.content.Context
+import android.os.Looper
+import androidx.test.core.app.ApplicationProvider
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
+import org.junit.Before
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.Shadows.shadowOf
+import org.robolectric.annotation.Config
+import java.time.Duration
+
+/**
+ * Conversation mode's ongoing activity as the watch posts it: shown only while something is going on, saying
+ * what, and taken down the moment it ends. It never says "Listening" without an open microphone.
+ */
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [34])
+class WaitingTest {
+    private val context get() = ApplicationProvider.getApplicationContext<Context>()
+
+    private fun idle(ms: Long = 0) = shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(ms))
+
+    private fun notice(): Notification? =
+        shadowOf(context.getSystemService(NotificationManager::class.java)).allNotifications.firstOrNull { it.channelId == "waiting" }
+
+    /** What it says; null when it is not up. */
+    private fun says(): String? = notice()?.extras?.getCharSequence(Notification.EXTRA_TEXT)?.toString()
+
+    @Before fun inTheAppInConversationMode() {
+        Voice.on = true
+        Showing.awaitingVoice = false
+        Showing.resumed = true
+        Showing.dictating = false
+        Showing.screenOffAt = 0
+        Showing.forgetReading()
+        Settings(context).notify = false
+        Waiting.dictation(context, Ongoing.Dictation.NONE)
+        idle()
+    }
+
+    @After fun reset() {
+        Voice.on = false
+        Showing.awaitingVoice = false
+        Showing.resumed = false
+        Waiting.dictation(context, Ongoing.Dictation.NONE)
+        idle()
+    }
+
+    @Test fun notShownWithTheScreenAwakeAndNothingPending() {
+        Waiting.update(context)
+        idle()
+        assertNull(says())
+    }
+
+    @Test fun waitingForTheReplySaysSoAndGoesWhenItComes() {
+        Waiting.start(context, "Trip planner")
+        idle()
+        assertEquals("Waiting for the reply", says())
+        assertEquals("Trip planner", notice()?.extras?.getCharSequence(Notification.EXTRA_TITLE)?.toString())
+        Waiting.stop(context)
+        idle()
+        assertNull(says())
+    }
+
+    @Test fun listeningGoesTheMomentTheDictationCloses() {
+        // The dictation screen, dimmed, with the microphone open.
+        Showing.dictating = true
+        Waiting.dictation(context, Ongoing.Dictation.LISTENING)
+        idle()
+        assertEquals("Listening for you", says())
+        // Cancelled (or sent) well before the half minute the reading's grace used to keep it.
+        Waiting.dictation(context, Ongoing.Dictation.NONE)
+        Showing.dictating = false
+        idle()
+        assertNull(says())
+    }
+
+    @Test fun theMicrophoneClosedIsNotListening() {
+        Showing.dictating = true
+        Waiting.dictation(context, Ongoing.Dictation.LISTENING)
+        Waiting.dictation(context, Ongoing.Dictation.WRITING)
+        idle()
+        assertEquals("Writing down what you said", says())
+        Waiting.dictation(context, Ongoing.Dictation.REVIEW)
+        idle()
+        assertEquals("Your message is ready to send", says())
+        // Failed: nothing is kept, nothing needs the app in front.
+        Waiting.dictation(context, Ongoing.Dictation.FAILED)
+        idle()
+        assertNull(says())
+    }
+
+    @Test fun anAnswerSentThenTheReplyCameLeavesNothingBehind() {
+        Showing.dictating = true
+        Waiting.dictation(context, Ongoing.Dictation.LISTENING)
+        // Sent: the dictation screen closes and the chat waits for the reply.
+        Waiting.dictation(context, Ongoing.Dictation.NONE)
+        Showing.dictating = false
+        Waiting.start(context, "Trip planner")
+        idle()
+        assertEquals("Waiting for the reply", says())
+        // The reply came (nothing is being read yet): it used to say "Reading the reply" here, then "Listening".
+        Waiting.stop(context)
+        idle()
+        assertNull(says())
+    }
+
+    @Test fun theGapAfterAReadingSaysMoreMayCome() {
+        Showing.reading = true
+        Showing.reading = false
+        Waiting.reading(context)
+        idle()
+        assertEquals("Waiting for more of the reply", says())
+        Showing.forgetReading()
+        idle(2_000)
+        assertNull(says())
+    }
+
+    @Test fun goneAfterLeavingForTheWatchFace() {
+        Showing.dictating = true
+        Waiting.dictation(context, Ongoing.Dictation.REVIEW)
+        idle()
+        assertEquals("Your message is ready to send", says())
+        // The screen paused with the screen on, and nothing of the app came up again.
+        Showing.dictating = false
+        Showing.resumed = false
+        Waiting.paused(context)
+        idle(1_000)
+        assertNull(says())
+        // Back in the app: it is there again, still waiting for a touch to send.
+        Showing.dictating = true
+        Waiting.update(context)
+        idle()
+        assertEquals("Your message is ready to send", says())
+    }
+
+    @Test fun goingToTheDictationScreenAndBackDoesNotTakeItDown() {
+        Waiting.start(context, "Trip planner")
+        idle()
+        // The chat pauses as the dictation screen opens over it.
+        Showing.resumed = false
+        Waiting.paused(context)
+        Showing.dictating = true
+        Waiting.dictation(context, Ongoing.Dictation.LISTENING)
+        idle(1_000)
+        assertEquals("Listening for you", says())
+    }
+
+    @Test fun aWaitStaysAwayFromTheAppOnlyWhileThePhoneWillEndIt() {
+        Waiting.start(context, "Trip planner")
+        Showing.resumed = false
+        Waiting.paused(context)
+        idle(1_000)
+        // Reply notifications off: nothing would ever say the reply came.
+        assertNull(says())
+        Settings(context).notify = true
+        Settings(context).viaPhone = true
+        Waiting.update(context)
+        idle()
+        assertEquals("Waiting for the reply", says())
+    }
+
+    @Test fun theScreenGoingOffKeepsAWait() {
+        Waiting.start(context, "Trip planner")
+        Showing.resumed = false
+        Showing.screenOffAt = System.currentTimeMillis()
+        Waiting.paused(context)
+        idle(1_000)
+        assertEquals("Waiting for the reply", says())
+    }
+
+    @Test fun aMessageThatDidNotGoEndsTheWait() {
+        Waiting.start(context, "Trip planner")
+        idle()
+        Waiting.notSent(context)
+        idle()
+        assertEquals(false, Showing.awaitingVoice)
+        assertNull(says())
+    }
+
+    @Test fun conversationModeOffShowsNothing() {
+        Voice.on = false
+        Waiting.start(context, "Trip planner")
+        idle()
+        assertNull(says())
+    }
+
+    @Test fun theDictationScreenTellsListeningOnlyWithTheMicrophoneOpen() {
+        for (stage in VoiceActivity.Stage.entries) {
+            assertEquals(Ongoing.Dictation.WRITING.takeIf { stage == VoiceActivity.Stage.LISTENING }
+                ?: expected(stage), VoiceActivity.dictationNow(stage, micOpen = false))
+            assertEquals(Ongoing.Dictation.LISTENING.takeIf { stage == VoiceActivity.Stage.LISTENING || stage == VoiceActivity.Stage.CHECKING }
+                ?: expected(stage), VoiceActivity.dictationNow(stage, micOpen = true))
+        }
+    }
+
+    private fun expected(stage: VoiceActivity.Stage) = when (stage) {
+        VoiceActivity.Stage.CHECKING -> Ongoing.Dictation.STARTING
+        VoiceActivity.Stage.LISTENING -> Ongoing.Dictation.LISTENING
+        VoiceActivity.Stage.WORKING -> Ongoing.Dictation.WRITING
+        VoiceActivity.Stage.REVIEW -> Ongoing.Dictation.REVIEW
+        VoiceActivity.Stage.FAILED -> Ongoing.Dictation.FAILED
+    }
+}

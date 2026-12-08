@@ -12,81 +12,121 @@ import androidx.wear.ongoing.OngoingActivity
 import androidx.wear.ongoing.Status
 
 /**
- * Conversation mode, waiting on a reply or reading one aloud: a quiet ongoing activity (the small status icon
- * timers and workouts show). The watch keeps an app with one in front in ambient mode, instead of
- * sending it back to the watch face after a minute, so the chat is still there to read the reply when
- * it comes, and a long reading carries on dimmed rather than being cut off.
+ * Conversation mode's quiet ongoing activity (the small status icon timers and workouts show). The watch
+ * keeps an app with one in front in ambient mode, instead of sending it back to the watch face after a
+ * while, so the chat is still there when an awaited reply comes, a long reading carries on dimmed rather
+ * than being cut off, and the dictation screen keeps the microphone open while the screen is dim.
+ *
+ * What it says, and whether it shows, is worked out afresh from the app's state each time that changes
+ * ([Ongoing.of]): waiting for the reply, reading it, listening (only with the microphone open), and so on.
+ * It goes the moment none of them holds. Why each case shows it: docs/ARCHITECTURE.md, "The always-on notices".
  */
 object Waiting {
     private const val CHANNEL = "waiting"
     private const val ID = 0x57414954
-    /** After the reading goes quiet this long, the activity ends (unless waiting on a reply). */
-    private const val READ_GAP_MS = 30_000L
+    /** While it says the reply is being read, or more of it may come: looked at again this often, as the reading ends by itself. */
+    private const val RECHECK_MS = 2_000L
+    /**
+     * After one of the app's screens pauses with the screen on: how long before it counts as leaving the
+     * app, so going from the chat to the dictation screen and back doesn't take it down and up again.
+     */
+    private const val LEAVE_SETTLE_MS = 1_000L
 
     private val main = Handler(Looper.getMainLooper())
-    @Volatile private var readingShown = false
     @Volatile private var app: Context? = null
+    /** The chat the last wait was for, the notice's title. */
+    @Volatile private var title = ""
+    /** Where the conversation-mode dictation screen is (see [dictation]). */
+    @Volatile var dictation = Ongoing.Dictation.NONE
+        private set
+    /** What the notice says now; null when it isn't up. */
+    @Volatile var shown: Ongoing.State? = null
+        private set
+    @Volatile private var shownTitle = ""
 
     /** You sent a message in conversation mode: wait for the reply in front. */
     fun start(context: Context, title: String) {
         Showing.awaitingVoice = true
-        show(context, title, "Waiting for the reply", "Waiting for reply")
+        this.title = title
+        update(context)
     }
 
-    /** The reply came, or you left the chat. Still reading aloud, the activity stays for that. */
+    /** The reply came, you left the chat, the message didn't go, or conversation mode was turned off: the wait is over. */
     fun stop(context: Context) {
         Showing.awaitingVoice = false
-        if (readingShown) show(context, "", "Reading the reply", "Reading reply")
-        else cancel(context)
+        update(context)
     }
 
-    /** Something is being read aloud: stays in front, dimmed, until the reading has been quiet a while. */
-    fun reading(context: Context) {
-        val c = context.applicationContext
-        app = c
-        main.post {
-            main.removeCallbacks(check)
-            if (!readingShown && !Showing.awaitingVoice) show(c, "", "Reading the reply", "Reading reply")
-            readingShown = true
-            main.postDelayed(check, READ_GAP_MS)
-        }
+    /** A message in conversation mode couldn't be sent: no reply is coming, so a wait for one ends. */
+    fun notSent(context: Context) {
+        if (Showing.awaitingVoice) stop(context)
     }
+
+    /** Something has started being read aloud (its end is noticed by itself). */
+    fun reading(context: Context) = update(context)
+
+    /** The conversation-mode dictation screen is at [now] ([Ongoing.Dictation.NONE] once it is closed). */
+    fun dictation(context: Context, now: Ongoing.Dictation) {
+        dictation = now
+        update(context)
+    }
+
+    /** One of the app's screens paused: looked at again in a moment, by when another may have come up. */
+    fun paused(context: Context) = update(context, LEAVE_SETTLE_MS)
 
     /**
-     * The microphone is open for your answer while the screen stays dim: the app stays in front the
-     * same way, for as long as the dictation screen is up, and until the reading-quiet grace after it.
+     * Shows, changes or takes down the notice to match the app's state now. Also takes down one that a run
+     * of the app that was ended left behind.
      */
-    fun listening(context: Context) {
-        val c = context.applicationContext
-        app = c
-        main.post {
-            main.removeCallbacks(check)
-            if (!Showing.awaitingVoice) show(c, "", "Listening for you", "Listening")
-            readingShown = true
-            main.postDelayed(check, READ_GAP_MS)
-        }
+    fun update(context: Context, afterMs: Long = 0) {
+        app = context.applicationContext
+        main.removeCallbacks(check)
+        if (afterMs == 0L && Looper.myLooper() == Looper.getMainLooper()) check.run()
+        else main.postDelayed(check, afterMs)
+    }
+
+    /** Takes down a notice nothing stands behind any more (the app was ended while it showed). */
+    fun clear(context: Context) = update(context)
+
+    /** The app's state now, as [Ongoing.of] takes it. */
+    fun facts(context: Context): Ongoing.Facts {
+        val settings = Settings(context)
+        return Ongoing.Facts(
+            conversation = Voice.on,
+            away = !Showing.resumed && !Showing.dictating && Showing.screenOffAt == 0L,
+            followed = settings.notify && settings.viaPhone,
+            dictation = dictation,
+            speaking = Voice.busy(),
+            readingGrace = Showing.reading,
+            awaiting = Showing.awaitingVoice,
+        )
     }
 
     private val check = object : Runnable {
         override fun run() {
-            if (Voice.busy() || Showing.dictating) { main.postDelayed(this, READ_GAP_MS); return }
-            readingShown = false
             val c = app ?: return
-            if (!Showing.awaitingVoice) cancel(c)
+            val now = Ongoing.of(facts(c))
+            if (now == null) {
+                cancel(c)
+                shown = null
+            } else if (now != shown || title != shownTitle) {
+                show(c, title, now)
+                shown = now
+                shownTitle = title
+            }
+            // A reading ends by itself, and so does the while after it: looked at again until they have.
+            if (now == Ongoing.State.READING || now == Ongoing.State.MORE) main.postDelayed(this, RECHECK_MS)
         }
     }
-
-    /** Takes down a notice nothing stands behind any more (the app was ended while it showed). */
-    fun clear(context: Context) = cancel(context)
 
     private fun cancel(context: Context) {
         runCatching { context.getSystemService(NotificationManager::class.java).cancel(ID) }
     }
 
-    private fun show(context: Context, title: String, text: String, status: String) {
+    private fun show(context: Context, title: String, state: Ongoing.State) {
         runCatching {
             val manager = context.getSystemService(NotificationManager::class.java)
-            manager.createNotificationChannel(NotificationChannel(CHANNEL, "Waiting for a conversation reply", NotificationManager.IMPORTANCE_LOW))
+            manager.createNotificationChannel(NotificationChannel(CHANNEL, "Conversation mode in progress", NotificationManager.IMPORTANCE_LOW))
             val touch = PendingIntent.getActivity(
                 context, ID,
                 Intent(context, MainActivity::class.java).setFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
@@ -95,7 +135,7 @@ object Waiting {
             val builder = NotificationCompat.Builder(context, CHANNEL)
                 .setSmallIcon(R.drawable.ic_launcher)
                 .setContentTitle(title.ifEmpty { "Claude" })
-                .setContentText(text)
+                .setContentText(state.text)
                 .setOngoing(true)
                 .setSilent(true)
                 .setCategory(NotificationCompat.CATEGORY_STATUS)
@@ -103,7 +143,7 @@ object Waiting {
             OngoingActivity.Builder(context, ID, builder)
                 .setStaticIcon(R.drawable.ic_launcher)
                 .setTouchIntent(touch)
-                .setStatus(Status.Builder().addTemplate(status).build())
+                .setStatus(Status.Builder().addTemplate(state.status).build())
                 .build()
                 .apply(context)
             manager.notify(ID, builder.build())

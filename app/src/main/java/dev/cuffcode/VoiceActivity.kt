@@ -81,7 +81,7 @@ import kotlin.math.sqrt
  */
 class VoiceActivity : ComponentActivity() {
 
-    private enum class Stage { CHECKING, LISTENING, WORKING, REVIEW, FAILED }
+    internal enum class Stage { CHECKING, LISTENING, WORKING, REVIEW, FAILED }
 
     private fun buzz() {
         runCatching {
@@ -91,7 +91,13 @@ class VoiceActivity : ComponentActivity() {
         }
     }
 
-    private var stage by mutableStateOf(Stage.CHECKING)
+    private val stageState = mutableStateOf(Stage.CHECKING)
+    /** Where this screen is; each change is told to the ongoing activity in conversation mode (see [reportDictation]). */
+    private var stage: Stage
+        get() = stageState.value
+        set(now) { stageState.value = now; reportDictation() }
+    /** The microphone is open (between its start and its stop in [record]). */
+    @Volatile private var micOpen = false
     private var level by mutableFloatStateOf(0f)
     /** The last couple of seconds of loudness, newest last: the wave along the top edge. */
     private val wave = androidx.compose.runtime.mutableStateListOf<Float>().apply { repeat(WAVE_BARS) { add(0f) } }
@@ -173,6 +179,7 @@ class VoiceActivity : ComponentActivity() {
 
     override fun onDestroy() {
         closeChannel()
+        if (dim) Waiting.dictation(this, Ongoing.Dictation.NONE)
         super.onDestroy()
     }
 
@@ -210,13 +217,30 @@ class VoiceActivity : ComponentActivity() {
         Showing.dictating = true
         Showing.screenOffAt = 0
         // Dim: the watch keeps this screen in front while the app has an ongoing activity.
-        if (dim) Waiting.listening(this)
+        reportDictation()
     }
 
     override fun onPause() {
         Showing.dictating = false
         Showing.paused(this)
+        Waiting.paused(this)
         super.onPause()
+    }
+
+    /** Closed (sent, cancelled, handed to the watch's dictation): the ongoing activity is told at once. */
+    override fun finish() {
+        if (dim) Waiting.dictation(this, Ongoing.Dictation.NONE)
+        super.finish()
+    }
+
+    /**
+     * Conversation mode: tells the ongoing activity where this screen is. It says "Listening" only while the
+     * microphone is really open ([micOpen]): once it closes, the screen is writing down what was said.
+     */
+    private fun reportDictation() {
+        // (Closing, it has already said so: a late word from the microphone's thread must not put it back.)
+        if (!dim || isFinishing || isDestroyed) return
+        Waiting.dictation(this, dictationNow(stage, micOpen))
     }
 
     override fun onStop() {
@@ -602,6 +626,8 @@ class VoiceActivity : ComponentActivity() {
         try {
             diag.begin(android.os.SystemClock.elapsedRealtime() - startedAt)
             mic.startRecording()
+            micOpen = true
+            ui.post { reportDictation() }
             // Listening from here: the screen says so (and the wave moves) before the computer is checked.
             // Opened by itself after a reading: a short buzz, so you know to answer without looking; the
             // buzz itself is not you talking.
@@ -657,6 +683,9 @@ class VoiceActivity : ComponentActivity() {
             }
         } finally {
             // Each on its own: a microphone that never started throws on stop, and the rest must still happen.
+            // (Not "Listening" from here on, whatever the stage still says for a moment.)
+            micOpen = false
+            ui.post { reportDictation() }
             diag.end(totalMs)
             runCatching { mic.stop() }
             runCatching { noise?.release() }
@@ -951,6 +980,17 @@ class VoiceActivity : ComponentActivity() {
     }
 
     companion object {
+        /**
+         * What the ongoing activity is told of a screen at [stage]: listening only while the microphone is
+         * open ([micOpen]); between its stop and the stage moving on, it is already writing down what was said.
+         */
+        internal fun dictationNow(stage: Stage, micOpen: Boolean): Ongoing.Dictation = when (stage) {
+            Stage.CHECKING -> if (micOpen) Ongoing.Dictation.LISTENING else Ongoing.Dictation.STARTING
+            Stage.LISTENING -> if (micOpen) Ongoing.Dictation.LISTENING else Ongoing.Dictation.WRITING
+            Stage.WORKING -> Ongoing.Dictation.WRITING
+            Stage.REVIEW -> Ongoing.Dictation.REVIEW
+            Stage.FAILED -> Ongoing.Dictation.FAILED
+        }
         private const val WAVE_BARS = 12
         const val EXTRA_TEXT = "text"
         /** Extra: opened by itself after a reply was read aloud; closes if you say nothing for [IdleClose.AFTER_MS]. */

@@ -246,8 +246,8 @@ class MainActivity : ComponentActivity() {
         api.savedHome()?.let { runCatching { Rings.weekly = Parse.home(it).weekly } }
         Voice.on = settings.speak
         Voice.computer = settings.computerVoice
-        // A "Waiting for the reply" notice left by a run of the app that was ended has nothing behind it.
-        if (!Showing.awaitingVoice && !Voice.busy()) Waiting.clear(this)
+        // A notice left by a run of the app that was ended has nothing behind it.
+        Waiting.clear(this)
         if (Voice.on) Voice.speaker(this).warm()
         CuffThemes.current = CuffThemes.byId(settings.theme)
         Rings.showWeekly = settings.weeklyRing
@@ -270,6 +270,8 @@ class MainActivity : ComponentActivity() {
         Showing.resumed = true
         Showing.screenOffAt = 0
         DoneListener.clearWake(this)
+        // Back in front: the ongoing activity shows again if something is still going on (see Waiting).
+        Waiting.update(this)
         // Back from the dictation screen with the screen still dim: the pushes must not wait for a
         // redraw to be switched on again (a dimmed screen is hardly redrawn).
         if (Voice.on && ::settings.isInitialized && settings.configured) api?.let { Live.front(it, this, true) }
@@ -279,6 +281,8 @@ class MainActivity : ComponentActivity() {
         Showing.resumed = false
         api?.let { Live.front(it, this, false) } // nothing is sent to a watch that isn't looked at
         Showing.paused(this)
+        // Left the app (not the screen dimming or going off over it): the ongoing activity goes, unless a wait still needs it.
+        Waiting.paused(this)
         // Only the wake itself turns the screen on, not every return to the app.
         if (android.os.Build.VERSION.SDK_INT >= 27) { setTurnScreenOn(false); setShowWhenLocked(false) }
         super.onPause()
@@ -1834,6 +1838,7 @@ fun ProjectScreen(api: Api, project: Screen.Project, go: (Screen) -> Unit) {
             } catch (e: Exception) {
                 error = "Not sent: ${e.message ?: "can't reach the bridge"}"
                 pending = null
+                Waiting.notSent(context) // no reply is coming: no wait for one (it held for 15 minutes)
             }
             sending = false
         }
@@ -2116,7 +2121,7 @@ fun ProjectScreen(api: Api, project: Screen.Project, go: (Screen) -> Unit) {
                 onLong = {
                     Voice.on = !Voice.on
                     settings.speak = Voice.on
-                    if (Voice.on) speaker.say("Conversation mode on") else { voiceTurn = false; speaker.stop() }
+                    if (Voice.on) speaker.say("Conversation mode on") else { voiceTurn = false; speaker.stop(); Waiting.stop(context) }
                 },
                 voice = if (otherAccount) null else Voice.on,
             )
@@ -2701,6 +2706,7 @@ fun ChatScreen(api: Api, chat: Screen.Chat, go: (Screen) -> Unit) {
                 error = "Not sent: ${e.message ?: "can't reach the bridge"}"
                 sending = false
                 pending = null
+                Waiting.notSent(context) // no reply is coming (dimmed, the effect on `expecting` waits for a redraw)
             }
         }
     }
@@ -2734,6 +2740,7 @@ fun ChatScreen(api: Api, chat: Screen.Chat, go: (Screen) -> Unit) {
                 throw e
             } catch (e: Exception) {
                 error = e.message ?: "Can't reach the bridge"
+                Waiting.notSent(context) // the answer didn't go: nothing else would end the wait begun for it
             }
             answering = false
         }
@@ -3061,7 +3068,7 @@ fun ChatScreen(api: Api, chat: Screen.Chat, go: (Screen) -> Unit) {
                             onLong = {
                                 Voice.on = !Voice.on
                                 settings.speak = Voice.on
-                                if (Voice.on) speaker.say("Conversation mode on") else { voiceTurn = false; speaker.stop() }
+                                if (Voice.on) speaker.say("Conversation mode on") else { voiceTurn = false; speaker.stop(); Waiting.stop(context) }
                             },
                             voice = Voice.on,
                         )

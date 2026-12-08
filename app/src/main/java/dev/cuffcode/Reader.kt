@@ -261,8 +261,6 @@ class Reader(private val api: Api, private val local: Speaker, private val app: 
     /** [marks]: what the caller counted as read for this text, given back by [pause] if it wasn't read through. */
     fun say(text: String, marks: List<String> = emptyList()) {
         if (text.isBlank()) return
-        // Keeps the app in front while this is read, dimmed (see Waiting).
-        if (Voice.on) Waiting.reading(app)
         synchronized(lock) {
             pending++
             busy = true
@@ -270,6 +268,8 @@ class Reader(private val api: Api, private val local: Speaker, private val app: 
             unspoken.add(item)
             queue.trySend(item)
         }
+        // Keeps the app in front while this is read, dimmed (see Waiting). (Once it counts as being read.)
+        if (Voice.on) Waiting.reading(app)
     }
 
     /**
