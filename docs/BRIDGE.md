@@ -687,7 +687,13 @@ channel) or, when the watch is on Wi-Fi and reaches the bridge itself, the watch
 ([ARCHITECTURE.md](ARCHITECTURE.md#dictation)). The request is the same from both: a chunked
 `POST /api/transcribe?pause=<seconds>` with `Authorization: Bearer <token>`, the body 16 kHz 16-bit
 mono PCM streamed as it is recorded; the reply is `200` with lines of JSON streamed back as the audio
-is read (the lines below, ending in `{"text"}` or `{"error"}`). The watch first asks
+is read (the lines below, ending in `{"text"}` or `{"error"}`). The upload says what it is with
+`&sample=1` (a voice sample for Voice match: it is only ever saved as the voiceprint, and answered
+`{"text": "saved", "seconds": n}` or `{"error"}`, never with words) or `&sample=0` (a message: never taken for a
+sample). The watch sets it on every upload, and the phone app passes it on. An upload without it (an older watch
+or phone app) is a sample only within two minutes of `POST /api/voicematch {"record": true}`, as before; the watch
+still sends that before each sample, for an older bridge, which ignores `sample` and goes by it alone. A sample that
+is not saved is written to the bridge's log as `ERROR voice match: the voice sample was not saved: <reason>`. The watch first asks
 `GET /api/transcribe/ready` (same token) to see the speech server is up. Voice match and everything
 else happen in the bridge's speech server, so the verdicts are the same on both routes. A watch off
 the bridge's network can't use the direct route and goes through the phone as before. Nothing about
@@ -875,7 +881,7 @@ All under `%USERPROFILE%\.cuffcode\` (`~/.cuffcode/`):
 | `worker-hooks.json`, `workers/` | The hook that holds background workers to those limits in chats the bridge runs (`bridge/workers.js`; the cuff-code plugin runs the same script in every other session), and, in `workers/<session>.json`, the workers each chat was just allowed, one entry per Agent call (used with the chat's transcript to count what is running; alone only if the transcript can't be read), with a brief `workers/<session>.lock` while a hook updates it. A chat's own limits are kept in `session-models.json`. |
 | `voice.json` | The computer voice, speaking style and model picked on the watch. |
 | `voiceprint.npy`, `voicematch.json` | Your voiceprint for Voice match, and whether it is on and how strict. |
-| `stt.log`, `stt.log.old` | Each dictation pass (length, time, word count; the words themselves only with `CUFF_STT_LOG_TEXT=1`) and voice-match score. At 2 MB the log is moved to `stt.log.old` and a new one starts. |
+| `stt.log`, `stt.log.old` | Each dictation pass (length, time, word count; the words themselves only with `CUFF_STT_LOG_TEXT=1`) and voice-match score; each voice sample (its length, and saved or why not). At 2 MB the log is moved to `stt.log.old` and a new one starts. |
 | `setup-key`, `stt-secret` | The keys of this start of the bridge: to open the setup page, and for the speech server. Only you can read them; both are made again at each start. Treat them like `token`. |
 | `usage.json` | The last usage reading of each account: the week, the five-hour window and the Fable-only week, where its plan has them. |
 | `logins.json` | Which account each login folder's token belongs to (keyed by a hash of the token; no tokens). The desktop app can swap `~/.claude`'s token on an account switch while `claude auth status` still names the old account, so the bridge asks the token itself. |

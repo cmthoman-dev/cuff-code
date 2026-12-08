@@ -315,10 +315,14 @@ function fakeSpeech(port, { real }) {
       } else audio += d.length;
     });
     sock.on('end', () => {
-      if (first && !first.hello) { seen.push({ ...first, audio }); sock.end(JSON.stringify({ text: 'ok' }) + '\n'); }
+      if (!first || first.hello) return;
+      seen.push({ ...first, audio });
+      // A voice sample is answered as the real server does: saved, or an error ([sampleAnswer]); a message with its text.
+      sock.end(JSON.stringify(first.enroll ? (state.sampleAnswer || { text: 'saved', seconds: 12.5 }) : { text: 'ok' }) + '\n');
     });
   });
-  return new Promise((resolve) => server.listen(port, '127.0.0.1', () => resolve({ seen, close: () => server.close() })));
+  const state = { sampleAnswer: null };
+  return new Promise((resolve) => server.listen(port, '127.0.0.1', () => resolve({ seen, state, close: () => server.close() })));
 }
 
 async function readyState(b) {
@@ -369,6 +373,71 @@ test('speech port: the real server (it proves it knows the key) is used, and eve
     const big = await request(b, 'POST', '/api/transcribe', { headers: { Authorization: 'Bearer ' + TOKEN }, body: Buffer.alloc(40 * 1024 * 1024).toString('latin1') }).catch((e) => ({ body: String(e) }));
     assert.match(big.body, /more audio than one message can hold|ECONNRESET|socket hang up/);
   } finally { b.stop(); real.close(); fs.rmSync(root, { recursive: true, force: true }); }
+});
+
+/** A bridge and a speech server it trusts, for the voice sample tests. */
+async function withSpeech(run) {
+  const port = await freePort();
+  const speech = await fakeSpeech(port, { real: true });
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'cw-sample-state-'));
+  fs.writeFileSync(path.join(root, 'stt-secret'), STT_KEY + '\n');
+  const b = await startBridge({ CUFF_STT_PORT: String(port), CUFF_STATE_DIR: root });
+  try {
+    const state = await readyState(b);
+    assert.strictEqual(state.ready, true, JSON.stringify(state) + '\n' + b.output());
+    await run(b, speech);
+  } finally { b.stop(); speech.close(); fs.rmSync(root, { recursive: true, force: true }); }
+}
+
+const upload = (b, query) => request(b, 'POST', '/api/transcribe' + query, { headers: { Authorization: 'Bearer ' + TOKEN }, body: Buffer.alloc(3200).toString('latin1') });
+
+test('voice sample: an upload marked as a sample is a sample, with no voice match recording asked for before', async () => {
+  // The bug: whether an upload was a sample depended on POST /api/voicematch {record} coming first; without it
+  // (Again on the watch, a slow start) the passage was read as a message and its words came back.
+  await withSpeech(async (b, speech) => {
+    const sent = await upload(b, '?pause=2&sample=1');
+    assert.strictEqual(sent.status, 200);
+    assert.deepStrictEqual(sent.body.trim().split('\n').map((l) => JSON.parse(l)), [{ text: 'saved', seconds: 12.5 }]);
+    const got = speech.seen.filter((s) => !s.hello);
+    assert.strictEqual(got.length, 1);
+    assert.strictEqual(got[0].enroll, true);
+    assert.ok(!('pause' in got[0]) && !('match' in got[0]), 'never read as a message');
+    assert.ok(!/ sent$/m.test(b.output()), 'nothing was sent to a chat');
+  });
+});
+
+test('voice sample: a sample that is not saved is an error, said once in the bridge log, never words', async () => {
+  await withSpeech(async (b, speech) => {
+    speech.state.sampleAnswer = { error: 'the downloaded speaker model is not the expected file (checksum differs)' };
+    const sent = await upload(b, '?pause=2&sample=1');
+    assert.deepStrictEqual(sent.body.trim().split('\n').map((l) => JSON.parse(l)), [speech.state.sampleAnswer]);
+    for (let i = 0; i < 20 && !/ERROR voice match/.test(b.output()); i++) await new Promise((r) => setTimeout(r, 100));
+    const lines = b.output().split('\n').filter((l) => /ERROR voice match/.test(l));
+    assert.strictEqual(lines.length, 1, b.output());
+    assert.match(lines[0], /ERROR voice match: the voice sample was not saved: the downloaded speaker model is not the expected file \(checksum differs\)/);
+  });
+});
+
+test('voice sample: an upload marked as a message stays a message even right after a recording was asked for', async () => {
+  await withSpeech(async (b, speech) => {
+    await api(b, 'POST', '/api/voicematch', { record: true });
+    const sent = await upload(b, '?pause=2&sample=0');
+    assert.match(sent.body, /"text":"ok"/);
+    const got = speech.seen.filter((s) => !s.hello);
+    assert.strictEqual(got[0].enroll, undefined);
+    assert.strictEqual(got[0].pause, 2);
+  });
+});
+
+test('voice sample: an older watch (no marker) is a sample only right after the recording was asked for, as before', async () => {
+  await withSpeech(async (b, speech) => {
+    await upload(b, '?pause=2');
+    await api(b, 'POST', '/api/voicematch', { record: true });
+    await upload(b, '?pause=2');
+    await upload(b, '?pause=2');
+    const got = speech.seen.filter((s) => !s.hello).map((s) => !!s.enroll);
+    assert.deepStrictEqual(got, [false, true, false]);
+  });
 });
 
 // --- The permission hook and whatever listens on the bridge's port ---

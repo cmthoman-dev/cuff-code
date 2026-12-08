@@ -11,6 +11,31 @@ object VoiceMatchProblem {
     const val PHONE_BLOCKED = "The phone can't reach the speech server on your computer."
     const val NOT_STARTED = "The speech server on your computer didn't start. Its log there says why."
     const val NOT_READY = "The speech server on your computer isn't ready. Try again in a moment."
+    const val NOT_HEARD = "Didn't hear you: read the text aloud"
+    const val NOT_SAVED = "Nothing was saved. Tap Again to record your voice once more."
+    const val NO_MODEL = "Voice match isn't set up on your computer: its voice model is missing. Nothing was saved."
+    const val NO_ANSWER = "Nothing was saved: your computer didn't answer in time. Tap Again to try once more."
+
+    /**
+     * What the computer answered a voice sample with ([said]: the text of its answer): null when it saved
+     * the voiceprint ("saved"). A sample is never anything else: whatever else came back (only a bridge from
+     * before samples were marked could send words) is not shown, and nothing was saved.
+     */
+    fun reply(said: String): String? = when {
+        said == "saved" -> null
+        said.isBlank() -> NOT_HEARD
+        else -> NOT_SAVED
+    }
+
+    /** What stopped a voice sample on its way ([message]: the error the computer or the connection gave, if any). */
+    fun error(message: String?): String = when {
+        message.isNullOrBlank() -> NO_ANSWER
+        message.contains("speaker model") -> NO_MODEL
+        else -> message
+    }
+
+    /** Problems the setup guide on the phone can fix, which trying again cannot. */
+    fun needsGuide(problem: String) = problem == NOT_SET_UP || problem == NO_MODEL
 
     /**
      * [why]: what stopped the recording (the reason a dictation would have fallen back for).

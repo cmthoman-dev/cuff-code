@@ -19,7 +19,7 @@ licences: where it matters to you, read the linked text.
 | Whisper large-v3-turbo (`mobiuslabsgmbh/faster-whisper-large-v3-turbo`), **optional** | Dictation: speech to words, in place of distil-small.en | Hugging Face | Only if you set `CUFF_STT_MODEL` to `large-v3-turbo`, the first time dictation starts | MIT | About 1.6 GB; [see below](#optional-speech-to-text-whisper-large-v3-turbo) |
 | punct_cap_seg_en (`1-800-BAD-CODE/punct_cap_seg_en`) | Dictation: punctuation and capitals | Hugging Face | The first time dictation starts | Apache-2.0 | Trained on news text; may do worse on casual speech |
 | Silero VAD | Dictation: finds where speech is | Comes inside the faster-whisper package | Nothing to download | MIT | None |
-| `wespeaker_en_voxceleb_CAM++.onnx` | Voice match: your voiceprint | A GitHub release of sherpa-onnx | The first time Voice match is used | Follows the VoxCeleb dataset's licence, CC BY 4.0; the dataset is offered for research | A research-data origin: [read this section](#voice-match-wespeaker-cam) |
+| `wespeaker_en_voxceleb_CAM++.onnx` | Voice match: your voiceprint | Hugging Face (`csukuangfj/speaker-embedding-models`, sherpa-onnx's export) | The first time Voice match is used | Follows the VoxCeleb dataset's licence, CC BY 4.0; the dataset is offered for research | A research-data origin: [read this section](#voice-match-wespeaker-cam) |
 | TontaubeV1.1-int4 (default) or TontaubeV1.1 | Computer voice: the *Natural* model | Hugging Face, by the Tontaube server | The first time the voice server starts | Tontaube Community Model License 1.0 (not open source) | Commercial and service limits and a ban on imitating a person's voice: [read this section](#computer-voice-tontaube) |
 | TontaubeV1.1 Flash | Computer voice: the *Flash* model | Hugging Face, by the Tontaube server | The first time Flash is used | Apache-2.0 | Do not use it to impersonate people or mislead |
 
@@ -95,13 +95,16 @@ Not used unless you ask for it: set `CUFF_STT_MODEL` to `large-v3-turbo` (or `tu
   model trained on VoxCeleb, in ONNX form, run through
   [sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx). WeSpeaker's CAM++ code is adapted from
   Alibaba's 3D-Speaker project (Apache-2.0).
-- **Downloaded:** by `bridge/stt/server.py`, the first time Voice match is used, from sherpa-onnx's
-  ["speaker-recongition-models" release](https://github.com/k2-fsa/sherpa-onnx/releases/tag/speaker-recongition-models)
-  on GitHub (the file is about 29 MB), into `bridge\stt\models\` (a release install:
-  `%LOCALAPPDATA%\cuff-code\stt\models\`, kept across updates). The server checks the file's
-  SHA-256 before it uses it, and refuses a file that differs. The release was made by the sherpa-onnx
-  project from WeSpeaker's model; this page has not checked that conversion beyond the file name and
-  the release notes.
+- **Downloaded:** by `bridge/stt/server.py`, the first time Voice match is used, from the sherpa-onnx
+  author's Hugging Face repository
+  [csukuangfj/speaker-embedding-models](https://huggingface.co/csukuangfj/speaker-embedding-models), at
+  the exact commit named in `bridge\stt\models.json` (the file is about 29 MB), into `bridge\stt\models\`
+  (a release install: `%LOCALAPPDATA%\cuff-code\stt\models\`, kept across updates). The server checks
+  the file's SHA-256 before it uses it, and refuses a file that differs. It used to come from
+  sherpa-onnx's ["speaker-recongition-models" release](https://github.com/k2-fsa/sherpa-onnx/releases/tag/speaker-recongition-models)
+  on GitHub, the same file; a release asset can be replaced (this one was, in December 2026), a commit
+  cannot. The ONNX file was made by the sherpa-onnx project from WeSpeaker's model; this page has not
+  checked that conversion beyond the file name, its SHA-256 and the release notes.
 - **Licence, in the publishers' words:** the sherpa-onnx release says "Each model has its own
   license. Please see the corresponding repository for the specific license of a given model."
   WeSpeaker's [pretrained models page](https://github.com/wenet-e2e/wespeaker/blob/master/docs/pretrained.md)

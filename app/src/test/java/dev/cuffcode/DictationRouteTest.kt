@@ -68,6 +68,12 @@ class DictationRouteTest {
         assertTrue(r.endsWith("\r\n\r\n"))
     }
 
+    /** The upload says what it is: a voice sample is only ever saved as a voiceprint, a message never taken for one. */
+    @Test fun theUploadSaysWhetherItIsAVoiceSample() {
+        assertEquals("https://pc.lan:8787/api/transcribe?pause=2.0&sample=1", DirectSpeech.path("https://pc.lan:8787", 2.0, sample = true))
+        assertEquals("https://pc.lan:8787/api/transcribe?pause=2.0&sample=0", DirectSpeech.path("https://pc.lan:8787", 2.0, sample = false))
+    }
+
     @Test fun audioGoesUpOneChunkPerWriteAndEndsWithTheTerminator() {
         val wire = ByteArrayOutputStream()
         val out = DirectSpeech.ChunkedOut(wire) {}

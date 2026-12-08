@@ -53,7 +53,7 @@ it is a message to a Claude Code chat, and Claude Code keeps chats in its own fo
 (`~/.claude/projects`), as for any session you type. Two copies the project itself keeps:
 
 - `stt.log` records each dictation pass: its length, time, the number of words and, for Voice match,
-  a score. **It does not record what you said** unless you turn on `CUFF_STT_LOG_TEXT=1`
+  a score; and each voice sample for Voice match: its length, and whether it was saved or why not. **It does not record what you said** unless you turn on `CUFF_STT_LOG_TEXT=1`
   (off by default; on the setup page too). Then it holds the words and the text before them, for
   looking into a bad transcript. It is trimmed at 2 MB by moving it to `stt.log.old`, so delete both
   files when you are done.
