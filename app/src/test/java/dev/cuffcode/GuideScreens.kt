@@ -265,13 +265,16 @@ class GuideScreens {
     private fun tapButton(label: String) {
         val button = hasText(label) and androidx.compose.ui.test.hasClickAction()
         var tries = 0
+        val seen = mutableListOf<String>()
         while (true) {
-            check(tries++ < 24) { "$label never came to the middle of the screen" }
+            check(tries++ < 24) { "$label never came to the middle of the screen (where it was: $seen)" }
             val found = compose.onAllNodes(button).fetchSemanticsNodes()
-            if (found.isEmpty()) { swipes(1); continue }
-            val bounds = found.first().boundsInRoot
+            if (found.isEmpty()) { seen += "-"; swipes(1); continue }
+            // (Where it really is, not its bounds clipped to the screen: one just off the top has a clipped centre of 0.)
+            val node = found.first()
             val root = compose.onRoot().fetchSemanticsNode().boundsInRoot
-            val at = (bounds.center.y - root.top) / root.height
+            val at = (node.positionInRoot.y + node.size.height / 2f - root.top) / root.height
+            seen += "%.2f".format(at)
             if (at in 0.3f..0.7f) break
             swipes(if (at > 0.7f) 1 else -1)
         }
@@ -306,6 +309,29 @@ class GuideScreens {
         check(sent.getString("id") == "perm1" && sent.getBoolean("allow") && sent.getInt("option") == 0) { sent.toString() }
         scrollTo("Allowed")
         check(compose.onAllNodes(hasText("Deny") and androidx.compose.ui.test.hasClickAction()).fetchSemanticsNodes().isEmpty()) { "the buttons stayed after the answer" }
+    }
+
+    /**
+     * A lasting rule's button shows all of what it allows and, on the last line, where (here as long a rule as the
+     * bridge sends, 120 characters, cut there with "…"): nothing of it is hidden behind an ellipsis.
+     */
+    @Test fun aLongRuleShowsItsWholeTextAndScope() {
+        val stack = mutableStateListOf<Screen>(Screen.Home, Screen.Chat(PROJECT, "s-longrule", "Run the tile tests"))
+        openChat(stack, ready = "Allow Bash?")
+        scrollTo("this project")
+        val node = compose.onAllNodes(hasText("this project", substring = true), useUnmergedTree = true).fetchSemanticsNodes()
+            .first { androidx.compose.ui.semantics.SemanticsActions.GetTextLayoutResult in it.config }
+        val layouts = mutableListOf<androidx.compose.ui.text.TextLayoutResult>()
+        node.config[androidx.compose.ui.semantics.SemanticsActions.GetTextLayoutResult].action?.invoke(layouts)
+        val layout = layouts.single()
+        val text = layout.layoutInput.text.text
+        check(text.startsWith(LONG_RULE.substringBefore(" · "))) { text }
+        check((0 until layout.lineCount).none { layout.isLineEllipsized(it) } && !layout.hasVisualOverflow) {
+            "the detail was cut: ${layout.lineCount} lines of \"$text\""
+        }
+        check(layout.lineCount > 2) { "a 120-character rule on ${layout.lineCount} lines" }
+        val last = text.substring(layout.getLineStart(layout.lineCount - 1), layout.getLineEnd(layout.lineCount - 1)).trim()
+        check(last == "this project") { "the last line is \"$last\"" }
     }
 
     /** Deny from the chat: a plain no, with no choice named. */
@@ -651,6 +677,8 @@ class GuideScreens {
     /** A permission prompt in its chat: what it asks, then (scrolled) its answers. */
     @Test fun chatPermission() = shot("chat-permission", Screen.Home, Screen.Chat(PROJECT, "s-perm", "Run the trail tests"), ready = "Allow Bash?", settle = 10)
     @Test fun chatPermissionLower() = shot("chat-permission-lower", Screen.Home, Screen.Chat(PROJECT, "s-perm", "Run the trail tests"), ready = "Allow Bash?", settle = 10, scroll = 4)
+    /** A rule as long as the bridge sends one: the button grows to show all of it, and its scope. */
+    @Test fun chatPermissionLongRule() = shot("chat-permission-long-rule", Screen.Home, Screen.Chat(PROJECT, "s-longrule", "Run the tile tests"), ready = "Allow Bash?", settle = 10, scroll = 7)
     @Test fun dimmedChatPermission() {
         shot("chat-dim-permission", Screen.Home, Screen.Chat(PROJECT, "s-perm", "Run the trail tests"), ready = "Allow Bash?", settle = 10, dim = true)
         org.junit.Assert.assertEquals("Waiting for permission", Dimmed.plain?.status)
@@ -813,6 +841,11 @@ class GuideScreens {
             obj("project" to project, "id" to id, "title" to title, "updated" to ago(minutes), "threads" to 0, "helpers" to helpers,
                 "busy" to busy, "asking" to false, "cloud" to cloud, "alt" to "", "resolved" to resolved, "status" to status, "paused" to "", "permission" to permission)
 
+        /** A rule as long as the bridge sends one (cut at 120 characters with "…"), then its scope, as the bridge joins them. */
+        val LONG_RULE = ("Bash(./gradlew :app:testDebugUnitTest --tests dev.trail.offline.TileCacheTest --tests dev.trail.offline.DownloadQueueTest:*)").let {
+            if (it.length > 120) it.take(119) + "…" else it
+        } + " · this project"
+
         /** The home list's working chat is blocked on a permission prompt (the pictures and tests of that set this). */
         @Volatile var homePermission = false
 
@@ -919,6 +952,15 @@ class GuideScreens {
                         obj("question" to "Which extras?", "header" to "Extras", "multiSelect" to true, "options" to arr(
                             obj("label" to "Map", "description" to "A small map"), obj("label" to "Photos", "description" to "The trail photos"))),
                     ),
+                ),
+            ) else if ("s-longrule" in query) obj(
+                "messages" to arr(
+                    obj("role" to "user", "label" to "", "time" to fixed(3), "text" to "Run the tile cache tests.", "cards" to arr()),
+                ),
+                "busy" to true, "error" to "", "cloud" to "", "context" to 9, "ask" to "", "model" to "Opus 5.5 · high",
+                "permission" to obj(
+                    "id" to "perm2", "time" to fixed(1), "tool" to "Bash", "text" to "./gradlew :app:testDebugUnitTest --tests dev.trail.offline.TileCacheTest", "where" to "trailhead-app", "more" to 0,
+                    "options" to arr(obj("label" to "Always allow", "detail" to LONG_RULE)),
                 ),
             ) else if ("s-perm" in query) obj(
                 "messages" to arr(

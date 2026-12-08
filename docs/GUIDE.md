@@ -280,7 +280,9 @@ it: open the chat.
 1. **Allow**: just this once.
 2. **The choices the prompt offers**, if any: *Always allow* a command like this one in this
    project, *Allow this session*, or *Allow all edits* for this session. These are the "Yes, and don't
-   ask again" lines of the prompt at the computer, and do the same. (They need the *cuff-code* plugin
+   ask again" lines of the prompt at the computer, and do the same. The button shows all of what the
+   choice allows, over as many lines as it takes, and where it applies (*this project*, *everywhere*)
+   on the last line, never cut. (They need the *cuff-code* plugin
    from this release; with an older one only Allow and Deny show.)
 3. **Deny**: Claude is told no ("Denied from the watch.").
 

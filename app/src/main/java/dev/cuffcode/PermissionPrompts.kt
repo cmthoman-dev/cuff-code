@@ -35,8 +35,18 @@ object PermissionPrompts {
     /** The buttons, top to bottom: Allow, each choice the prompt offers, Deny. Each is a label, a line under it, and its answer. */
     fun buttons(p: PermissionPrompt): List<Triple<String, String?, Answer>> =
         listOf(Triple("Allow", "Just this once", Answer(true))) +
-            p.options.mapIndexed { n, o -> Triple(o.label, o.detail.ifBlank { null }, Answer(true, n)) } +
+            p.options.mapIndexed { n, o -> Triple(o.label, detailLines(o.detail).ifBlank { null }, Answer(true, n)) } +
             listOf(Triple("Deny", "Claude is told no", Answer(false)))
+
+    /**
+     * A choice's detail as its button shows it: what it allows, then where the rule applies ("this project",
+     * "everywhere") on a line by itself, so the scope of a lasting rule is never the part that is cut. The bridge
+     * sends them as "what · scope" (a detail with no " · " is shown as it is). The button shows every line.
+     */
+    fun detailLines(detail: String): String {
+        val at = detail.lastIndexOf(" · ")
+        return if (at < 0) detail else detail.substring(0, at) + "\n" + detail.substring(at + 3)
+    }
 
     /** What the chat says once an answer is on its way, or in (until the bridge shows the prompt gone). */
     fun sent(answer: Answer, sending: Boolean): String = when {
@@ -70,6 +80,7 @@ fun ScalingLazyListScope.permissionPrompt(p: PermissionPrompt, busy: Boolean, on
         }
     }
     PermissionPrompts.buttons(p).forEachIndexed { n, (label, detail, answer) ->
-        item(key = "$key:$n") { RowChip(label, detail, primary = n == 0, enabled = !busy) { onAnswer(answer) } }
+        // (The detail wraps onto as many lines as it needs: what a lasting rule allows, and where, is never cut.)
+        item(key = "$key:$n") { RowChip(label, detail, primary = n == 0, enabled = !busy, secondaryLines = Int.MAX_VALUE) { onAnswer(answer) } }
     }
 }

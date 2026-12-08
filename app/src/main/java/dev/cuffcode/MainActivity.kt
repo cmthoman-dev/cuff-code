@@ -770,6 +770,8 @@ fun RowChip(
     swatch: CuffScheme? = null,
     /** A long press, when the row has one. */
     onLong: (() -> Unit)? = null,
+    /** How many lines [secondary] may take before it is cut: one, unless every word of it must show. */
+    secondaryLines: Int = 1,
     onClick: () -> Unit,
 ) {
     // A chip has no long press of its own: time the press, and let the tap that ends it pass.
@@ -798,7 +800,7 @@ fun RowChip(
     }
     Chip(
         label = { Text(label, maxLines = 2, overflow = TextOverflow.Ellipsis) },
-        secondaryLabel = secondary?.let { { Text(it, maxLines = 1, overflow = TextOverflow.Ellipsis) } },
+        secondaryLabel = secondary?.let { { Text(it, maxLines = secondaryLines, overflow = TextOverflow.Ellipsis) } },
         onClick = { if (held) held = false else onClick() },
         interactionSource = source,
         enabled = enabled,

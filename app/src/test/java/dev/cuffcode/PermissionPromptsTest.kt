@@ -44,7 +44,16 @@ class PermissionPromptsTest {
             listOf(PermissionPrompts.Answer(true), PermissionPrompts.Answer(true, 0), PermissionPrompts.Answer(true, 1), PermissionPrompts.Answer(false)),
             buttons.map { it.third },
         )
-        assertEquals("Bash(npm test:*) · this project", buttons[1].second)
+        // The scope of a lasting rule on a line by itself.
+        assertEquals("Bash(npm test:*)\nthis project", buttons[1].second)
+        assertEquals("this session", buttons[2].second)
+    }
+
+    @Test fun theScopeOfARuleGoesOnALineByItself() {
+        assertEquals("WebFetch\neverywhere", PermissionPrompts.detailLines("WebFetch · everywhere"))
+        // Only the last " · " is the scope's: one inside the rule stays.
+        assertEquals("Bash(a · b)\nthis project", PermissionPrompts.detailLines("Bash(a · b) · this project"))
+        assertEquals("files in notes", PermissionPrompts.detailLines("files in notes"))
     }
 
     @Test fun theChatsMessagesCarryThePrompt() {

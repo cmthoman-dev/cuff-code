@@ -85,7 +85,7 @@ CALLOUTS = {
     "settings-12": [(240, 345)],
     "chat-question": [(240, 210), (240, 342), (240, 440)],
     "chat-permission": [(240, 192), (240, 270)],
-    "chat-permission-lower": [(240, 110), (240, 225), (240, 335)],
+    "chat-permission-lower": [(240, 110), (240, 230), (240, 350)],
     "chat-dim-permission": [(240, 225), (240, 290)],
     "home-permission": [(240, 208)],
     "chat-plan": [(240, 300)],

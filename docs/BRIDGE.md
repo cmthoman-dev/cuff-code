@@ -812,7 +812,10 @@ the chat it belongs to, where it can be answered too:
   each said plainly (`bridge/permissions.js`): a rule that allows (*Always allow* `Bash(npm test:*)` · this
   project, or *Allow this session*), accepting edits for the session (*Allow all edits*), or folders to
   allow. A rule that denies or asks, any other mode (bypassing permissions among them) and anything not
-  plainly shaped is not offered. They are offered only to a hook that says it can carry one back
+  plainly shaped is not offered. A `detail` is what the choice allows, cut at 120 characters (ending
+  in "…"), then " · " and where it applies (this project, everywhere): the scope is added after the
+  cut, so it is always there, and the watch shows the whole detail with the scope on a line by itself.
+  They are offered only to a hook that says it can carry one back
   (`hookVersion` 3, from this release); an older hook's prompts get Allow and Deny only. The answer
   names a choice by its place in `options`; the hook then takes the suggestion at that place in **the hook's
   input** (never one the bridge sends) and returns it to Claude Code as `updatedPermissions` with the allow,
