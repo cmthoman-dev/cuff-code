@@ -61,6 +61,12 @@ class DictationScreens {
     /** Why it is off, as the bridge words it (empty: it did not say). */
     @Volatile private var serverWhy = ""
 
+    /** The start of what the watch sent the phone over the audio channel. */
+    private val toPhone = ByteArrayOutputStream()
+
+    /** The first line the watch sent the phone with the audio: where it goes, and what it is. */
+    private fun firstLine() = org.json.JSONObject(synchronized(toPhone) { String(toPhone.toByteArray(), Charsets.ISO_8859_1) }.substringBefore('\n'))
+
     /** Every request the watch had the phone pass to the bridge (url and body), in order. */
     private val askedBridge = java.util.concurrent.CopyOnWriteArrayList<String>()
 
@@ -119,7 +125,11 @@ class DictationScreens {
             }
         }
         val channel = mock(ChannelClient.Channel::class.java)
-        val audioIn: OutputStream = object : OutputStream() { override fun write(b: Int) {} }
+        // What the watch writes into the channel: its first line (where to, and what the audio is) is kept.
+        val audioIn: OutputStream = object : OutputStream() {
+            override fun write(b: Int) { if (toPhone.size() < 4096) toPhone.write(b) }
+            override fun write(b: ByteArray, off: Int, len: Int) { if (toPhone.size() < 4096) toPhone.write(b, off, minOf(len, 4096)) }
+        }
         ShadowWearable.channels = mock(ChannelClient::class.java).also {
             `when`(it.openChannel(anyString(), anyString())).thenReturn(Tasks.forResult(channel))
             `when`(it.getOutputStream(channel)).thenReturn(Tasks.forResult(audioIn))
@@ -269,17 +279,35 @@ class DictationScreens {
     }
 
     /**
-     * The bug: a sample the bridge read as an ordinary message (it was not told one was coming, as after
-     * Again) came back as its words, and the screen showed them with only Again and Close. It now says
-     * what happened; and Again tells the bridge a sample is coming before it records, which it never did.
+     * The bug: whether an upload was a voice sample depended on a separate request before it, so the two could
+     * disagree and the passage was read as a message. The upload itself now says it is a sample.
      */
     @Test
-    fun enrollReadAsAMessage() {
+    fun enrollUploadSaysItIsASample() {
+        val screen = open(enroll = true)
+        pass(1500)
+        org.junit.Assert.assertEquals(true, firstLine().optBoolean("sample", false))
+        org.junit.Assert.assertTrue(firstLine().has("sample"))
+        screen.onBackPressedDispatcher.onBackPressed()
+        pass(300)
+    }
+
+    @Test
+    fun dictationUploadSaysItIsAMessage() {
+        open()
+        pass(1500)
+        org.junit.Assert.assertTrue(firstLine().has("sample"))
+        org.junit.Assert.assertEquals(false, firstLine().getBoolean("sample"))
+    }
+
+    /** Sent the words of the passage back (only a bridge from before samples were marked can): nothing saved, no words shown, no Send. */
+    @Test
+    fun enrollAnsweredWithWordsSavesNothing() {
         val screen = sampleAnswered("""{"text":"Hi Claude, can you check the build and run the tests?"}""")
         org.junit.Assert.assertEquals("FAILED", stateOf(screen, "stage").toString())
-        org.junit.Assert.assertEquals(VoiceMatchProblem.NOT_A_SAMPLE, stateOf(screen, "problem"))
+        org.junit.Assert.assertEquals(VoiceMatchProblem.NOT_SAVED, stateOf(screen, "problem"))
         org.junit.Assert.assertEquals(listOf("Again", "Close"), labelsOf(screen))
-        screen.shot("voice-match-not-a-sample")
+        noWayToSend(screen)
         // (Settings tells the bridge of the first sample, before this screen opens: not this screen.)
         org.junit.Assert.assertFalse(askedBridge.any { org.json.JSONObject(it).getString("url").endsWith("/api/voicematch") })
         tap(screen, "Again")
@@ -297,7 +325,11 @@ class DictationScreens {
         org.junit.Assert.assertEquals(VoiceMatchProblem.NO_MODEL, stateOf(screen, "problem"))
         org.junit.Assert.assertEquals(listOf("Install\nguide", "Close"), labelsOf(screen))
         screen.shot("voice-match-no-model")
-        org.junit.Assert.assertFalse(screen.isFinishing)
+        noWayToSend(screen)
+        // Close leaves, saving nothing.
+        tap(screen, "Close")
+        org.junit.Assert.assertTrue(screen.isFinishing)
+        org.junit.Assert.assertEquals(android.app.Activity.RESULT_CANCELED, shadowOf(screen).resultCode)
     }
 
     /** Words that came through before an error are never offered to Send on the sample screen (Send there would count as saved). */
@@ -315,6 +347,34 @@ class DictationScreens {
         pass(1500)
         org.junit.Assert.assertEquals("FAILED", stateOf(screen, "stage").toString())
         org.junit.Assert.assertEquals("The speech server stopped", stateOf(screen, "problem"))
+        noWayToSend(screen)
+    }
+
+    /** The connection lost in the middle of a sample: an error for the sample, never the check screen or Send. */
+    @Test
+    fun enrollConnectionLost() {
+        val screen = open(enroll = true)
+        pass(1500)
+        toWatch.close() // the phone's side of the channel gone while you read
+        pass(300)
+        VoiceActivity::class.java.getDeclaredField("stopAsked").apply { isAccessible = true }.setBoolean(screen, true)
+        speaking = false
+        pass(1500)
+        org.junit.Assert.assertEquals("FAILED", stateOf(screen, "stage").toString())
+        noWayToSend(screen)
+    }
+
+    /**
+     * Wherever a sample ends, nothing on the screen sends it as a message: not the check screen, no Send
+     * button, and the send itself refuses (a result of OK is what Settings reads as "saved").
+     */
+    private fun noWayToSend(screen: VoiceActivity) {
+        org.junit.Assert.assertNotEquals("REVIEW", stateOf(screen, "stage").toString())
+        org.junit.Assert.assertFalse(labelsOf(screen).toString(), labelsOf(screen).any { it.contains("Send") })
+        screen.runOnUiThread { VoiceActivity::class.java.getDeclaredMethod("send").apply { isAccessible = true }.invoke(screen) }
+        pass(200)
+        org.junit.Assert.assertFalse(screen.isFinishing)
+        org.junit.Assert.assertNotEquals(android.app.Activity.RESULT_OK, shadowOf(screen).resultCode)
     }
 
     /** The texts of the screen's tappable things, left to right (buttons labelled by a Text inside them). */

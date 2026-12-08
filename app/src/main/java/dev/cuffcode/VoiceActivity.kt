@@ -245,6 +245,8 @@ class VoiceActivity : ComponentActivity() {
     }
 
     private fun send() {
+        // A voice sample is never a message: it ends saved (in [start]) or not at all.
+        if (enrolling) { MicLog.why("send refused: a voice sample is not a message"); return }
         setResult(Activity.RESULT_OK, Intent().putExtra(EXTRA_TEXT, text.trim()))
         finish()
     }
@@ -276,8 +278,8 @@ class VoiceActivity : ComponentActivity() {
         removed.clear()
         parts = emptyList()
         note = ""
-        // The bridge takes the next recording as a voice sample only when told just before (Settings told it
-        // for the first one): Again tells it once more, else the sample was read as an ordinary message.
+        // The upload itself says it is a voice sample ([where], [DirectSpeech.path]). A bridge or phone app from
+        // before that goes by being told just before instead (Settings tells it for the first one): Again tells it once more.
         val again = enrolling && samples++ > 0
         recording = lifecycleScope.launch {
             val result = runCatching {
@@ -390,7 +392,8 @@ class VoiceActivity : ComponentActivity() {
     }
 
     /** The bridge (the PC whose speech server turns it into text), for the phone to relay to. */
-    private fun where(): String = Settings(this).let { JSONObject().put("url", it.url).put("token", it.token).put("pin", it.pin).put("pause", it.voicePause).toString() }
+    /** ([sample]: the audio is a voice sample for Voice match, which the bridge only ever saves as one, or a message.) */
+    private fun where(): String = Settings(this).let { JSONObject().put("url", it.url).put("token", it.token).put("pin", it.pin).put("pause", it.voicePause).put("sample", enrolling).toString() }
 
     /** The phone to relay through, and whether it is nearby (Bluetooth) or only reached through the cloud. */
     private class Phone(val id: String, val nearby: Boolean)
@@ -544,7 +547,7 @@ class VoiceActivity : ComponentActivity() {
             }
             if (!up) { pipe.discard(); throw NeedsFallback("the speech server isn't ready") }
             return withContext(Dispatchers.IO) {
-                val d = try { diag.timed("dopen") { DirectSpeech.open(base, settings.token, settings.pin, settings.voicePause.toDouble(), probe) } }
+                val d = try { diag.timed("dopen") { DirectSpeech.open(base, settings.token, settings.pin, settings.voicePause.toDouble(), probe, enrolling) } }
                 catch (e: Exception) { throw DirectUnreachable(e.message ?: "the stream wouldn't open") }
                 openDirect = d.close
                 val link = answers(d.input, "The PC")

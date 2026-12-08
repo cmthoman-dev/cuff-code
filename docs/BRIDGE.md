@@ -687,7 +687,13 @@ channel) or, when the watch is on Wi-Fi and reaches the bridge itself, the watch
 ([ARCHITECTURE.md](ARCHITECTURE.md#dictation)). The request is the same from both: a chunked
 `POST /api/transcribe?pause=<seconds>` with `Authorization: Bearer <token>`, the body 16 kHz 16-bit
 mono PCM streamed as it is recorded; the reply is `200` with lines of JSON streamed back as the audio
-is read (the lines below, ending in `{"text"}` or `{"error"}`). The watch first asks
+is read (the lines below, ending in `{"text"}` or `{"error"}`). The upload says what it is with
+`&sample=1` (a voice sample for Voice match: it is only ever saved as the voiceprint, and answered
+`{"text": "saved", "seconds": n}` or `{"error"}`, never with words) or `&sample=0` (a message: never taken for a
+sample). The watch sets it on every upload, and the phone app passes it on. An upload without it (an older watch
+or phone app) is a sample only within two minutes of `POST /api/voicematch {"record": true}`, as before; the watch
+still sends that before each sample, for an older bridge, which ignores `sample` and goes by it alone. A sample that
+is not saved is written to the bridge's log as `ERROR voice match: the voice sample was not saved: <reason>`. The watch first asks
 `GET /api/transcribe/ready` (same token) to see the speech server is up. Voice match and everything
 else happen in the bridge's speech server, so the verdicts are the same on both routes. A watch off
 the bridge's network can't use the direct route and goes through the phone as before. Nothing about
