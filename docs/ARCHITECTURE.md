@@ -319,8 +319,9 @@ What comes first when more than one holds: the dictation screen, then a reading,
 pause after a reading. Leaving the app is noticed as one of its screens stops with the screen on and
 none of the others is up (going from the chat to the dictation screen and back is not leaving: the new
 screen is up before the old one stops). It is acted on at once: moments after nothing of the app shows,
-Wear OS freezes its process, and a look put off until later never happens. Waiting for a
-permission answer (issue #20) gets a line in `Ongoing.of`.
+Wear OS freezes its process, and a look put off until later never happens. A chat blocked
+on a permission prompt (*Waiting for permission* in the chat and the lists) still counts as Claude working
+here, so the notice says *Waiting for the reply*; a separate line for it would go in `Ongoing.of`.
 
 The notice is a notification, so on Android 13 and later it needs the notifications permission, which the
 app otherwise asks for only when reply notifications are switched on. Turning conversation mode on (a long

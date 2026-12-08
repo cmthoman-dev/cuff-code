@@ -251,9 +251,7 @@ class DictationScreens {
         val screen = open(enroll = true)
         pass(2500)
         org.junit.Assert.assertFalse("the screen closed", screen.isFinishing)
-        // (The stage is held in `stageState`, as each change of it is told to the ongoing activity.)
-        fun state(name: String) = (VoiceActivity::class.java.declaredFields.first { it.name == name + "\$delegate" || it.name == name + "State" }
-            .apply { isAccessible = true }.get(screen) as androidx.compose.runtime.State<*>).value
+        fun state(name: String) = stateOf(screen, name)
         org.junit.Assert.assertEquals("FAILED", state("stage").toString())
         org.junit.Assert.assertEquals(VoiceMatchProblem.NOT_SET_UP, state("problem"))
         screen.shot("voice-match-no-dictation")
@@ -264,8 +262,10 @@ class DictationScreens {
         org.junit.Assert.assertEquals(android.app.Activity.RESULT_CANCELED, shadowOf(screen).resultCode)
     }
 
+    // (The stage is held in `stageState`, as each change of it is told to the ongoing activity; the rest are `<name>$delegate`.)
     private fun stateOf(screen: VoiceActivity, name: String) =
-        (VoiceActivity::class.java.getDeclaredField(name + "\$delegate").apply { isAccessible = true }.get(screen) as androidx.compose.runtime.State<*>).value
+        (VoiceActivity::class.java.declaredFields.first { it.name == name + "\$delegate" || it.name == name + "State" }
+            .apply { isAccessible = true }.get(screen) as androidx.compose.runtime.State<*>).value
 
     /** A voice sample read aloud, then Send: the computer's answer is [answer] (a JSON line). */
     private fun sampleAnswered(answer: String): VoiceActivity {
