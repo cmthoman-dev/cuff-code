@@ -534,6 +534,14 @@ is off, full strength when it is on.
 
   Previous and Next also resume a paused reading. A message here is one piece of reading: a reply, or the
   new replies read together when several came at once.
+- **The dial changes the volume** while a reply is read aloud or paused (in conversation mode or not): turn
+  the crown or bezel clockwise for louder, anticlockwise for quieter, about one volume step per click. The
+  level shows for a moment as a thin arc along the right edge, beside the crown, and fades about a second
+  after the last change. It is the watch's media volume, so it sets the speaker or, with earbuds paired
+  to the watch, the earbuds. When nothing is being read the dial scrolls the chat as usual. On the dimmed
+  screen it doesn't change the volume: wake the screen first.
+
+  <img src="guide/annotated/chat-reading-volume.png" width="250" alt="The reading's volume at the right edge while the dial changes it">
 - **Earbuds and headset buttons** do the same without touching the watch, for any reading (in
   conversation mode or not): reading aloud is a media session, like a music app's. Play/pause (a single tap on most earbuds) pauses or resumes, next and
   previous (often a double or triple tap) skip between messages, and stop ends the reading. The watch's

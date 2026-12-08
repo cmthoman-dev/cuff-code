@@ -83,6 +83,8 @@ class Speaker(context: Context) {
         }
     }.also { created ->
         tts = created
+        // (Played as the computer's voice is, so the dial's volume is the one it plays at: see ReadingVolume.)
+        runCatching { created.setAudioAttributes(READ_ALOUD_AUDIO) }
         created.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
             override fun onStart(id: String?) = reached(id, 0)
             override fun onRangeStart(id: String?, start: Int, end: Int, frame: Int) = reached(id, start)

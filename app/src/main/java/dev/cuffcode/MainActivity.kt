@@ -17,6 +17,7 @@ import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.rotary.onPreRotaryScrollEvent
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -446,7 +447,9 @@ fun WatchApp(stack: SnapshotStateList<Screen>, api: Api, settings: Settings, exi
                         // Dimmed in conversation mode, the plain screen below stands in for the chat: this is laid out
                         // as ever, its effects run, but it is not drawn (see Dimmed).
                         val undrawn = Showing.ambient && Voice.on && Dimmed.plain != null && !isBackground
-                        Box(Modifier.fillMaxSize().then(if (undrawn) Modifier.drawWithContent {} else Modifier)) {
+                        // While a reply is read aloud the dial changes its volume (before the list it would scroll); else it scrolls as ever.
+                        Box(Modifier.fillMaxSize().onPreRotaryScrollEvent { !isBackground && ReadingVolume.turn(liveContext, it.verticalScrollPixels) }
+                            .then(if (undrawn) Modifier.drawWithContent {} else Modifier)) {
                             Render(screen, api, settings, homePager, go, back)
                         }
                     }
@@ -474,6 +477,8 @@ fun WatchApp(stack: SnapshotStateList<Screen>, api: Api, settings: Settings, exi
                             Modifier.align(Alignment.BottomCenter).padding(bottom = 7.dp + inset + (if (chatRef.reply.value != null) 21.dp * shown else 0.dp)),
                         )
                     }
+                    // The reading's volume, for a moment after the dial changes it (see ReadingVolume).
+                    if (!isBackground) VolumeArc()
                 }
                 // Ambient mode: dimmed, mostly black, while the screen sleeps.
                 // In conversation mode a chat has a plain screen of its own (words and status, see Dimmed); else this dimming.

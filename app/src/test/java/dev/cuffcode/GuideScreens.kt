@@ -11,6 +11,7 @@ import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipe
 import androidx.compose.ui.test.click
 import androidx.compose.ui.test.longClick
+import androidx.compose.ui.test.performRotaryScrollInput
 import androidx.test.core.app.ApplicationProvider
 import com.github.takahirom.roborazzi.captureRoboImage
 import javax.net.ssl.SSLServerSocket
@@ -180,6 +181,7 @@ class GuideScreens {
         Showing.ambient = false
         Voice.current?.pause()
         speech.countDown()
+        ReadingVolume.hide()
     }
 
     /** A swipe from the right of the screen to its left (a page beside the current one comes in), or back with [back]. */
@@ -677,6 +679,55 @@ class GuideScreens {
         until("the next button didn't skip") { org.robolectric.shadows.ShadowLooper.idleMainLooper(); !reader.reading }
         idleSteps(3)
         check(!overlayShown()) { "the overlay stayed after the reading ended" }
+    }
+
+    /** The reading's volume at the right edge, a moment after the dial changed it. */
+    @Test fun chatReadingVolume() {
+        openChat(mutableStateListOf(Screen.Home, chat))
+        swipes(-12)
+        startReading()
+        ReadingVolume.show(9, 0, 15)
+        idleSteps(3) // (well inside the second it shows)
+        compose.onRoot().captureRoboImage("../docs/guide/screens/chat-reading-volume.png")
+    }
+
+    private val audio get() = context.getSystemService(android.media.AudioManager::class.java)
+    @OptIn(androidx.compose.ui.test.ExperimentalTestApi::class)
+    private fun turnDial(detents: Int) {
+        val px = android.view.ViewConfiguration.get(context).scaledVerticalScrollFactor * detents
+        compose.onRoot().performRotaryScrollInput { rotateToScrollVertically(px) }
+        idleSteps(2)
+    }
+
+    /** While a reply is read aloud the dial changes the reading's volume, clockwise louder, and shows it at the edge. */
+    @Test fun theDialChangesTheVolumeWhileReading() {
+        openChat(mutableStateListOf(Screen.Home, chat))
+        swipes(-12)
+        val stream = ReadingVolume.stream
+        audio.setStreamVolume(stream, 5, 0)
+        startReading()
+        turnDial(3)
+        check(audio.getStreamVolume(stream) == 8) { "louder by three: ${audio.getStreamVolume(stream)}" }
+        check(ReadingVolume.shown) { "the level didn't show" }
+        turnDial(-2)
+        check(audio.getStreamVolume(stream) == 6) { "quieter by two: ${audio.getStreamVolume(stream)}" }
+        compose.mainClock.advanceTimeBy(ReadingVolume.SHOWN_MS + 600)
+        idleSteps(2)
+        check(!ReadingVolume.shown) { "the level stayed" }
+    }
+
+    /**
+     * With nothing read aloud the dial leaves the volume alone and goes on to the chat, which scrolls as ever.
+     * (That it scrolls is checked on the emulated watch: the test library's dial doesn't scroll a list here.)
+     */
+    @Test fun theDialLeavesTheVolumeWhenNothingIsRead() {
+        openChat(mutableStateListOf(Screen.Home, chat))
+        val stream = ReadingVolume.stream
+        audio.setStreamVolume(stream, 5, 0)
+        turnDial(6)
+        idleSteps(4)
+        check(audio.getStreamVolume(stream) == 5) { "the volume changed: ${audio.getStreamVolume(stream)}" }
+        check(!ReadingVolume.shown) { "the level showed" }
     }
 
     /**

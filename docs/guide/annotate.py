@@ -52,6 +52,8 @@ CALLOUTS = {
     # Reading aloud: the playback controls a long press opens; paused, and a project's chat: no callouts.
     "chat-reading": [(128, 265)],
     "chat-reading-paused": [],
+    # The reading's volume at the right edge while the dial turns: no callouts.
+    "chat-reading-volume": [],
     "project-reading": [],
     "chat-bar": [(216, 36), (240, 56)],
     "model": [(395, 222), (240, 335), (240, 417)],

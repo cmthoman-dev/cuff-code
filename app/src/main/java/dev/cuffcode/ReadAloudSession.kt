@@ -2,7 +2,6 @@ package dev.cuffcode
 
 import android.content.Context
 import android.content.Intent
-import android.media.AudioAttributes
 import android.media.MediaMetadata
 import android.media.session.MediaSession
 import android.media.session.PlaybackState
@@ -53,7 +52,7 @@ class ReadAloudSession(context: Context, private val controls: ReadAloudControls
     private fun create(): MediaSession? = runCatching {
         MediaSession(app, "Cuff Code reading").also {
             it.setCallback(ReadAloudCallback(controls), main)
-            it.setPlaybackToLocal(AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_MEDIA).setContentType(AudioAttributes.CONTENT_TYPE_SPEECH).build())
+            it.setPlaybackToLocal(READ_ALOUD_AUDIO)
             session = it
         }
     }.onFailure { android.util.Log.e("CuffCode", "media session", it) }.getOrNull()

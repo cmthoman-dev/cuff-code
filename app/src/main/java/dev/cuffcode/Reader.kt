@@ -62,7 +62,7 @@ class OpusPlayer(leadSeconds: Double = 1.5) {
         track = try {
             AudioTrack.Builder()
                 .setAudioAttributes(
-                    AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_MEDIA).setContentType(AudioAttributes.CONTENT_TYPE_SPEECH).build(),
+                    READ_ALOUD_AUDIO,
                 )
                 .setAudioFormat(
                     AudioFormat.Builder().setSampleRate(rate).setChannelMask(AudioFormat.CHANNEL_OUT_MONO).setEncoding(AudioFormat.ENCODING_PCM_16BIT).build(),
