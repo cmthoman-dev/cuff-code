@@ -5395,6 +5395,18 @@ async function sttEnsure() {
   return false;
 }
 
+/**
+ * Whether an upload to /api/transcribe is a voice sample (for the voiceprint) rather than a message.
+ * [marker]: its `sample` query value. A watch that knows it says so on every upload: "1" is a sample, "0"
+ * a message, whatever else was asked. An older watch says nothing: then it is a sample only right after
+ * POST /api/voicematch {record} ([armed]), as before.
+ */
+function sttIsSample(marker, armed) {
+  if (marker === '1') return true;
+  if (marker === '0') return false;
+  return !!armed;
+}
+
 /** Pipes one voice message through to the speech server and its answers back, both as they come. */
 async function sttStream(req, res) {
   for (let i = 0; i < 40 && !(await sttEnsure()) && Date.now() >= stt.foreignUntil; i++) await new Promise((r) => setTimeout(r, 500));
@@ -5405,13 +5417,24 @@ async function sttStream(req, res) {
   sock.setNoDelay(true);
   // First line: the settings for this message (seconds of quiet that end a sentence, voice match), or,
   // right after the watch asked to record your voice, that this is the sample for the voiceprint.
-  const pause = Math.min(Math.max(Number(new URL(req.url, 'http://x').searchParams.get('pause')) || 2, 0.5), 10);
-  const enrolling = Date.now() < voiceMatch.enrollUntil;
+  const params = new URL(req.url, 'http://x').searchParams;
+  const pause = Math.min(Math.max(Number(params.get('pause')) || 2, 0.5), 10);
+  const enrolling = sttIsSample(params.get('sample'), Date.now() < voiceMatch.enrollUntil);
   voiceMatch.enrollUntil = 0;
   sock.write(JSON.stringify({ ...(enrolling ? { enroll: true, file: VOICEPRINT_FILE } : { pause, match: voiceMatchInfo().on, level: voiceMatch.level }), ...sttSign() }) + '\n');
   if (enrolling) {
-    // Saved: voice match goes on, as that's what the sample was recorded for.
-    sock.on('data', (d) => { if (String(d).includes('"saved"')) { try { voiceMatchSet(true); } catch {} } });
+    // A sample's answer is "saved" or an error, never words. Saved: voice match goes on, as that's what the
+    // sample was recorded for. Not saved: said once in this log, so a refused speaker model is not missed.
+    let answer = '';
+    sock.on('data', (d) => {
+      if (answer.length < 4096) answer += String(d);
+      if (String(d).includes('"saved"')) { try { voiceMatchSet(true); } catch {} }
+    });
+    sock.on('end', () => {
+      let reply = null;
+      try { reply = JSON.parse(answer.split('\n')[0]); } catch {}
+      if (reply && reply.error) console.log(`[${new Date().toISOString()}] ERROR voice match: the voice sample was not saved: ${reply.error}`);
+    });
   }
   req.pipe(sock); // ends (half-closes) the socket when the audio ends
   sock.pipe(res);
@@ -5455,7 +5478,7 @@ function voiceMatchSet(on) {
 
 /**
  * POST /api/voicematch: {on} turns it on or off; {level} sets the strictness (one of VOICE_MATCH_LEVELS); {record: true} makes the next voice message (within
- * two minutes) the sample your voiceprint is made from. The sample comes the usual way, through the
+ * two minutes) the sample your voiceprint is made from, for an upload that doesn't say what it is (see sttIsSample). The sample comes the usual way, through the
  * phone, which only carries small requests otherwise.
  */
 function voiceMatchPost(body) {

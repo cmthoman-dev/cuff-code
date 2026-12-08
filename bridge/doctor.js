@@ -287,7 +287,12 @@ async function checkModels(d, config, { bridgeDir, sttHome = path.join(bridgeDir
   // Voice match's speaker model
   const spk = path.join(sttHome, ...pins.speaker.file.split('/'));
   const st = d.stat(spk);
-  if (!st) results.push(ok('speaker-model', dictation ? 'speaker model (Voice match) not downloaded yet: it downloads when you first set up Voice match' : 'speaker model not downloaded (needs dictation)'));
+  // Why the speech server last refused it (server.py writes this beside the model; the expected file in place removes it).
+  let refused = null;
+  try { refused = JSON.parse(d.readFile(spk + '.refused.json')); } catch { /* none */ }
+  const pinned = pins.speaker.size + ' bytes, SHA-256 ' + pins.speaker.sha256;
+  if (!st && refused && refused.reason) results.push(fail('speaker-model', 'speaker model missing: Voice match cannot record a voice sample. The last try' + (refused.time ? ' (' + refused.time + ')' : '') + ' was refused: ' + refused.reason, 'put the expected file (' + pinned + ') at ' + spk + ', for example from another computer where Voice match works; a different file is never used (docs/SETUP.md, Voice match)'));
+  else if (!st) results.push(ok('speaker-model', dictation ? 'speaker model (Voice match) not downloaded yet: it downloads when you first set up Voice match' : 'speaker model not downloaded (needs dictation)'));
   else if (st.size !== pins.speaker.size) results.push(fail('speaker-model', 'speaker model has the wrong size (' + st.size + ', expected ' + pins.speaker.size + ')', 'delete ' + spk + ' so the speech server downloads it again'));
   else if ((await sha(spk)) !== pins.speaker.sha256) results.push(fail('speaker-model', 'speaker model does not match its SHA-256: the speech server will not use it', 'delete ' + spk + ' so it downloads again'));
   else results.push(ok('speaker-model', 'speaker model matches its SHA-256 (' + humanBytes(st.size) + ')'));
