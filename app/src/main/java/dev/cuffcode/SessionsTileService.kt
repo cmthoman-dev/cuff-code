@@ -91,8 +91,8 @@ class SessionsTileService : TileService() {
             (sessions + projects).sortedByDescending { it.updated }.take(2)
         }.orEmpty()
         val working = home?.let { h -> h.sessions.count { it.busy } + h.projects.count { it.busy } } ?: 0
-        // Stopped on a question for you: that comes before what is working.
-        val asking = home?.let { h -> h.sessions.count { it.asking } + h.projects.count { it.asking } } ?: 0
+        // Stopped on a question for you, or blocked on a permission prompt: that comes before what is working.
+        val asking = home?.let { h -> h.sessions.count { it.asking || it.permission } + h.projects.count { it.asking || it.permission } } ?: 0
 
         val label = when {
             !configured -> "Set up the bridge"

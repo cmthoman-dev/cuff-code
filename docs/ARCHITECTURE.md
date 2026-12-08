@@ -194,9 +194,14 @@ computer is about to ask for permission. It posts the request to the bridge
 the phone passes it to the watch (`/cuff-code/permission`), and the watch shows a notification
 with **Allow** and **Deny**. The answer goes back through the phone to the bridge
 (`/api/permission/answer`) and to the hook, which tells the session. The prompt also shows on the
-computer; the first answer wins, and the bridge takes the watch's notification down if the
-computer answered. With no answer in time, or no bridge, the hook says nothing and the session
-asks at the computer as usual. Details and settings:
+computer, and in its chat on the watch: the bridge sends the prompt a session is blocked on with
+the chat's messages (`GET /api/messages`, `permission`) and marks the chat `permission` in the home
+list, so the watch shows the prompt and its answers in the chat and *Waiting for permission* in the
+lists. An answer there goes to the same `/api/permission/answer` (it can also pick one of the
+"don't ask again" choices the prompt offers, which the hook hands back to Claude Code). The first answer
+wins, and however the prompt ends the bridge has the watch take its notification down. With no
+answer in time, or no bridge, the hook says nothing and the session asks at the computer as usual.
+Details and settings:
 [BRIDGE.md](BRIDGE.md#permission-prompts); on the watch:
 [GUIDE.md](GUIDE.md#permission-requests).
 

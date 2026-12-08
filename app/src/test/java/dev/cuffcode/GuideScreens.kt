@@ -265,13 +265,16 @@ class GuideScreens {
     private fun tapButton(label: String) {
         val button = hasText(label) and androidx.compose.ui.test.hasClickAction()
         var tries = 0
+        val seen = mutableListOf<String>()
         while (true) {
-            check(tries++ < 24) { "$label never came to the middle of the screen" }
+            check(tries++ < 24) { "$label never came to the middle of the screen (where it was: $seen)" }
             val found = compose.onAllNodes(button).fetchSemanticsNodes()
-            if (found.isEmpty()) { swipes(1); continue }
-            val bounds = found.first().boundsInRoot
+            if (found.isEmpty()) { seen += "-"; swipes(1); continue }
+            // (Where it really is, not its bounds clipped to the screen: one just off the top has a clipped centre of 0.)
+            val node = found.first()
             val root = compose.onRoot().fetchSemanticsNode().boundsInRoot
-            val at = (bounds.center.y - root.top) / root.height
+            val at = (node.positionInRoot.y + node.size.height / 2f - root.top) / root.height
+            seen += "%.2f".format(at)
             if (at in 0.3f..0.7f) break
             swipes(if (at > 0.7f) 1 else -1)
         }
@@ -287,6 +290,73 @@ class GuideScreens {
         until("it did not say where to answer") { shows("Answer at the computer") }
         check(compose.onAllNodes(hasText("Roomy") and androidx.compose.ui.test.hasClickAction()).fetchSemanticsNodes().isEmpty()) { "there were buttons" }
         check(!shows("Send answer"))
+    }
+
+    /**
+     * A chat blocked on a permission prompt shows it under the last message, says it waits for permission, and
+     * answers it there: a choice the prompt offers goes to the bridge with its number, as the notification's answer
+     * does, and the buttons give way to what was answered.
+     */
+    @Test fun aPermissionPromptIsAnsweredInItsChat() {
+        posted.clear()
+        val stack = mutableStateListOf<Screen>(Screen.Home, Screen.Chat(PROJECT, "s-perm", "Run the trail tests"))
+        openChat(stack, ready = "Allow Bash?")
+        check(shows("Waiting for permission")) { "it did not say it waits for permission" }
+        check(!shows("Claude is working")) { "it said it was working" }
+        tapButton("Always allow")
+        until("the answer was not posted") { posted.any { it.first == "/api/permission/answer" } }
+        val sent = JSONObject(posted.single { it.first == "/api/permission/answer" }.second)
+        check(sent.getString("id") == "perm1" && sent.getBoolean("allow") && sent.getInt("option") == 0) { sent.toString() }
+        scrollTo("Allowed")
+        check(compose.onAllNodes(hasText("Deny") and androidx.compose.ui.test.hasClickAction()).fetchSemanticsNodes().isEmpty()) { "the buttons stayed after the answer" }
+    }
+
+    /**
+     * A lasting rule's button shows all of what it allows and, on the last line, where (here as long a rule as the
+     * bridge sends, 120 characters, cut there with "…"): nothing of it is hidden behind an ellipsis.
+     */
+    @Test fun aLongRuleShowsItsWholeTextAndScope() {
+        val stack = mutableStateListOf<Screen>(Screen.Home, Screen.Chat(PROJECT, "s-longrule", "Run the tile tests"))
+        openChat(stack, ready = "Allow Bash?")
+        scrollTo("this project")
+        val node = compose.onAllNodes(hasText("this project", substring = true), useUnmergedTree = true).fetchSemanticsNodes()
+            .first { androidx.compose.ui.semantics.SemanticsActions.GetTextLayoutResult in it.config }
+        val layouts = mutableListOf<androidx.compose.ui.text.TextLayoutResult>()
+        node.config[androidx.compose.ui.semantics.SemanticsActions.GetTextLayoutResult].action?.invoke(layouts)
+        val layout = layouts.single()
+        val text = layout.layoutInput.text.text
+        check(text.startsWith(LONG_RULE.substringBefore(" · "))) { text }
+        check((0 until layout.lineCount).none { layout.isLineEllipsized(it) } && !layout.hasVisualOverflow) {
+            "the detail was cut: ${layout.lineCount} lines of \"$text\""
+        }
+        check(layout.lineCount > 2) { "a 120-character rule on ${layout.lineCount} lines" }
+        val last = text.substring(layout.getLineStart(layout.lineCount - 1), layout.getLineEnd(layout.lineCount - 1)).trim()
+        check(last == "this project") { "the last line is \"$last\"" }
+    }
+
+    /** Deny from the chat: a plain no, with no choice named. */
+    @Test fun aPermissionPromptIsDeniedInItsChat() {
+        posted.clear()
+        val stack = mutableStateListOf<Screen>(Screen.Home, Screen.Chat(PROJECT, "s-perm", "Run the trail tests"))
+        openChat(stack, ready = "Allow Bash?")
+        tapButton("Deny")
+        until("the answer was not posted") { posted.any { it.first == "/api/permission/answer" } }
+        val sent = JSONObject(posted.single { it.first == "/api/permission/answer" }.second)
+        check(sent.getString("id") == "perm1" && !sent.getBoolean("allow") && !sent.has("option")) { sent.toString() }
+        scrollTo("Denied")
+    }
+
+    /** In the chat list a chat blocked on a prompt says so, not "Working". */
+    @Test fun aChatWaitingForPermissionSaysSoInTheList() {
+        homePermission = true
+        try {
+            val stack = mutableStateListOf<Screen>(Screen.Home)
+            openChat(stack, ready = "Trailhead")
+            // (Your sessions are further down the list: a lazy list draws only what is in view.)
+            scrollTo("Fix the sync test")
+            until("the list did not say it waits for permission") { shows("Waiting for permission") }
+            check(!compose.onAllNodes(hasText("Fix the sync test", substring = true) and hasText("Working", substring = true)).fetchSemanticsNodes().any()) { "it still said Working" }
+        } finally { homePermission = false }
     }
 
     /** Swipe right to left opens the page beside the chat. */
@@ -630,6 +700,20 @@ class GuideScreens {
     @Test fun chatVoiceOn() = shot("chat-voice-on", Screen.Home, chat, ready = "Next step", scroll = -12, voice = true)
     @Test fun chatTop() = shot("chat-top", Screen.Home, chat, ready = "Next step", scroll = -20)
     @Test fun needsAnswer() = shot("chat-question", Screen.Home, Screen.Chat(PROJECT, "s-ask", "Pick a map style"), ready = "Needs your answer")
+    /** A permission prompt in its chat: what it asks, then (scrolled) its answers. */
+    @Test fun chatPermission() = shot("chat-permission", Screen.Home, Screen.Chat(PROJECT, "s-perm", "Run the trail tests"), ready = "Allow Bash?", settle = 10)
+    @Test fun chatPermissionLower() = shot("chat-permission-lower", Screen.Home, Screen.Chat(PROJECT, "s-perm", "Run the trail tests"), ready = "Allow Bash?", settle = 10, scroll = 4)
+    /** A rule as long as the bridge sends one: the button grows to show all of it, and its scope. */
+    @Test fun chatPermissionLongRule() = shot("chat-permission-long-rule", Screen.Home, Screen.Chat(PROJECT, "s-longrule", "Run the tile tests"), ready = "Allow Bash?", settle = 10, scroll = 7)
+    @Test fun dimmedChatPermission() {
+        shot("chat-dim-permission", Screen.Home, Screen.Chat(PROJECT, "s-perm", "Run the trail tests"), ready = "Allow Bash?", settle = 10, dim = true)
+        org.junit.Assert.assertEquals("Waiting for permission", Dimmed.plain?.status)
+    }
+    /** The chat list with a chat blocked on a permission prompt. */
+    @Test fun homePermission() {
+        homePermission = true
+        try { shot("home-permission", Screen.Home, ready = "Trailhead", scroll = 7) } finally { homePermission = false }
+    }
     @Test fun planCards() = shot("chat-plan", Screen.Home, Screen.Chat(PROJECT, "s-plan", "Offline maps plan"), ready = "Plan", scroll = -6)
     @Test fun fileCard() = shot("chat-file", Screen.Home, Screen.Chat(PROJECT, "s-plan", "Offline maps plan"), ready = "Plan")
     @Test fun chatTasks() = shot("chat-tasks", Screen.Home, chat, ready = "Next step", page = "Update the guide", settle = 10)
@@ -780,9 +864,17 @@ class GuideScreens {
         private fun obj(vararg pairs: Pair<String, Any?>) = JSONObject().apply { pairs.forEach { (k, v) -> put(k, v ?: JSONObject.NULL) } }
         private fun arr(vararg items: Any) = JSONArray().apply { items.forEach { put(it) } }
 
-        private fun item(id: String, title: String, minutes: Long, busy: Boolean = false, project: String = PROJECT, resolved: Boolean = false, status: String = "", helpers: Int = 0, cloud: String = "") =
+        private fun item(id: String, title: String, minutes: Long, busy: Boolean = false, project: String = PROJECT, resolved: Boolean = false, status: String = "", helpers: Int = 0, cloud: String = "", permission: Boolean = false) =
             obj("project" to project, "id" to id, "title" to title, "updated" to ago(minutes), "threads" to 0, "helpers" to helpers,
-                "busy" to busy, "asking" to false, "cloud" to cloud, "alt" to "", "resolved" to resolved, "status" to status, "paused" to "")
+                "busy" to busy, "asking" to false, "cloud" to cloud, "alt" to "", "resolved" to resolved, "status" to status, "paused" to "", "permission" to permission)
+
+        /** A rule as long as the bridge sends one (cut at 120 characters with "…"), then its scope, as the bridge joins them. */
+        val LONG_RULE = ("Bash(./gradlew :app:testDebugUnitTest --tests dev.trail.offline.TileCacheTest --tests dev.trail.offline.DownloadQueueTest:*)").let {
+            if (it.length > 120) it.take(119) + "…" else it
+        } + " · this project"
+
+        /** The home list's working chat is blocked on a permission prompt (the pictures and tests of that set this). */
+        @Volatile var homePermission = false
 
         /** A chat on the Updates page (the home list's "recent"). */
         private fun update(id: String, title: String, minutes: Long, needs: String = "", text: String = "", where: String = "", cloud: String = "", project: String = PROJECT, coordinator: Boolean = false) =
@@ -807,7 +899,7 @@ class GuideScreens {
         private fun answer(path: String, query: String): JSONObject = when (path) {
             "/api/home" -> obj(
                 "sessions" to arr(
-                    item("s-busy", "Fix the sync test", 2, busy = true),
+                    item("s-busy", "Fix the sync test", 2, busy = true, permission = homePermission),
                     item("s-trail", "Trail map offline mode", 35, helpers = 2),
                     item("s-icons", "Swap the app icons for the new set", 190),
                 ),
@@ -887,6 +979,25 @@ class GuideScreens {
                         obj("question" to "Which extras?", "header" to "Extras", "multiSelect" to true, "options" to arr(
                             obj("label" to "Map", "description" to "A small map"), obj("label" to "Photos", "description" to "The trail photos"))),
                     ),
+                ),
+            ) else if ("s-longrule" in query) obj(
+                "messages" to arr(
+                    obj("role" to "user", "label" to "", "time" to fixed(3), "text" to "Run the tile cache tests.", "cards" to arr()),
+                ),
+                "busy" to true, "error" to "", "cloud" to "", "context" to 9, "ask" to "", "model" to "Opus 5.5 · high",
+                "permission" to obj(
+                    "id" to "perm2", "time" to fixed(1), "tool" to "Bash", "text" to "./gradlew :app:testDebugUnitTest --tests dev.trail.offline.TileCacheTest", "where" to "trailhead-app", "more" to 0,
+                    "options" to arr(obj("label" to "Always allow", "detail" to LONG_RULE)),
+                ),
+            ) else if ("s-perm" in query) obj(
+                "messages" to arr(
+                    obj("role" to "user", "label" to "", "time" to fixed(3), "text" to "Run the trail tests and fix what fails.", "cards" to arr()),
+                    obj("role" to "assistant", "label" to "", "time" to fixed(2), "text" to "Running the tests first.", "cards" to arr()),
+                ),
+                "busy" to true, "error" to "", "cloud" to "", "context" to 14, "ask" to "", "model" to "Opus 5.5 · high",
+                "permission" to obj(
+                    "id" to "perm1", "time" to fixed(1), "tool" to "Bash", "text" to "npm test -- --runInBand", "where" to "trailhead-app", "more" to 0,
+                    "options" to arr(obj("label" to "Always allow", "detail" to "Bash(npm test:*) · this project")),
                 ),
             ) else if ("s-plan" in query) obj(
                 "messages" to arr(
