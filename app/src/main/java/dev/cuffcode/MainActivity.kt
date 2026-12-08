@@ -399,6 +399,8 @@ private val readFromUsed = HashSet<String>()
  */
 @Composable
 fun WatchApp(stack: SnapshotStateList<Screen>, api: Api, settings: Settings, exit: () -> Unit) {
+    // A watch updated from before Dictation was a setting: decided when the app opens, and again once it is paired.
+    LaunchedEffect(Paired.count) { DictationUpgrade.run(settings, api) }
     MaterialTheme(colors = CuffThemes.current.colors) {
         val go: (Screen) -> Unit = { next ->
             // A helper agent's chat opened from its parent chat (its tasks page) leaves the parent on
@@ -726,6 +728,7 @@ fun rememberVoiceInput(onText: (String) -> Unit, fallback: () -> Unit, onClose: 
     val closed by rememberUpdatedState(onClose)
     val context = LocalContext.current
     val system = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
+        Showing.dictating = false
         closed()
         val text = result.data?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)?.firstOrNull()?.trim()
         if (!text.isNullOrEmpty()) current(text)
@@ -733,7 +736,9 @@ fun rememberVoiceInput(onText: (String) -> Unit, fallback: () -> Unit, onClose: 
     val openSystem = {
         val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
             .putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
-        try { system.launch(intent) } catch (e: ActivityNotFoundException) { closed(); fallback() }
+        // Dictating, as on the computer's screen (VoiceActivity): the "waiting" notice and the step back from a
+        // dimmed screen leave the app alone while the watch's microphone is open.
+        try { system.launch(intent); Showing.dictating = true } catch (e: ActivityNotFoundException) { Showing.dictating = false; closed(); fallback() }
     }
     val whisper = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
         if (result.resultCode == VoiceActivity.RESULT_FALLBACK) {

@@ -113,16 +113,24 @@ test('a running bridge reports its version on /api/settings (with the token) and
   assert.ok(json.workers, 'the settings are still there');
   assert.strictEqual((await get(false)).status, 401, 'the version is not given without the token');
   // What is set up on this computer, for the watch's "not set up" screens: asked for with the token, starts nothing.
-  const setup = await new Promise((resolve, reject) => {
+  const askSetup = () => new Promise((resolve, reject) => {
     testHttps.get(path.join(root, 'state'), { host: '127.0.0.1', port, path: '/api/setup', headers: { Authorization: 'Bearer 1234567890123456' } }, (res) => {
       let body = '';
       res.on('data', (d) => { body += d; });
       res.on('end', () => resolve({ status: res.statusCode, json: JSON.parse(body || '{}') }));
     }).on('error', reject);
   });
+  const asked = Date.now();
+  const setup = await askSetup();
   assert.strictEqual(setup.status, 200);
   assert.strictEqual(setup.json.dictation, false, 'no speech environment in the folder this bridge was pointed at');
-  assert.strictEqual(typeof setup.json.voice, 'boolean');
+  // The voice server is looked for briefly: found or not, or left out when the look took too long. The watch has
+  // a screen open on this answer, so it never waits out the 20 seconds a cold WSL may take.
+  assert.ok(setup.json.voice === undefined || typeof setup.json.voice === 'boolean');
+  assert.ok(Date.now() - asked < 10_000, 'the answer does not wait for WSL');
+  const again = Date.now();
+  await askSetup();
+  if (setup.json.voice === false) assert.ok(Date.now() - again < 1500, '"not installed" is remembered, not looked up again');
   // For the updater: which copy runs, noted in the state folder.
   const running = JSON.parse(fs.readFileSync(path.join(root, 'state', 'running.json'), 'utf8'));
   assert.strictEqual(running.pid, proc.pid);

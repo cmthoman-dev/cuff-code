@@ -258,6 +258,9 @@ class Settings(context: Context) {
      * speech server on the computer, chosen in Settings. Chosen with the server not running, a dictation still
      * starts it and waits, and uses the watch's if it cannot.
      */
+    /** Whether [computerDictation] was ever decided: by you in Settings, or by [DictationUpgrade]. */
+    val dictationChosen: Boolean get() = prefs.contains("computerDictation")
+
     var computerDictation: Boolean
         get() = prefs.getBoolean("computerDictation", false)
         set(value) = prefs.edit().putBoolean("computerDictation", value).apply()
@@ -747,10 +750,11 @@ class Api(private val settings: Settings, private val context: Context) {
     suspend fun speechServer(): JSONObject = request("/api/transcribe/ready", null)
 
     /** What is set up on the computer; null from a bridge that does not say (an older one), or that is not reachable. */
+    /** [voice] is true too when the bridge could not tell in time (it leaves it out): nothing is said then. */
     data class SetupInfo(val dictation: Boolean, val voice: Boolean)
 
     suspend fun setup(): SetupInfo? = try {
-        request("/api/setup", null).let { if (it.has("dictation")) SetupInfo(it.optBoolean("dictation"), it.optBoolean("voice")) else null }
+        request("/api/setup", null).let { if (it.has("dictation")) SetupInfo(it.optBoolean("dictation"), it.optBoolean("voice", true)) else null }
     } catch (e: kotlinx.coroutines.CancellationException) {
         throw e
     } catch (e: Exception) {

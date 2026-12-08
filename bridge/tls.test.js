@@ -202,7 +202,9 @@ test('one port: TLS goes to the https server, plain http to the http server when
   const dir = tmp('cw-tls-');
   const c = tlsCert.ensure(dir);
   const seen = [];
-  const handler = (req, res) => { seen.push(req.headers.authorization || ''); res.end(JSON.stringify({ tls: !!req.socket.encrypted })); };
+  // Answers once the body is read: answering sooner lets the server close a socket with unread data on it,
+  // which resets the connection under load (and is not what this test is about).
+  const handler = (req, res) => { seen.push(req.headers.authorization || ''); req.resume(); req.on('end', () => res.end(JSON.stringify({ tls: !!req.socket.encrypted }))); };
   let allow = true;
   const refused = [];
   const server = listen.sniffing({

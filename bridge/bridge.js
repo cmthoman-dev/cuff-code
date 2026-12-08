@@ -790,10 +790,31 @@ function voices() {
 // out by a screen that closes or a voice that is not the one chosen. Only looks: starts nothing.
 // dictation: the speech server's Python environment is there. voice: the computer voice's server is (its list of
 // voices can be read).
+// The watch waits on this with a screen open, so it must not wait on WSL: the voice server is looked for once at a
+// time, for at most VOICE_LOOK_MS (a cold WSL can take longer; then "voice" is left out, and the watch says
+// nothing), and "not there" is remembered for a minute, so opening Settings does not start wsl.exe each time.
+const VOICE_LOOK_MS = 2500;
+const VOICE_MISSING_MS = 60_000;
+let voiceMissingAt = 0;
+let voiceLook = null;
+function voiceInstalled() {
+  if (voiceList) return Promise.resolve(true);
+  if (voiceMissingAt && Date.now() - voiceMissingAt < VOICE_MISSING_MS) return Promise.resolve(false);
+  if (!voiceLook) {
+    voiceLook = voices().then((list) => list.length > 0, () => false).then((there) => {
+      voiceLook = null;
+      voiceMissingAt = there ? 0 : Date.now();
+      return there;
+    });
+  }
+  return Promise.race([voiceLook, new Promise((resolve) => { setTimeout(() => resolve(null), VOICE_LOOK_MS).unref(); })]);
+}
+
 async function setupInfo() {
-  let voice = false;
-  try { voice = (await voices()).length > 0; } catch {}
-  return { dictation: fs.existsSync(STT_PY), voice };
+  const info = { dictation: fs.existsSync(STT_PY) };
+  const voice = await voiceInstalled();
+  if (voice !== null) info.voice = voice;
+  return info;
 }
 
 async function voiceInfo() {
