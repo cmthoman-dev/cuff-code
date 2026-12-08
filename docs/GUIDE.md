@@ -672,6 +672,20 @@ After **Stop and edit**, or when the speech can't be finished cleanly:
 
 This screen has just Cancel and Send, side by side at the bottom.
 
+If the sample isn't saved, the screen says why, and nothing changes on the computer:
+
+- *Nothing was saved: the computer took that as a message, not a voice sample.* **Again** records it once
+  more (the watch tells the computer first that a sample is coming), **Close** leaves.
+- *Nothing was saved: your computer couldn't get the voice model that Voice match needs.* The model is
+  downloaded the first time, and only the exact file is used. **Install guide** opens the setup guide on
+  your phone at the part that says what to do ([SETUP.md](SETUP.md#6-optional-dictation-on-your-computer));
+  **Close** leaves.
+- *Nothing was saved: your computer didn't answer in time.* **Again** tries once more.
+- The speech server's own reason, such as *Not enough speech*: read the whole passage aloud, then
+  **Again**.
+
+The words you read are never sent as a message from this screen.
+
 ### Voice settings
 
 These are the **Dictation** and **Conversation mode** sections of [Settings](#settings).
