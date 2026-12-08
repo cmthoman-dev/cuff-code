@@ -26,11 +26,6 @@ object Waiting {
     private const val ID = 0x57414954
     /** While it says the reply is being read, or more of it may come: looked at again this often, as nothing reports the end of a reading. */
     private const val RECHECK_MS = 2_000L
-    /**
-     * After one of the app's screens pauses with the screen on: how long before it counts as leaving the
-     * app, so going from the chat to the dictation screen and back doesn't take it down and up again.
-     */
-    private const val LEAVE_SETTLE_MS = 1_000L
 
     private val main = Handler(Looper.getMainLooper())
     @Volatile private var app: Context? = null
@@ -71,18 +66,23 @@ object Waiting {
         update(context)
     }
 
-    /** One of the app's screens paused: looked at again in a moment, by when another may have come up. */
-    fun paused(context: Context) = update(context, LEAVE_SETTLE_MS)
+    /**
+     * One of the app's screens stopped (it no longer shows). Looked at now, not later: once nothing of the app
+     * shows, Wear OS freezes its process within moments, and a look put off until then never happens, leaving
+     * the notice up on the watch face. (Going from the chat to the dictation screen and back is not leaving:
+     * the screen that comes up has resumed before the one it covers stops.)
+     */
+    fun stopped(context: Context) = update(context)
 
     /**
      * Shows, changes or takes down the notice to match the app's state now. Also takes down one that a run
      * of the app that was ended left behind.
      */
-    fun update(context: Context, afterMs: Long = 0) {
+    fun update(context: Context) {
         app = context.applicationContext
         main.removeCallbacks(check)
-        if (afterMs == 0L && Looper.myLooper() == Looper.getMainLooper()) check.run()
-        else main.postDelayed(check, afterMs)
+        if (Looper.myLooper() == Looper.getMainLooper()) check.run()
+        else main.post(check)
     }
 
     /** Takes down a notice nothing stands behind any more (the app was ended while it showed). */

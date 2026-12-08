@@ -223,7 +223,6 @@ class VoiceActivity : ComponentActivity() {
     override fun onPause() {
         Showing.dictating = false
         Showing.paused(this)
-        Waiting.paused(this)
         super.onPause()
     }
 
@@ -251,6 +250,8 @@ class VoiceActivity : ComponentActivity() {
         // Before the phone has the audio (the microphone is open, the channel isn't yet): nothing to keep.
         // (Not while the microphone question covers this screen: its answer is what starts the recording.)
         else if ((stage == Stage.CHECKING || stage == Stage.LISTENING) && !askingMic) { MicLog.why("screen stopped before the channel was open (stage=$stage): cancelled"); recording?.cancel(); closeChannel(); finish() }
+        // Left the app from here: the ongoing activity goes now, before Wear OS freezes the app (see Waiting.stopped).
+        Waiting.stopped(this)
     }
 
     private fun fallback() {

@@ -309,8 +309,10 @@ from the app's state each time that changes:
 | Conversation mode off | No | Nothing is read aloud or dictated with the screen dim. | |
 
 What comes first when more than one holds: the dictation screen, then a reading, then the wait, then the
-pause after a reading. Leaving the app counts from a second after one of its screens paused with the
-screen on (going from the chat to the dictation screen and back is not leaving). Waiting for a
+pause after a reading. Leaving the app is noticed as one of its screens stops with the screen on and
+none of the others is up (going from the chat to the dictation screen and back is not leaving: the new
+screen is up before the old one stops). It is acted on at once: moments after nothing of the app shows,
+Wear OS freezes its process, and a look put off until later never happens. Waiting for a
 permission answer (issue #20) gets a line in `Ongoing.of`.
 
 It used to say *Listening* when the microphone was closed: the dictation screen set it whenever it came

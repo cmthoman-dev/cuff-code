@@ -128,11 +128,12 @@ class WaitingTest {
         Waiting.dictation(context, Ongoing.Dictation.REVIEW)
         idle()
         assertEquals("Your message is ready to send", says())
-        // The screen paused with the screen on, and nothing of the app came up again.
+        // The screen paused and stopped with the screen on, and nothing of the app came up again. It goes at
+        // once, with nothing left for later: Wear OS freezes the app's process moments after (seen on the
+        // emulated watch, where a look put off by a second never ran and the notice stayed on the watch face).
         Showing.dictating = false
         Showing.resumed = false
-        Waiting.paused(context)
-        idle(1_000)
+        Waiting.stopped(context)
         assertNull(says())
         // Back in the app: it is there again, still waiting for a touch to send.
         Showing.dictating = true
@@ -144,20 +145,25 @@ class WaitingTest {
     @Test fun goingToTheDictationScreenAndBackDoesNotTakeItDown() {
         Waiting.start(context, "Trip planner")
         idle()
-        // The chat pauses as the dictation screen opens over it.
+        // The chat pauses as the dictation screen opens over it, which resumes before the chat stops.
         Showing.resumed = false
-        Waiting.paused(context)
         Showing.dictating = true
         Waiting.dictation(context, Ongoing.Dictation.LISTENING)
-        idle(1_000)
+        Waiting.stopped(context)
         assertEquals("Listening for you", says())
+        // And back: the chat resumes before the dictation screen stops.
+        Waiting.dictation(context, Ongoing.Dictation.NONE)
+        Showing.dictating = false
+        Showing.resumed = true
+        Waiting.update(context)
+        Waiting.stopped(context)
+        assertEquals("Waiting for the reply", says())
     }
 
     @Test fun aWaitStaysAwayFromTheAppOnlyWhileThePhoneWillEndIt() {
         Waiting.start(context, "Trip planner")
         Showing.resumed = false
-        Waiting.paused(context)
-        idle(1_000)
+        Waiting.stopped(context)
         // Reply notifications off: nothing would ever say the reply came.
         assertNull(says())
         Settings(context).notify = true
@@ -171,8 +177,7 @@ class WaitingTest {
         Waiting.start(context, "Trip planner")
         Showing.resumed = false
         Showing.screenOffAt = System.currentTimeMillis()
-        Waiting.paused(context)
-        idle(1_000)
+        Waiting.stopped(context)
         assertEquals("Waiting for the reply", says())
     }
 

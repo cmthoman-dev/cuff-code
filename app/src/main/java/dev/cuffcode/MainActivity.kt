@@ -281,11 +281,15 @@ class MainActivity : ComponentActivity() {
         Showing.resumed = false
         api?.let { Live.front(it, this, false) } // nothing is sent to a watch that isn't looked at
         Showing.paused(this)
-        // Left the app (not the screen dimming or going off over it): the ongoing activity goes, unless a wait still needs it.
-        Waiting.paused(this)
         // Only the wake itself turns the screen on, not every return to the app.
         if (android.os.Build.VERSION.SDK_INT >= 27) { setTurnScreenOn(false); setShowWhenLocked(false) }
         super.onPause()
+    }
+
+    override fun onStop() {
+        super.onStop()
+        // Left the app (not the screen dimming or going off over it): the ongoing activity goes now, unless a wait still needs it.
+        Waiting.stopped(this)
     }
 
     override fun onNewIntent(intent: Intent) {
