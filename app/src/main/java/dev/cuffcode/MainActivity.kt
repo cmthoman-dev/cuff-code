@@ -218,19 +218,29 @@ class MainActivity : ComponentActivity() {
         }
     }
     private val handler = android.os.Handler(android.os.Looper.getMainLooper())
+    /** Conversation mode with a chat in front: the Screen timeout setting and the wrist-roll gesture (see ScreenKeeper). */
+    private val screen = ScreenKeeper(this) { Voice.on && Showing.session.isNotEmpty() }
     private val ambient = androidx.wear.ambient.AmbientLifecycleObserver(this, object : androidx.wear.ambient.AmbientLifecycleObserver.AmbientLifecycleCallback {
         override fun onEnterAmbient(ambientDetails: androidx.wear.ambient.AmbientLifecycleObserver.AmbientDetails) {
             Showing.ambient = true
             Dimmed.tick()
             handler.postDelayed(toWatchFace, AMBIENT_BACK_MS)
+            screen.ambient(true)
         }
         // The watch's own ambient update, about once a minute: the dimmed chat's clock moves on with it.
         override fun onUpdateAmbient() { Dimmed.tick() }
         override fun onExitAmbient() {
             Showing.ambient = false
             handler.removeCallbacks(toWatchFace)
+            screen.ambient(false)
         }
     })
+
+    // A touch or a turn of the crown (both come through here) starts the Screen timeout's count again.
+    override fun onUserInteraction() {
+        super.onUserInteraction()
+        screen.touched()
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -273,9 +283,11 @@ class MainActivity : ComponentActivity() {
         // Back from the dictation screen with the screen still dim: the pushes must not wait for a
         // redraw to be switched on again (a dimmed screen is hardly redrawn).
         if (Voice.on && ::settings.isInitialized && settings.configured) api?.let { Live.front(it, this, true) }
+        screen.resume()
     }
 
     override fun onPause() {
+        screen.pause()
         Showing.resumed = false
         api?.let { Live.front(it, this, false) } // nothing is sent to a watch that isn't looked at
         Showing.paused(this)
@@ -1436,6 +1448,17 @@ fun DisplayScreen(settings: Settings, api: Api, go: (Screen) -> Unit) {
                     speaker.use(all[i].name)
                     speaker.stop()
                     speaker.say("This is how I sound when I read a reply to you.")
+                    null
+                })
+            }
+        }
+        item {
+            // How long conversation mode keeps the screen lit after a touch, the crown, a reply starting to be read or the
+            // microphone opening (reading, waiting and dictating alike); the system timeout to start with.
+            val timeout = settings.screenTimeout
+            RowChip("Screen timeout", if (timeout > 0) "Lit for ${screenTimeoutLabel(timeout)}" else "System default") {
+                go(Screen.Choice("Screen timeout", SCREEN_TIMEOUTS.map { screenTimeoutLabel(it) to "" }, SCREEN_TIMEOUTS.indexOf(timeout)) { i ->
+                    settings.screenTimeout = SCREEN_TIMEOUTS[i]
                     null
                 })
             }
