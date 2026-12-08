@@ -9,6 +9,8 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipe
+import androidx.compose.ui.test.click
+import androidx.compose.ui.test.longClick
 import androidx.test.core.app.ApplicationProvider
 import com.github.takahirom.roborazzi.captureRoboImage
 import javax.net.ssl.SSLServerSocket
@@ -94,7 +96,7 @@ class GuideScreens {
     }
 
     /** Shows [screens] (the last on top) and saves a picture once [ready] is on screen. */
-    private fun shot(name: String, vararg screens: Screen, ready: String, scroll: Int = 0, tap: String? = null, after: Int = 0, settle: Int = 0, nudge: Float = 0f, page: String? = null, pages: Int = 1, dim: Boolean = false, voice: Boolean = false, reading: String? = null, pause: Boolean = false) {
+    private fun shot(name: String, vararg screens: Screen, ready: String, scroll: Int = 0, tap: String? = null, after: Int = 0, settle: Int = 0, nudge: Float = 0f, page: String? = null, pages: Int = 1, dim: Boolean = false, voice: Boolean = false, reading: String? = null, pause: Boolean = false, overlay: Boolean = false) {
         val settings = Settings(context)
         val stack = mutableStateListOf(*screens)
         // The clock moves only when told: a chat that is working polls forever, and with the clock
@@ -144,18 +146,15 @@ class GuideScreens {
             swipes(after)
         }
         repeat(10) { step() }
-        // A reply being read aloud in conversation mode (it hangs at the pretend bridge, so it stays being read):
-        // the reading controls show above Reply. [pause]: then the pause button is tapped.
+        // A reply being read aloud in conversation mode (it hangs at the pretend bridge, so it stays being read).
+        // [overlay]: a long press on the chat opens the playback overlay. [pause]: the reading is paused (by the
+        // overlay's button when it is open).
         if (reading != null) {
-            speech = java.util.concurrent.CountDownLatch(1)
-            Voice.on = true
-            Voice.computer = true
-            val reader = Voice.reader(context, Api(settings, context))
-            reader.say(reading)
-            until("the reading controls never showed") { org.robolectric.shadows.ShadowLooper.idleMainLooper(); described("Pause reading") }
+            val reader = startReading(reading)
+            if (overlay) openOverlay()
             if (pause) {
-                compose.onNode(androidx.compose.ui.test.hasContentDescription("Pause reading")).performClick()
-                until("the reading never paused") { org.robolectric.shadows.ShadowLooper.idleMainLooper(); reader.paused && described("Resume reading") }
+                if (overlay) compose.onNode(androidx.compose.ui.test.hasContentDescription("Pause reading")).performClick() else reader.togglePause()
+                until("the reading never paused") { org.robolectric.shadows.ShadowLooper.idleMainLooper(); reader.paused && (!overlay || described("Resume reading")) }
             }
             repeat(6) { org.robolectric.shadows.ShadowLooper.idleMainLooper(); step() }
         }
@@ -230,6 +229,33 @@ class GuideScreens {
 
     private fun shows(text: String) = compose.onAllNodes(hasText(text, substring = true)).fetchSemanticsNodes().isNotEmpty()
     private fun described(label: String) = compose.onAllNodes(androidx.compose.ui.test.hasContentDescription(label)).fetchSemanticsNodes().isNotEmpty()
+
+    /** Starts [text] being read aloud (in conversation mode unless [voice] is false); it hangs at the pretend bridge, so it stays being read. */
+    private fun startReading(text: String = READ_ALOUD, voice: Boolean = true): Reader {
+        speech = java.util.concurrent.CountDownLatch(1)
+        Voice.on = voice
+        Voice.computer = true
+        val reader = Voice.reader(context, Api(Settings(context), context))
+        reader.say(text)
+        until("the reading never started") { org.robolectric.shadows.ShadowLooper.idleMainLooper(); reader.reading }
+        repeat(3) { org.robolectric.shadows.ShadowLooper.idleMainLooper(); step() }
+        return reader
+    }
+
+    /** A long press in the middle of the screen. */
+    private fun longPressChat() {
+        compose.onRoot().performTouchInput { longClick(center) }
+        repeat(4) { org.robolectric.shadows.ShadowLooper.idleMainLooper(); step() }
+    }
+
+    private fun openOverlay() {
+        longPressChat()
+        until("the playback overlay never opened") { org.robolectric.shadows.ShadowLooper.idleMainLooper(); described("Pause reading") }
+    }
+
+    private fun idleSteps(n: Int) = repeat(n) { org.robolectric.shadows.ShadowLooper.idleMainLooper(); step() }
+
+    private fun overlayShown() = described("Pause reading") || described("Resume reading")
 
     /** Steps until [done], for up to ten seconds (the pretend bridge answers in real time). */
     private fun until(what: String, done: () -> Boolean) {
@@ -631,9 +657,88 @@ class GuideScreens {
     @Test fun projectUpdates() { seedSeen(); shot("project-updates", Screen.Home, project, ready = "release notes", page = "Pick a map style") }
     @Test fun working() = shot("chat-working", Screen.Home, Screen.Chat(PROJECT, "s-busy", "Fix the sync test"), ready = "working", scroll = -1, settle = 40, nudge = -0.12f)
     @Test fun dimmedChat() = shot("chat-dim", Screen.Home, chat, ready = "Next step", dim = true)
-    @Test fun chatReading() = shot("chat-reading", Screen.Home, chat, ready = "Next step", scroll = -12, reading = READ_ALOUD)
-    @Test fun chatReadingPaused() = shot("chat-reading-paused", Screen.Home, chat, ready = "Next step", scroll = -12, reading = READ_ALOUD, pause = true)
-    @Test fun projectReading() = shot("project-reading", Screen.Home, project, ready = "release notes", reading = READ_ALOUD)
+    @Test fun chatReading() = shot("chat-reading", Screen.Home, chat, ready = "Next step", scroll = -12, reading = READ_ALOUD, overlay = true)
+    @Test fun chatReadingPaused() = shot("chat-reading-paused", Screen.Home, chat, ready = "Next step", scroll = -12, reading = READ_ALOUD, overlay = true, pause = true)
+    @Test fun projectReading() = shot("project-reading", Screen.Home, project, ready = "release notes", reading = READ_ALOUD, overlay = true)
+
+    /** Nothing of playback shows on the lit chat until a long press opens the overlay; its buttons drive the reader. */
+    @Test fun readingControlsWaitForALongPress() {
+        openChat(mutableStateListOf(Screen.Home, chat))
+        swipes(-12) // (a reply of Claude's in the middle, for the long press)
+        val reader = startReading()
+        idleSteps(10)
+        check(!overlayShown()) { "playback controls showed before a long press" }
+        openOverlay()
+        compose.onNode(androidx.compose.ui.test.hasContentDescription("Pause reading")).performClick()
+        until("the pause button didn't pause") { org.robolectric.shadows.ShadowLooper.idleMainLooper(); reader.paused && described("Resume reading") }
+        compose.onNode(androidx.compose.ui.test.hasContentDescription("Resume reading")).performClick()
+        until("the resume button didn't resume") { org.robolectric.shadows.ShadowLooper.idleMainLooper(); !reader.paused }
+        compose.onNode(androidx.compose.ui.test.hasContentDescription("Next message")).performClick()
+        until("the next button didn't skip") { org.robolectric.shadows.ShadowLooper.idleMainLooper(); !reader.reading }
+        idleSteps(3)
+        check(!overlayShown()) { "the overlay stayed after the reading ended" }
+    }
+
+    /** It closes by itself a while after it opened or a button was last pressed; the reading goes on. */
+    @Test fun theOverlayClosesByItself() {
+        openChat(mutableStateListOf(Screen.Home, chat))
+        swipes(-12) // (a reply of Claude's in the middle, for the long press)
+        val reader = startReading()
+        openOverlay()
+        compose.mainClock.advanceTimeBy(ReadingOverlay.CLOSE_AFTER_MS - 1_000)
+        idleSteps(1)
+        check(overlayShown()) { "closed too soon" }
+        // A press starts the time again.
+        compose.onNode(androidx.compose.ui.test.hasContentDescription("Pause reading")).performClick()
+        until("the pause button didn't pause") { org.robolectric.shadows.ShadowLooper.idleMainLooper(); reader.paused }
+        compose.mainClock.advanceTimeBy(ReadingOverlay.CLOSE_AFTER_MS - 1_000)
+        idleSteps(1)
+        check(overlayShown()) { "a press didn't keep it open" }
+        compose.mainClock.advanceTimeBy(1_500)
+        idleSteps(2)
+        check(!overlayShown()) { "it never closed by itself" }
+        check(reader.reading && reader.paused) { "closing changed the reading" }
+    }
+
+    /** A tap outside its buttons closes it, and does nothing else: the reading goes on and the chat stays. */
+    @Test fun aTapOutsideClosesTheOverlayOnly() {
+        val stack = mutableStateListOf(Screen.Home, chat)
+        openChat(stack)
+        swipes(-12)
+        val reader = startReading()
+        openOverlay()
+        compose.onRoot().performTouchInput { click(Offset(width * 0.5f, height * 0.25f)) }
+        idleSteps(4)
+        check(!overlayShown()) { "the tap didn't close it" }
+        check(reader.reading && !reader.paused) { "the tap stopped or paused the reading" }
+        check(stack.size == 2 && stack.last() == chat) { "the tap opened something: $stack" }
+    }
+
+    /** Outside conversation mode a long press while reading hears the chat from there, as it always has: no overlay. */
+    @Test fun theOverlayIsOnlyForConversationMode() {
+        openChat(mutableStateListOf(Screen.Home, chat))
+        swipes(-12) // (a reply of Claude's in the middle, for the long press)
+        val reader = startReading(voice = false)
+        longPressChat()
+        idleSteps(6)
+        check(!overlayShown()) { "the overlay opened outside conversation mode" }
+        until("the long press didn't read from there") { org.robolectric.shadows.ShadowLooper.idleMainLooper(); reader.unread().isNotEmpty() && READ_ALOUD !in reader.unread() }
+    }
+
+    /** With nothing being read, a long press hears the chat from there, in conversation mode too. */
+    @Test fun aLongPressWithNothingReadHearsFromThere() {
+        openChat(mutableStateListOf(Screen.Home, chat))
+        swipes(-12) // (a reply of Claude's in the middle, for the long press)
+        speech = java.util.concurrent.CountDownLatch(1)
+        Voice.on = true
+        Voice.computer = true
+        val reader = Voice.reader(context, Api(Settings(context), context))
+        check(!reader.reading)
+        longPressChat()
+        until("the long press didn't read from there") { org.robolectric.shadows.ShadowLooper.idleMainLooper(); reader.unread().isNotEmpty() }
+        idleSteps(4)
+        check(!overlayShown()) { "the overlay opened with no long press while reading" }
+    }
     @Test fun dimmedChatReading() {
         shot("chat-dim-reading", Screen.Home, chat, ready = "Next step", reading = READ_ALOUD, dim = true)
         org.junit.Assert.assertEquals("Reading", Dimmed.plain?.status)

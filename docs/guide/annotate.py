@@ -49,8 +49,8 @@ CALLOUTS = {
     # Reading aloud, dimmed: the numbers go on from the dimmed chat's list (6: the reading controls).
     "chat-dim-reading": [None, None, None, None, None, (140, 302)],
     "chat-dim-paused": [],
-    # Reading aloud: the row of controls above Reply; paused, and a project's chat: no callouts.
-    "chat-reading": [(152, 357)],
+    # Reading aloud: the playback controls a long press opens; paused, and a project's chat: no callouts.
+    "chat-reading": [(128, 265)],
     "chat-reading-paused": [],
     "project-reading": [],
     "chat-bar": [(216, 36), (240, 56)],

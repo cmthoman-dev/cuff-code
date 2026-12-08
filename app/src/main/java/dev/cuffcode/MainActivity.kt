@@ -464,8 +464,8 @@ fun WatchApp(stack: SnapshotStateList<Screen>, api: Api, settings: Settings, exi
                         if (shown > 0.02f) Box(Modifier.fillMaxSize().graphicsLayer { alpha = shown }) {
                             chatRef.badge.value?.let { (line, open) -> ModelBadge(line, open) }
                             chatRef.top.value?.let { (label, open) -> TopCap(label, open) }
-                            // A chat reading aloud: previous, pause and next just above Reply (see ReadingControls).
-                            if (chatRef.reply.value != null && !isBackground) Voice.current?.let { ReadingControls(it) }
+                            // A chat reading aloud in conversation mode: the playback overlay a long press opens (under Reply).
+                            if (chatRef.reply.value != null && !isBackground) ReadingOverlayHost()
                             chatRef.reply.value?.let { EdgeButton(it) }
                         }
                         // Which page: just above the Reply button, dropping to the edge where it has faded.
@@ -2049,14 +2049,19 @@ fun ProjectScreen(api: Api, project: Screen.Project, go: (Screen) -> Unit) {
     val updatesListState = rememberScalingLazyListState()
     MarkSeen(project.id)
     ChatPages(pager, scope, updates = { ChatUpdatesPage(api, project.id, updatesListState) }, chat = {
-    Box(Modifier.fillMaxSize()) {
+    // (Reading: a long press anywhere on the chat opens the playback overlay, in conversation mode.)
+    val buzz = LocalHapticFeedback.current
+    Box(Modifier.fillMaxSize().then(if (speaker.speaking) Modifier.pointerInput(Unit) {
+        detectTapGestures(onLongPress = { if (!ReadingOverlay.open && ReadingOverlay.longPress()) buzz.performHapticFeedback(HapticFeedbackType.LongPress) })
+    } else Modifier)) {
         ScalingLazyColumn(modifier = Modifier.fillMaxSize(), state = listState, contentPadding = Rings.textPadding) {
             item { Header(name) }
             // (Two entries can share a time, thread and kind; the same key twice would end the app.)
             items(chat.distinctBy { "f:${it.time}:${it.session}:${it.kind}:${it.text.hashCode()}" }, key = { "f:${it.time}:${it.session}:${it.kind}:${it.text.hashCode()}" }) { entry ->
                 // Hold a message to hear the chat from there on (the coordinator's replies and what
                 // threads told you); a tap stops the reading.
-                val hold: (() -> Unit)? = if (entry.kind == FeedEntry.Kind.SENT || entry.text.isBlank()) null else ({
+                // (While a reply is read in conversation mode, the long press opens the playback overlay instead.)
+                val hold: (() -> Unit)? = if (entry.kind == FeedEntry.Kind.SENT || entry.text.isBlank()) null else readingFirst {
                     voiceTurn = false; unprompted = false
                     speaker.stop()
                     speaker.warm()
@@ -2064,7 +2069,7 @@ fun ProjectScreen(api: Api, project: Screen.Project, go: (Screen) -> Unit) {
                     for (later in chat.drop(from)) {
                         if (later === entry || later.kind == FeedEntry.Kind.REPLY || later.kind == FeedEntry.Kind.PUSH) speaker.say(speakable(later.text))
                     }
-                })
+                }
                 val open: (() -> Unit)? = if (entry.session.isNotEmpty()) ({ go(threadChat(entry, detail)) }) else null
                 ChatEntry(entry, onLong = hold, open = if (speaker.speaking) ({ voiceTurn = false; unprompted = false; speaker.stop() }) else open)
             }
@@ -2918,7 +2923,13 @@ fun ChatScreen(api: Api, chat: Screen.Chat, go: (Screen) -> Unit) {
     val touchedNote = Modifier.pointerInput(Unit) {
         awaitPointerEventScope { while (true) { awaitPointerEvent(androidx.compose.ui.input.pointer.PointerEventPass.Initial); touchedAt = System.currentTimeMillis() } }
     }
-    val quiet = (if (speaker.speaking) Modifier.pointerInput(Unit) { detectTapGestures { voiceTurn = false; unprompted = false; watching = false; follow = false; speaker.stop() } } else Modifier).then(touchedNote)
+    val quiet = (if (speaker.speaking) Modifier.pointerInput(Unit) {
+        detectTapGestures(
+            // (A long press opens the playback overlay, in conversation mode.)
+            // (A message's long press comes first, and may already have opened it: one buzz.)
+            onLongPress = { if (!ReadingOverlay.open && ReadingOverlay.longPress()) haptics.performHapticFeedback(HapticFeedbackType.LongPress) },
+        ) { voiceTurn = false; unprompted = false; watching = false; follow = false; speaker.stop() }
+    } else Modifier).then(touchedNote)
     // Scrolled to the top, the title stops a little above the middle, clear of the model badge
     // (by default the list stops with the item after it in the middle, which can push the title
     // under the badge when that item is a long message).
@@ -2957,6 +2968,8 @@ fun ChatScreen(api: Api, chat: Screen.Chat, go: (Screen) -> Unit) {
                                 onTap = { if (speaker.speaking) { voiceTurn = false; unprompted = false; watching = false; follow = false; speaker.stop() } },
                                 onLongPress = {
                                     haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                                    // (While a reply is read in conversation mode, the long press opens the playback overlay instead.)
+                                    if (ReadingOverlay.longPress()) return@detectTapGestures
                                     voiceTurn = false; unprompted = false; watching = false
                                     speaker.stop()
                                     speaker.warm()

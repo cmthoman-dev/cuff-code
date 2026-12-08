@@ -512,12 +512,17 @@ is off, full strength when it is on.
   A reply you open from a notification is read and treated the same way.
 - Long-press one of Claude's messages to hear the chat from there, including what Claude adds while
   it works; tap the chat to stop.
-- While a reply is read aloud (in conversation mode, or one you asked to hear with a long press), a row of
-  three buttons shows just above Reply, which stays where it is. The row goes when the reading ends.
+- **Playback controls.** In conversation mode, while a reply is read aloud or paused, long-press the chat
+  to open the playback controls over it: previous, pause or resume, and next. Nothing shows until you do,
+  so the chat looks as ever while it reads. They close by themselves about four seconds after you opened
+  them or last pressed one, when the reading ends, or when you tap outside the buttons; that tap only
+  closes them (the reading goes on, and nothing under it opens). Reply stays at the bottom and works as
+  usual. While nothing is read, a long press hears the chat from there as above; outside conversation
+  mode it always does.
 
-  <img src="guide/annotated/chat-reading.png" width="250" alt="A chat reading a reply aloud, with its reading controls"> <img src="guide/annotated/chat-reading-paused.png" width="250" alt="The same chat with the reading paused"> <img src="guide/annotated/project-reading.png" width="250" alt="A project's chat reading a reply aloud">
+  <img src="guide/annotated/chat-reading.png" width="250" alt="A chat reading a reply aloud, with the playback controls open"> <img src="guide/annotated/chat-reading-paused.png" width="250" alt="The same chat with the reading paused"> <img src="guide/annotated/project-reading.png" width="250" alt="A project's chat reading a reply aloud, with the playback controls open">
 
-  1. **Reading controls**, left to right:
+  1. **Playback controls**, left to right, under the status (*Reading* or *Paused*):
      - **Previous message**: starts the message being read again; near its start (its first three seconds
        or so), or once the reading has ended, it goes back to the message before and reads that.
      - **Pause** and **Resume** (the middle button, in the accent colour; second picture): resuming carries
@@ -529,9 +534,9 @@ is off, full strength when it is on.
 
   Previous and Next also resume a paused reading. A message here is one piece of reading: a reply, or the
   new replies read together when several came at once.
-- **Earbuds and headset buttons** work the same, without touching the watch: reading aloud is a media
-  session, like a music app's. Play/pause (a single tap on most earbuds) pauses or resumes, next and
-  previous (often a double or triple tap) skip between messages, and stop ends the reading. The watch's own
+- **Earbuds and headset buttons** do the same without touching the watch, for any reading (in
+  conversation mode or not): reading aloud is a media session, like a music app's. Play/pause (a single tap on most earbuds) pauses or resumes, next and
+  previous (often a double or triple tap) skip between messages, and stop ends the reading. The watch's
   media controls show it too, as *Claude* with the message's first words. When the reading ends the
   buttons stay with Cuff Code for a minute, so Previous can still hear the last message again, then go back
   to whatever played before. They do nothing while the microphone is open for your answer.
@@ -589,7 +594,8 @@ is off, full strength when it is on.
      gives way to it. Say the answer with Reply, or brighten the screen to tap an option.
   6. **Reading controls**, only while a reply is read aloud or paused (fourth and fifth pictures): previous,
      pause or resume, and next, as thin outlines just above Reply, each with a touch area 48 dp across. They
-     do what the lit chat's do, still dimmed; the title and status move up to make room.
+     do what the playback controls of the lit chat do, still dimmed, and need no long press (nothing is
+     covered here); the title and status move up to make room.
 
   <img src="guide/annotated/chat-dim-reading.png" width="260" alt="A chat, dimmed in conversation mode, reading a reply aloud">
   <img src="guide/annotated/chat-dim-paused.png" width="260" alt="A chat, dimmed in conversation mode, with the reading paused">

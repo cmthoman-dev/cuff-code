@@ -9,18 +9,25 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.wear.compose.material.Text
+import kotlinx.coroutines.delay
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.drawscope.DrawScope
@@ -41,36 +48,82 @@ fun readingLabel(button: ReadingButton, paused: Boolean) =
     if (button == ReadingButton.TOGGLE && paused) "Resume reading" else button.label
 
 /**
- * The reading controls on a chat while a reply is read aloud (or paused): previous, pause or resume, and next,
- * small round buttons in a row just above Reply, like the dictation screen's bottom row. Reply stays where it is.
- * They go when the reading ends. They act on the reader as a headset's media keys do (the same player state).
+ * The playback overlay of a chat in conversation mode: while a reply is read aloud or paused, a long press on the
+ * conversation opens it over the chat (see [longPress]), with previous, pause or resume, and next. Nothing shows
+ * until then, so the chat's layout never changes for it. It closes by itself [CLOSE_AFTER_MS] after it opened or
+ * a button was last pressed, on a tap outside its buttons (that tap does nothing else), and when the reading ends.
+ * The buttons act on the reader as a headset's media keys do (the same player state).
+ */
+object ReadingOverlay {
+    const val CLOSE_AFTER_MS = 4_000L
+
+    var open by mutableStateOf(false)
+        private set
+
+    /** Counts opening and button presses: each starts the time to close again. */
+    var touched by mutableIntStateOf(0)
+        private set
+
+    /** Offered only in conversation mode, while a reply is read or paused. */
+    fun offered(): Boolean = Voice.on && Voice.current?.reading == true
+
+    /** A long press on the conversation: opens the overlay when it is offered. True when it took the press. */
+    fun longPress(): Boolean {
+        if (!offered()) return false
+        open = true
+        touched++
+        return true
+    }
+
+    fun touch() { touched++ }
+
+    fun close() { open = false }
+}
+
+/** A chat's long press: the playback overlay's while it is offered, else [otherwise] (hearing the chat from there). */
+fun readingFirst(otherwise: () -> Unit): () -> Unit = { if (!ReadingOverlay.longPress()) otherwise() }
+
+/**
+ * Draws the playback overlay over the chat when open (see [ReadingOverlay]): the chat darkened, the status, and the
+ * three buttons in the middle. Drawn under Reply, which stays reachable.
  */
 @Composable
-fun BoxScope.ReadingControls(reader: Reader) {
-    if (!reader.reading) return
+fun BoxScope.ReadingOverlayHost() {
+    val reader = Voice.current
+    val shown = ReadingOverlay.open && ReadingOverlay.offered() && reader != null
+    // (Closed with the screen it was opened on, and when it is no longer offered.)
+    DisposableEffect(Unit) { onDispose { ReadingOverlay.close() } }
+    LaunchedEffect(shown) { if (!shown && ReadingOverlay.open) ReadingOverlay.close() }
+    if (!shown || reader == null) return
+    LaunchedEffect(ReadingOverlay.touched) {
+        delay(ReadingOverlay.CLOSE_AFTER_MS)
+        ReadingOverlay.close()
+    }
     val paused = reader.paused
-    val inset = LocalEdgeInset.current
-    // Shaded behind, as a pinned button is, so the chat scrolling under the row doesn't show through it.
-    val solid = MaterialTheme.colors.background
+    // A tap outside the buttons closes it, and goes no further (the chat under it doesn't get it).
     Box(
-        Modifier.align(Alignment.BottomCenter).fillMaxWidth().height(READING_ROW_BOTTOM + 58.dp + inset)
-            .background(Brush.verticalGradient(0f to Color.Transparent, 0.35f to solid)),
+        Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.78f))
+            .pointerInput(Unit) { detectTapGestures { ReadingOverlay.close() } }
+            .semantics { contentDescription = "Close the playback controls" },
     )
-    Row(
-        Modifier.align(Alignment.BottomCenter).padding(bottom = READING_ROW_BOTTOM + inset),
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        for (button in ReadingButton.entries) {
-            val primary = button == ReadingButton.TOGGLE
-            Box(
-                Modifier.size(if (primary) 38.dp else 34.dp).clip(CircleShape)
-                    .background(if (primary) MaterialTheme.colors.primary else MaterialTheme.colors.surface)
-                    .clickable(onClickLabel = readingLabel(button, paused), role = Role.Button) { press(reader, button) }
-                    .semantics { contentDescription = readingLabel(button, paused) },
-                contentAlignment = Alignment.Center,
-            ) {
-                ReadingIcon(button, paused, if (primary) MaterialTheme.colors.onPrimary else MaterialTheme.colors.onSurface, 14.dp)
+    Column(Modifier.align(Alignment.Center), horizontalAlignment = Alignment.CenterHorizontally) {
+        Text(if (paused) "Paused" else "Reading", style = MaterialTheme.typography.caption1, color = MaterialTheme.colors.onSurface)
+        Row(
+            Modifier.padding(top = 8.dp),
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            for (button in ReadingButton.entries) {
+                val primary = button == ReadingButton.TOGGLE
+                Box(
+                    Modifier.size(if (primary) 48.dp else 42.dp).clip(CircleShape)
+                        .background(if (primary) MaterialTheme.colors.primary else MaterialTheme.colors.surface)
+                        .clickable(onClickLabel = readingLabel(button, paused), role = Role.Button) { ReadingOverlay.touch(); press(reader, button) }
+                        .semantics { contentDescription = readingLabel(button, paused) },
+                    contentAlignment = Alignment.Center,
+                ) {
+                    ReadingIcon(button, paused, if (primary) MaterialTheme.colors.onPrimary else MaterialTheme.colors.onSurface, if (primary) 17.dp else 15.dp)
+                }
             }
         }
     }
@@ -142,6 +195,3 @@ private fun DrawScope.play(color: Color, from: Float, to: Float, left: Boolean =
     }
     drawPath(path, color)
 }
-
-/** How far above the bezel the row of controls sits: clear of Reply and the page dots above it. */
-private val READING_ROW_BOTTOM = 36.dp
