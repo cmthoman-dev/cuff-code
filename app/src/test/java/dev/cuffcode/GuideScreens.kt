@@ -94,7 +94,7 @@ class GuideScreens {
     }
 
     /** Shows [screens] (the last on top) and saves a picture once [ready] is on screen. */
-    private fun shot(name: String, vararg screens: Screen, ready: String, scroll: Int = 0, tap: String? = null, after: Int = 0, settle: Int = 0, nudge: Float = 0f, page: String? = null, pages: Int = 1, dim: Boolean = false, voice: Boolean = false) {
+    private fun shot(name: String, vararg screens: Screen, ready: String, scroll: Int = 0, tap: String? = null, after: Int = 0, settle: Int = 0, nudge: Float = 0f, page: String? = null, pages: Int = 1, dim: Boolean = false, voice: Boolean = false, reading: String? = null, pause: Boolean = false) {
         val settings = Settings(context)
         val stack = mutableStateListOf(*screens)
         // The clock moves only when told: a chat that is working polls forever, and with the clock
@@ -144,6 +144,21 @@ class GuideScreens {
             swipes(after)
         }
         repeat(10) { step() }
+        // A reply being read aloud in conversation mode (it hangs at the pretend bridge, so it stays being read):
+        // the reading controls show above Reply. [pause]: then the pause button is tapped.
+        if (reading != null) {
+            speech = java.util.concurrent.CountDownLatch(1)
+            Voice.on = true
+            Voice.computer = true
+            val reader = Voice.reader(context, Api(settings, context))
+            reader.say(reading)
+            until("the reading controls never showed") { org.robolectric.shadows.ShadowLooper.idleMainLooper(); described("Pause reading") }
+            if (pause) {
+                compose.onNode(androidx.compose.ui.test.hasContentDescription("Pause reading")).performClick()
+                until("the reading never paused") { org.robolectric.shadows.ShadowLooper.idleMainLooper(); reader.paused && described("Resume reading") }
+            }
+            repeat(6) { org.robolectric.shadows.ShadowLooper.idleMainLooper(); step() }
+        }
         // The watch dimmed in conversation mode: the chat is drawn as plain words on black (see Dimmed).
         if (dim) {
             Voice.on = true
@@ -164,6 +179,8 @@ class GuideScreens {
     fun lightAgain() {
         Voice.on = false
         Showing.ambient = false
+        Voice.current?.pause()
+        speech.countDown()
     }
 
     /** A swipe from the right of the screen to its left (a page beside the current one comes in), or back with [back]. */
@@ -212,6 +229,7 @@ class GuideScreens {
     }
 
     private fun shows(text: String) = compose.onAllNodes(hasText(text, substring = true)).fetchSemanticsNodes().isNotEmpty()
+    private fun described(label: String) = compose.onAllNodes(androidx.compose.ui.test.hasContentDescription(label)).fetchSemanticsNodes().isNotEmpty()
 
     /** Steps until [done], for up to ten seconds (the pretend bridge answers in real time). */
     private fun until(what: String, done: () -> Boolean) {
@@ -613,6 +631,17 @@ class GuideScreens {
     @Test fun projectUpdates() { seedSeen(); shot("project-updates", Screen.Home, project, ready = "release notes", page = "Pick a map style") }
     @Test fun working() = shot("chat-working", Screen.Home, Screen.Chat(PROJECT, "s-busy", "Fix the sync test"), ready = "working", scroll = -1, settle = 40, nudge = -0.12f)
     @Test fun dimmedChat() = shot("chat-dim", Screen.Home, chat, ready = "Next step", dim = true)
+    @Test fun chatReading() = shot("chat-reading", Screen.Home, chat, ready = "Next step", scroll = -12, reading = READ_ALOUD)
+    @Test fun chatReadingPaused() = shot("chat-reading-paused", Screen.Home, chat, ready = "Next step", scroll = -12, reading = READ_ALOUD, pause = true)
+    @Test fun projectReading() = shot("project-reading", Screen.Home, project, ready = "release notes", reading = READ_ALOUD)
+    @Test fun dimmedChatReading() {
+        shot("chat-dim-reading", Screen.Home, chat, ready = "Next step", reading = READ_ALOUD, dim = true)
+        org.junit.Assert.assertEquals("Reading", Dimmed.plain?.status)
+    }
+    @Test fun dimmedChatPaused() {
+        shot("chat-dim-paused", Screen.Home, chat, ready = "Next step", reading = READ_ALOUD, pause = true, dim = true)
+        org.junit.Assert.assertEquals("Paused", Dimmed.plain?.status)
+    }
     @Test fun dimmedChatQuestion() {
         shot("chat-dim-question", Screen.Home, Screen.Chat(PROJECT, "s-ask", "Pick a map style"), ready = "Needs your answer", dim = true)
         org.junit.Assert.assertEquals("Needs your answer", Dimmed.plain?.status)
@@ -689,6 +718,8 @@ class GuideScreens {
 
     companion object {
         const val PROJECT = "D--code-trailhead-app"
+        /** A reply being read aloud in the reading pictures. */
+        const val READ_ALOUD = "The offline map is done. Tiles are cached for a week, and sync runs at night."
         /** The pretend bridge: https with a key of its own, as the bridge has ([TestBridgeKey]). */
         lateinit var server: SSLServerSocket
         /** The pretend bridge answers once this is counted down (open unless a test closes it). */

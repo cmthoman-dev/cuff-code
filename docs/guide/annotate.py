@@ -46,6 +46,13 @@ CALLOUTS = {
     "chat-dim-working": [(298, 96), (152, 195), (340, 300), (176, 399)],
     # (None: a number the picture has no feature for: the title gives way to the question.)
     "chat-dim-question": [(298, 96), None, (330, 203), (176, 399), (360, 273)],
+    # Reading aloud, dimmed: the numbers go on from the dimmed chat's list (6: the reading controls).
+    "chat-dim-reading": [None, None, None, None, None, (140, 302)],
+    "chat-dim-paused": [],
+    # Reading aloud: the row of controls above Reply; paused, and a project's chat: no callouts.
+    "chat-reading": [(152, 357)],
+    "chat-reading-paused": [],
+    "project-reading": [],
     "chat-bar": [(216, 36), (240, 56)],
     "model": [(395, 222), (240, 335), (240, 417)],
     "details": [(240, 160), (240, 275), (240, 345)],

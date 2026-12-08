@@ -464,6 +464,8 @@ fun WatchApp(stack: SnapshotStateList<Screen>, api: Api, settings: Settings, exi
                         if (shown > 0.02f) Box(Modifier.fillMaxSize().graphicsLayer { alpha = shown }) {
                             chatRef.badge.value?.let { (line, open) -> ModelBadge(line, open) }
                             chatRef.top.value?.let { (label, open) -> TopCap(label, open) }
+                            // A chat reading aloud: previous, pause and next just above Reply (see ReadingControls).
+                            if (chatRef.reply.value != null && !isBackground) Voice.current?.let { ReadingControls(it) }
                             chatRef.reply.value?.let { EdgeButton(it) }
                         }
                         // Which page: just above the Reply button, dropping to the edge where it has faded.
@@ -1973,7 +1975,7 @@ fun ProjectScreen(api: Api, project: Screen.Project, go: (Screen) -> Unit) {
                 val openNow = QuestionCards.open(load.latest()?.cards.orEmpty(), answered)
                 val status = when {
                     listening -> "Listening"
-                    speaker.speaking -> "Reading"
+                    speaker.speaking -> if (speaker.paused) "Paused" else "Reading"
                     sending -> "Sending"
                     voiceTurn -> "Waiting for Claude"
                     error != null -> error.orEmpty()
@@ -2864,7 +2866,7 @@ fun ChatScreen(api: Api, chat: Screen.Chat, go: (Screen) -> Unit) {
             else {
                 val status = when {
                     listening -> "Listening"
-                    speaker.speaking -> "Reading"
+                    speaker.speaking -> if (speaker.paused) "Paused" else "Reading"
                     sending -> "Sending"
                     // A question that waits comes first, as in the chat itself (the turn is still "busy" on it),
                     // unless its answer is on the way.
