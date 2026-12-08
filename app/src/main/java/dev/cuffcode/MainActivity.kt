@@ -2858,7 +2858,8 @@ fun ChatScreen(api: Api, chat: Screen.Chat, go: (Screen) -> Unit) {
     // DoneListener) instead of notifying.
     val expecting = busy || waiting || sending
     DisposableEffect(Unit) { onDispose { if (Showing.awaitingVoice) Waiting.stop(context) } }
-    LaunchedEffect(expecting) {
+    // (Conversation mode too: turned on while Claude works, the reply is awaited from then on.)
+    LaunchedEffect(expecting, Voice.on) {
         if (expecting && Voice.on && !Showing.awaitingVoice) Waiting.start(context, chat.title)
         else if (!expecting && Showing.awaitingVoice) {
             // The turn is over as far as this chat can see. The phone's word that it ended (which

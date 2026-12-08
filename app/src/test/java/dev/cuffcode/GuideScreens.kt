@@ -613,6 +613,36 @@ class GuideScreens {
     @Test fun chatUpdatesLower() { seedSeen(); shot("chat-updates-lower", Screen.Home, chat, ready = "Next step", page = "Pick a map style", pages = 2, settle = 10, scroll = 8) }
     @Test fun projectUpdates() { seedSeen(); shot("project-updates", Screen.Home, project, ready = "release notes", page = "Pick a map style") }
     @Test fun working() = shot("chat-working", Screen.Home, Screen.Chat(PROJECT, "s-busy", "Fix the sync test"), ready = "working", scroll = -1, settle = 40, nudge = -0.12f)
+    /**
+     * Conversation mode turned on while Claude is working: the reply is awaited from then on, so the ongoing
+     * notice says so and keeps the chat in front when the screen dims (seen on the emulated watch: it waited
+     * for nothing, as the wait started only when the chat began working). No picture.
+     */
+    @Test fun conversationModeTurnedOnMidTurnAwaitsTheReply() {
+        val settings = Settings(context)
+        Voice.on = false
+        Showing.awaitingVoice = false
+        compose.mainClock.autoAdvance = false
+        answers = java.util.concurrent.CountDownLatch(1)
+        compose.setContent { WatchApp(mutableStateListOf(Screen.Home, Screen.Chat(PROJECT, "s-busy", "Fix the sync test")), Api(settings, context), settings) {} }
+        repeat(3) { step() }
+        letAnswersLand()
+        val until = System.currentTimeMillis() + 15_000
+        while (compose.onAllNodes(hasText("working", substring = true)).fetchSemanticsNodes().isEmpty()) {
+            check(System.currentTimeMillis() < until) { "the chat never showed it was working" }
+            step()
+        }
+        org.junit.Assert.assertFalse(Showing.awaitingVoice)
+        try {
+            Voice.on = true // (as the long press on Reply sets it; the write is announced, as a tap's is)
+            androidx.compose.runtime.snapshots.Snapshot.sendApplyNotifications()
+            repeat(5) { step() }
+            org.junit.Assert.assertTrue("no reply awaited after conversation mode was turned on", Showing.awaitingVoice)
+        } finally {
+            Voice.on = false
+            Waiting.stop(context)
+        }
+    }
     @Test fun dimmedChat() = shot("chat-dim", Screen.Home, chat, ready = "Next step", dim = true)
     @Test fun dimmedChatQuestion() {
         shot("chat-dim-question", Screen.Home, Screen.Chat(PROJECT, "s-ask", "Pick a map style"), ready = "Needs your answer", dim = true)
