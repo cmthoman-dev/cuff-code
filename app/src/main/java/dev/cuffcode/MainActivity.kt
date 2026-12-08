@@ -981,7 +981,7 @@ fun describe(item: Item): String {
     val parts = mutableListOf<String>()
     if (item.threads > 0) parts += count(item.threads, "thread", "threads")
     if (item.helpers > 0) parts += count(item.helpers, "helper", "helpers")
-    parts += if (item.paused.isNotEmpty()) "Paused" else if (item.asking) "Needs your answer" else if (item.busy) "Working…" else ago(item.updated)
+    parts += if (item.paused.isNotEmpty()) "Paused" else if (item.permission) PermissionPrompts.WAITING else if (item.asking) "Needs your answer" else if (item.busy) "Working…" else ago(item.updated)
     return parts.joinToString(" · ")
 }
 
@@ -989,7 +989,7 @@ fun describe(p: ClaudeProject): String {
     val parts = mutableListOf<String>()
     if (p.otherAccount) parts += "Other account" else if (p.account.isNotEmpty()) parts += p.account
     parts += count(p.threads, "thread", "threads")
-    parts += if (p.paused.isNotEmpty()) "paused" else if (p.asking) "needs you" else if (p.busy) "working" else ago(p.updated)
+    parts += if (p.paused.isNotEmpty()) "paused" else if (p.permission) PermissionPrompts.WAITING.lowercase() else if (p.asking) "needs you" else if (p.busy) "working" else ago(p.updated)
     return parts.joinToString(" · ")
 }
 
@@ -2157,7 +2157,7 @@ fun ChatEntry(entry: FeedEntry, onLong: (() -> Unit)? = null, open: (() -> Unit)
 fun threadLine(t: Item): String {
     if (t.paused.isNotEmpty()) return t.paused
     val about = t.status.ifEmpty { if (t.helpers > 0) count(t.helpers, "helper", "helpers") else "" }
-    return listOf(if (t.asking) "Needs your answer" else if (t.busy) "Working…" else ago(t.updated), about).filter { it.isNotEmpty() }.joinToString(" · ")
+    return listOf(if (t.permission) PermissionPrompts.WAITING else if (t.asking) "Needs your answer" else if (t.busy) "Working…" else ago(t.updated), about).filter { it.isNotEmpty() }.joinToString(" · ")
 }
 
 /**
@@ -2432,6 +2432,11 @@ fun ChatScreen(api: Api, chat: Screen.Chat, go: (Screen) -> Unit) {
     var asked by remember { mutableStateOf<PendingQuestion?>(null) }
     var answeredTool by remember { mutableStateOf("") }
     var answering by remember { mutableStateOf(false) }
+    // The permission prompt it is blocked on (null: none, or an older bridge), the answer given to it from here
+    // (with the prompt's id, until the chat shows it gone), and whether that answer is on its way.
+    var permission by remember { mutableStateOf(kept?.permission) }
+    var permitted by remember { mutableStateOf<Pair<String, PermissionPrompts.Answer>?>(null) }
+    var permitting by remember { mutableStateOf(false) }
     var model by remember { mutableStateOf("") }
     var sending by remember { mutableStateOf(false) }
     var waiting by remember { mutableStateOf(false) }
@@ -2605,6 +2610,7 @@ fun ChatScreen(api: Api, chat: Screen.Chat, go: (Screen) -> Unit) {
                 busy = thread.busy
                 ask = thread.ask
                 asked = thread.pending
+                permission = thread.permission
                 model = thread.model
                 ringRef.context.intValue = thread.context
                 if (cloudId.isEmpty() && thread.cloud.isNotEmpty()) cloudId = thread.cloud
@@ -2739,6 +2745,33 @@ fun ChatScreen(api: Api, chat: Screen.Chat, go: (Screen) -> Unit) {
         }
     }
     val answerGoOn: () -> Unit = { draft?.let { d -> if (d.last) submitAnswer() else d.step += 1 } }
+    // Answering the permission prompt it is blocked on, from here (see PermissionPrompts): the same answer as the
+    // notification's, which comes off the watch at once (the bridge says so too, however it was answered).
+    val answerPermission: (PermissionPrompt, PermissionPrompts.Answer) -> Unit = answer@{ p, a ->
+        if (permitting) return@answer
+        permitting = true
+        permitted = p.id to a
+        error = null
+        PermissionNotice.clear(context, p.id)
+        // What Claude does next is read aloud and told of like the reply to a message.
+        if (Voice.on) beginVoiceTurn("")
+        scope.launch {
+            try {
+                api.answerPermission(p.id, a.allow, a.option)
+                session?.let { api.notifyWhenDone(chat.project, it, chat.title) }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                // Answered at the computer (or it stopped waiting) first: nothing to answer here any more.
+                error = if (PermissionPrompts.over(e.message)) PermissionPrompts.ANSWERED_ELSEWHERE else "Not sent: ${e.message ?: "can't reach the bridge"}"
+                permitted = null
+            }
+            permitting = false
+        }
+    }
+    // The prompt as this chat shows it (not in a helper's chat), and the answer given to it from here, if any.
+    val prompt = permission?.takeIf { !readOnly }
+    val promptAnswer = permitted?.takeIf { it.first == prompt?.id }?.second
     // "Other": said (the same voice entry as Reply, with its voice match) or typed; for a single question it is the answer.
     val useOther: (String) -> Unit = { text ->
         draft?.let { d ->
@@ -2866,6 +2899,9 @@ fun ChatScreen(api: Api, chat: Screen.Chat, go: (Screen) -> Unit) {
                     listening -> "Listening"
                     speaker.speaking -> "Reading"
                     sending -> "Sending"
+                    // Blocked on a permission prompt not yet answered from here. (Read from the state itself: this
+                    // flow outlives the redraw that made `prompt`.)
+                    !readOnly && permission != null && permitted?.first != permission?.id -> PermissionPrompts.WAITING
                     // A question that waits comes first, as in the chat itself (the turn is still "busy" on it),
                     // unless its answer is on the way.
                     ask.isNotEmpty() && !(asked != null && asked?.tool == answeredTool) -> "Needs your answer"
@@ -2875,8 +2911,9 @@ fun ChatScreen(api: Api, chat: Screen.Chat, go: (Screen) -> Unit) {
                     loading -> "Loading"
                     else -> "Your turn"
                 }
-                // (Only a waiting question is drawn dimmed, not a reply's words.)
-                val said = if (status == "Needs your answer") Dimmed.question(ask) else ""
+                // (Only a waiting question or prompt is drawn dimmed, not a reply's words.)
+                val said = if (status == "Needs your answer") Dimmed.question(ask)
+                    else if (status == PermissionPrompts.WAITING) permission?.let { Dimmed.question(PermissionPrompts.summary(it)) }.orEmpty() else ""
                 Triple(Renamed.names[session.orEmpty()] ?: chat.title, status, said)
             }
         }.collect { Dimmed.show(dimmedBy, it?.first.orEmpty(), it?.let { t -> t.second to t.third }) { dimReply() } }
@@ -2896,6 +2933,8 @@ fun ChatScreen(api: Api, chat: Screen.Chat, go: (Screen) -> Unit) {
     }
     // The next question of a dialog being answered by tapping comes in under the last message: bring it to the top.
     LaunchedEffect(answerStep) { if (answerStep > 0 && placed) listState.animateScrollToItem(last) }
+    // A permission prompt that comes in while the chat is open is brought into view under the last message.
+    LaunchedEffect(prompt?.id) { if (prompt != null && placed) listState.animateScrollToItem(last) }
 
     // The pages beside the chat: its tasks and jobs as last fetched (not for a helper's chat, nor before
     // there is a session), then the updates of the other chats; and which page is showing.
@@ -2996,11 +3035,16 @@ fun ChatScreen(api: Api, chat: Screen.Chat, go: (Screen) -> Unit) {
                             onBack = { if (tapping.step > 0) tapping.step -= 1 },
                         )
                     }
+                    // Blocked on a permission prompt: what it asks, and its answers as buttons (until one is given here).
+                    if (prompt != null && promptAnswer == null) permissionPrompt(prompt, permitting) { a -> answerPermission(prompt, a) }
                     item {
                         when {
                             readOnly -> Note(if (busy) "Helper is working…" else "Helper agent · read only")
                             sending -> Note("Sending…")
                             waiting && !busy -> Note("Sent · waiting for the thread…")
+                            // The prompt's answer is on its way (or in): Claude carries on in a moment.
+                            promptAnswer != null -> Note(PermissionPrompts.sent(promptAnswer, permitting))
+                            prompt != null -> Spacer(Modifier.height(8.dp))
                             // The answer is on its way (or in): Claude carries on in a moment.
                             ask.isNotEmpty() && asked != null && asked?.tool == answeredTool -> Note(if (answering) "Sending…" else "Answer sent")
                             tapping != null -> Spacer(Modifier.height(8.dp))

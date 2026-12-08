@@ -35,6 +35,11 @@ object PermissionNotice {
             .setContentText(text)
             .build()
 
+    /** Takes the notification of prompt [id] down: it was answered in its chat (the bridge's word that it is over follows). */
+    fun clear(context: Context, id: String) {
+        runCatching { context.getSystemService(NotificationManager::class.java).cancel(id.hashCode()) }
+    }
+
     fun show(context: Context, note: JSONObject) {
         val id = note.optString("id").ifEmpty { return }
         val manager = context.getSystemService(NotificationManager::class.java)

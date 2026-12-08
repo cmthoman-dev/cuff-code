@@ -289,6 +289,50 @@ class GuideScreens {
         check(!shows("Send answer"))
     }
 
+    /**
+     * A chat blocked on a permission prompt shows it under the last message, says it waits for permission, and
+     * answers it there: the prompt's own choice goes to the bridge with its number, as the notification's answer
+     * does, and the buttons give way to what was answered.
+     */
+    @Test fun aPermissionPromptIsAnsweredInItsChat() {
+        posted.clear()
+        val stack = mutableStateListOf<Screen>(Screen.Home, Screen.Chat(PROJECT, "s-perm", "Run the trail tests"))
+        openChat(stack, ready = "Allow Bash?")
+        check(shows("Waiting for permission")) { "it did not say it waits for permission" }
+        check(!shows("Claude is working")) { "it said it was working" }
+        tapButton("Always allow")
+        until("the answer was not posted") { posted.any { it.first == "/api/permission/answer" } }
+        val sent = JSONObject(posted.single { it.first == "/api/permission/answer" }.second)
+        check(sent.getString("id") == "perm1" && sent.getBoolean("allow") && sent.getInt("option") == 0) { sent.toString() }
+        scrollTo("Allowed")
+        check(compose.onAllNodes(hasText("Deny") and androidx.compose.ui.test.hasClickAction()).fetchSemanticsNodes().isEmpty()) { "the buttons stayed after the answer" }
+    }
+
+    /** Deny from the chat: a plain no, with no choice named. */
+    @Test fun aPermissionPromptIsDeniedInItsChat() {
+        posted.clear()
+        val stack = mutableStateListOf<Screen>(Screen.Home, Screen.Chat(PROJECT, "s-perm", "Run the trail tests"))
+        openChat(stack, ready = "Allow Bash?")
+        tapButton("Deny")
+        until("the answer was not posted") { posted.any { it.first == "/api/permission/answer" } }
+        val sent = JSONObject(posted.single { it.first == "/api/permission/answer" }.second)
+        check(sent.getString("id") == "perm1" && !sent.getBoolean("allow") && !sent.has("option")) { sent.toString() }
+        scrollTo("Denied")
+    }
+
+    /** In the chat list a chat blocked on a prompt says so, not "Working". */
+    @Test fun aChatWaitingForPermissionSaysSoInTheList() {
+        homePermission = true
+        try {
+            val stack = mutableStateListOf<Screen>(Screen.Home)
+            openChat(stack, ready = "Trailhead")
+            // (Your sessions are further down the list: a lazy list draws only what is in view.)
+            scrollTo("Fix the sync test")
+            until("the list did not say it waits for permission") { shows("Waiting for permission") }
+            check(!compose.onAllNodes(hasText("Fix the sync test", substring = true) and hasText("Working", substring = true)).fetchSemanticsNodes().any()) { "it still said Working" }
+        } finally { homePermission = false }
+    }
+
     /** Swipe right to left opens the page beside the chat. */
     @Test fun swipeLeftOpensTheTasksPage() {
         val stack = mutableStateListOf<Screen>(Screen.Home, chat)
@@ -604,6 +648,18 @@ class GuideScreens {
     @Test fun chatVoiceOn() = shot("chat-voice-on", Screen.Home, chat, ready = "Next step", scroll = -12, voice = true)
     @Test fun chatTop() = shot("chat-top", Screen.Home, chat, ready = "Next step", scroll = -20)
     @Test fun needsAnswer() = shot("chat-question", Screen.Home, Screen.Chat(PROJECT, "s-ask", "Pick a map style"), ready = "Needs your answer")
+    /** A permission prompt in its chat: what it asks, then (scrolled) its answers. */
+    @Test fun chatPermission() = shot("chat-permission", Screen.Home, Screen.Chat(PROJECT, "s-perm", "Run the trail tests"), ready = "Allow Bash?", settle = 10)
+    @Test fun chatPermissionLower() = shot("chat-permission-lower", Screen.Home, Screen.Chat(PROJECT, "s-perm", "Run the trail tests"), ready = "Allow Bash?", settle = 10, scroll = 4)
+    @Test fun dimmedChatPermission() {
+        shot("chat-dim-permission", Screen.Home, Screen.Chat(PROJECT, "s-perm", "Run the trail tests"), ready = "Allow Bash?", settle = 10, dim = true)
+        org.junit.Assert.assertEquals("Waiting for permission", Dimmed.plain?.status)
+    }
+    /** The chat list with a chat blocked on a permission prompt. */
+    @Test fun homePermission() {
+        homePermission = true
+        try { shot("home-permission", Screen.Home, ready = "Trailhead", scroll = 7) } finally { homePermission = false }
+    }
     @Test fun planCards() = shot("chat-plan", Screen.Home, Screen.Chat(PROJECT, "s-plan", "Offline maps plan"), ready = "Plan", scroll = -6)
     @Test fun fileCard() = shot("chat-file", Screen.Home, Screen.Chat(PROJECT, "s-plan", "Offline maps plan"), ready = "Plan")
     @Test fun chatTasks() = shot("chat-tasks", Screen.Home, chat, ready = "Next step", page = "Update the guide", settle = 10)
@@ -753,9 +809,12 @@ class GuideScreens {
         private fun obj(vararg pairs: Pair<String, Any?>) = JSONObject().apply { pairs.forEach { (k, v) -> put(k, v ?: JSONObject.NULL) } }
         private fun arr(vararg items: Any) = JSONArray().apply { items.forEach { put(it) } }
 
-        private fun item(id: String, title: String, minutes: Long, busy: Boolean = false, project: String = PROJECT, resolved: Boolean = false, status: String = "", helpers: Int = 0, cloud: String = "") =
+        private fun item(id: String, title: String, minutes: Long, busy: Boolean = false, project: String = PROJECT, resolved: Boolean = false, status: String = "", helpers: Int = 0, cloud: String = "", permission: Boolean = false) =
             obj("project" to project, "id" to id, "title" to title, "updated" to ago(minutes), "threads" to 0, "helpers" to helpers,
-                "busy" to busy, "asking" to false, "cloud" to cloud, "alt" to "", "resolved" to resolved, "status" to status, "paused" to "")
+                "busy" to busy, "asking" to false, "cloud" to cloud, "alt" to "", "resolved" to resolved, "status" to status, "paused" to "", "permission" to permission)
+
+        /** The home list's working chat is blocked on a permission prompt (the pictures and tests of that set this). */
+        @Volatile var homePermission = false
 
         /** A chat on the Updates page (the home list's "recent"). */
         private fun update(id: String, title: String, minutes: Long, needs: String = "", text: String = "", where: String = "", cloud: String = "", project: String = PROJECT, coordinator: Boolean = false) =
@@ -780,7 +839,7 @@ class GuideScreens {
         private fun answer(path: String, query: String): JSONObject = when (path) {
             "/api/home" -> obj(
                 "sessions" to arr(
-                    item("s-busy", "Fix the sync test", 2, busy = true),
+                    item("s-busy", "Fix the sync test", 2, busy = true, permission = homePermission),
                     item("s-trail", "Trail map offline mode", 35, helpers = 2),
                     item("s-icons", "Swap the app icons for the new set", 190),
                 ),
@@ -860,6 +919,16 @@ class GuideScreens {
                         obj("question" to "Which extras?", "header" to "Extras", "multiSelect" to true, "options" to arr(
                             obj("label" to "Map", "description" to "A small map"), obj("label" to "Photos", "description" to "The trail photos"))),
                     ),
+                ),
+            ) else if ("s-perm" in query) obj(
+                "messages" to arr(
+                    obj("role" to "user", "label" to "", "time" to fixed(3), "text" to "Run the trail tests and fix what fails.", "cards" to arr()),
+                    obj("role" to "assistant", "label" to "", "time" to fixed(2), "text" to "Running the tests first.", "cards" to arr()),
+                ),
+                "busy" to true, "error" to "", "cloud" to "", "context" to 14, "ask" to "", "model" to "Opus 5.5 · high",
+                "permission" to obj(
+                    "id" to "perm1", "time" to fixed(1), "tool" to "Bash", "text" to "npm test -- --runInBand", "where" to "trailhead-app", "more" to 0,
+                    "options" to arr(obj("label" to "Always allow", "detail" to "Bash(npm test:*) · this project")),
                 ),
             ) else if ("s-plan" in query) obj(
                 "messages" to arr(
