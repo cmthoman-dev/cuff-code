@@ -131,7 +131,8 @@ class RelayService : WearableListenerService() {
                     val where = JSONObject(head.toString())
                     if (!Bridge.allows(this, where.getString("url"), Bridge.pinIn(where))) throw Exception("That is not the bridge this phone relays for")
                     var last = false
-                    BridgeSpeech.stream(this, where.getString("url"), where.getString("token"), where.optDouble("pause", 2.0), input) { line ->
+                    // Whether the watch says this is a voice sample (for Voice match) or a message; an older watch doesn't say.
+                    BridgeSpeech.stream(this, where.getString("url"), where.getString("token"), where.optDouble("pause", 2.0), input, BridgeSpeech.sampleOf(where)) { line ->
                         say(line)
                         if (!line.contains("\"partial\"")) last = true
                     }

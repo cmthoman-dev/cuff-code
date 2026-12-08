@@ -686,6 +686,16 @@ After **Stop and edit**, or when the speech can't be finished cleanly:
 
 This screen has just Cancel and Send, side by side at the bottom.
 
+The recording is sent to the computer marked as a voice sample, so it is only ever saved as your
+voiceprint: it is never written down as text or sent as a message. If it isn't saved, the screen says
+why, with **Again** to record once more and **Close** to leave:
+
+- *Voice match isn't set up on your computer: its voice model is missing.* The model is downloaded the
+  first time, and only the exact file is used. **Install guide** (in place of Again) opens the setup guide
+  on your phone at the part that says what to do ([SETUP.md](SETUP.md#6-optional-dictation-on-your-computer)).
+- *Nothing was saved: your computer didn't answer in time.*
+- The speech server's reason, such as *Not enough speech*: read the whole passage aloud, then **Again**.
+
 ### Voice settings
 
 These are the **Dictation** and **Conversation mode** sections of [Settings](#settings).

@@ -131,6 +131,8 @@ class VoiceActivity : ComponentActivity() {
     private val autoMs by lazy { if (enrolling) 0 else Settings(this).voiceAutoSend * 1000 }
     /** Recording the sample your voiceprint is made from (Settings, Voice match), not a message. */
     private val enrolling by lazy { intent.getBooleanExtra(EXTRA_ENROLL, false) }
+    /** Voice samples started on this screen (the first is announced to the bridge by Settings, the rest by [start]). */
+    private var samples = 0
     /**
      * The quiet that sends the message by itself, counted per read of the microphone (see [SendTimer]).
      * With Voice match on, the PC says which parts were you ({"voice"}), and that decides it.
@@ -255,6 +257,8 @@ class VoiceActivity : ComponentActivity() {
     }
 
     private fun send() {
+        // A voice sample is never a message: it ends saved (in [start]) or not at all.
+        if (enrolling) { MicLog.why("send refused: a voice sample is not a message"); return }
         setResult(Activity.RESULT_OK, Intent().putExtra(EXTRA_TEXT, text.trim()))
         finish()
     }
@@ -286,12 +290,19 @@ class VoiceActivity : ComponentActivity() {
         removed.clear()
         parts = emptyList()
         note = ""
+        // The upload itself says it is a voice sample ([where], [DirectSpeech.path]). A bridge or phone app from
+        // before that goes by being told just before instead (Settings tells it for the first one): Again tells it once more.
+        val again = enrolling && samples++ > 0
         recording = lifecycleScope.launch {
-            val result = runCatching { listen() }
+            val result = runCatching {
+                if (again) Api(Settings(this@VoiceActivity), this@VoiceActivity).recordVoiceMatch()
+                listen()
+            }
             result.onSuccess { said ->
                 if (enrolling) {
-                    if (said == "saved") { setResult(Activity.RESULT_OK, Intent().putExtra(EXTRA_TEXT, said)); finish() }
-                    else { problem = if (said.isBlank()) "Didn't hear you: read the text aloud" else said; stage = Stage.FAILED }
+                    val problemNow = VoiceMatchProblem.reply(said)
+                    if (problemNow == null) { setResult(Activity.RESULT_OK, Intent().putExtra(EXTRA_TEXT, said)); finish() }
+                    else { problem = problemNow; stage = Stage.FAILED }
                     return@onSuccess
                 }
                 if (idleClosed) { cancel(); return@onSuccess }
@@ -310,6 +321,13 @@ class VoiceActivity : ComponentActivity() {
                     // way round it. Say what is missing and stay, rather than closing as a dictation would.
                     MicLog.why("voice match can't record: ${e.why}")
                     problem = VoiceMatchProblem.text(e.why, serverError)
+                    stage = Stage.FAILED
+                    return@onFailure
+                }
+                if (enrolling) {
+                    // Never the check screen with Send: a sample is not a message. Say why nothing was saved.
+                    MicLog.why("voice sample not saved: ${e.message}")
+                    problem = VoiceMatchProblem.error(e.message)
                     stage = Stage.FAILED
                     return@onFailure
                 }
@@ -386,7 +404,8 @@ class VoiceActivity : ComponentActivity() {
     }
 
     /** The bridge (the PC whose speech server turns it into text), for the phone to relay to. */
-    private fun where(): String = Settings(this).let { JSONObject().put("url", it.url).put("token", it.token).put("pin", it.pin).put("pause", it.voicePause).toString() }
+    /** ([sample]: the audio is a voice sample for Voice match, which the bridge only ever saves as one, or a message.) */
+    private fun where(): String = Settings(this).let { JSONObject().put("url", it.url).put("token", it.token).put("pin", it.pin).put("pause", it.voicePause).put("sample", enrolling).toString() }
 
     /** The phone to relay through, and whether it is nearby (Bluetooth) or only reached through the cloud. */
     private class Phone(val id: String, val nearby: Boolean)
@@ -460,7 +479,8 @@ class VoiceActivity : ComponentActivity() {
                 // may still be: its answer comes late on a slow channel, and the final text is voice-matched
                 // there, so what isn't you is not in it.)
                 if (!timer.heard && !timer.sawSound) return@coroutineScope ""
-                val reply = withContext(Dispatchers.IO) { link.final.get(60, TimeUnit.SECONDS) }
+                // A first voice sample may wait on the computer fetching its speaker model: longer than a message.
+                val reply = withContext(Dispatchers.IO) { link.final.get(if (enrolling) ENROLL_REPLY_S else 60L, TimeUnit.SECONDS) }
                 link.reader.interrupt()
                 if (reply.has("error")) throw Exception(reply.getString("error"))
                 reply.optString("text")
@@ -539,7 +559,7 @@ class VoiceActivity : ComponentActivity() {
             }
             if (!up) { pipe.discard(); throw NeedsFallback("the speech server isn't ready") }
             return withContext(Dispatchers.IO) {
-                val d = try { diag.timed("dopen") { DirectSpeech.open(base, settings.token, settings.pin, settings.voicePause.toDouble(), probe) } }
+                val d = try { diag.timed("dopen") { DirectSpeech.open(base, settings.token, settings.pin, settings.voicePause.toDouble(), probe, enrolling) } }
                 catch (e: Exception) { throw DirectUnreachable(e.message ?: "the stream wouldn't open") }
                 openDirect = d.close
                 val link = answers(d.input, "The PC")
@@ -810,7 +830,7 @@ class VoiceActivity : ComponentActivity() {
                     Spacer(Modifier.height(8.dp))
                     Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                         // Not set up on the computer: trying again cannot help; the guide can.
-                        if (enrolling && problem == VoiceMatchProblem.NOT_SET_UP) Button(onClick = { SetupGuide.openOnPhone(this@VoiceActivity, Missing.VOICE_MATCH) { ok -> note = if (ok) SetupGuide.OPENED else SetupGuide.NO_PHONE } }) { Text("Install\nguide", fontSize = 11.sp, textAlign = TextAlign.Center) }
+                        if (enrolling && VoiceMatchProblem.needsGuide(problem)) Button(onClick = { SetupGuide.openOnPhone(this@VoiceActivity, Missing.VOICE_MATCH) { ok -> note = if (ok) SetupGuide.OPENED else SetupGuide.NO_PHONE } }) { Text("Install\nguide", fontSize = 11.sp, textAlign = TextAlign.Center) }
                         else Button(onClick = { start() }) { Text("Again", fontSize = 12.sp) }
                         // Recording a voiceprint has no watch dictation to fall back to: Close leaves, saving nothing.
                         if (enrolling) Button(onClick = ::cancel, colors = ButtonDefaults.secondaryButtonColors()) { Text("Close", fontSize = 12.sp) }
@@ -975,6 +995,8 @@ class VoiceActivity : ComponentActivity() {
         const val EXTRA_ENROLL = "enroll"
         /** The sample stops by itself after this; about 15 seconds of reading is plenty. */
         private const val ENROLL_MS = 30_000
+        /** How long a voice sample's answer may take, in seconds: the first one waits on a ~29 MB download on the computer. */
+        private const val ENROLL_REPLY_S = 180L
         /** What to read for the sample: a mix of sounds, in your usual voice. */
         private const val PASSAGE = "Read aloud, in your normal voice:\n\nHi Claude, can you check the build and run the tests? If they pass, commit the changes and push them. Then give me a short summary of what changed and anything I should look at."
         /** The audio kept for a channel that isn't open yet is capped at this much; past it the watch's dictation is used. */
