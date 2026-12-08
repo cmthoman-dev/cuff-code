@@ -148,6 +148,8 @@ class VoiceActivity : ComponentActivity() {
      * recording and sending in ambient mode, as a plain dark text screen.
      */
     private val dim by lazy { !enrolling && intent.getBooleanExtra(EXTRA_DIM, false) }
+    /** Conversation mode: the Screen timeout setting and the wrist-roll gesture, as in the chat (see [ScreenKeeper]). Only used when [dim]. */
+    private val screen by lazy { ScreenKeeper(this) { dim } }
     /** The screen is dimmed (ambient mode). Compose state, to draw the plain dark screen. */
     private var ambient by mutableStateOf(false)
     @Volatile private var ambientNow = false
@@ -179,15 +181,17 @@ class VoiceActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         if (dim) {
-            // Conversation mode keeps the screen dim all through: it neither turns the screen on nor holds it
-            // on. Ambient aware, this screen stays in front, resumed and recording, as the watch dims
-            // (and, opened while it is already dim, is told so at once).
+            // Conversation mode doesn't turn the screen on, and holds it lit only for the Screen timeout setting
+            // (none by default: the watch's own timeout), as the chat does. Ambient aware, this screen stays in
+            // front, resumed and recording, as the watch dims (and, opened while it is already dim, is told so at once).
             lifecycle.addObserver(androidx.wear.ambient.AmbientLifecycleObserver(this, object : androidx.wear.ambient.AmbientLifecycleObserver.AmbientLifecycleCallback {
                 override fun onEnterAmbient(ambientDetails: androidx.wear.ambient.AmbientLifecycleObserver.AmbientDetails) {
                     ambientNow = true; ambient = true; Showing.ambient = true
+                    screen.ambient(true)
                 }
                 override fun onExitAmbient() {
                     ambientNow = false; ambient = false; Showing.ambient = false
+                    screen.ambient(false)
                     // Woken by a touch or the crown while listening: you want to check or fix what you
                     // said, so sending by itself pauses at once, as if Send were held. Hold Send to resume.
                     if (stage == Stage.LISTENING) autoOff = true
@@ -211,9 +215,17 @@ class VoiceActivity : ComponentActivity() {
         Showing.screenOffAt = 0
         // Dim: the watch keeps this screen in front while the app has an ongoing activity.
         if (dim) Waiting.listening(this)
+        if (dim) screen.resume()
+    }
+
+    // Conversation mode: a touch or a turn of the crown starts the Screen timeout's count again.
+    override fun onUserInteraction() {
+        super.onUserInteraction()
+        if (dim) screen.touched()
     }
 
     override fun onPause() {
+        if (dim) screen.pause()
         Showing.dictating = false
         Showing.paused(this)
         super.onPause()
@@ -670,7 +682,9 @@ class VoiceActivity : ComponentActivity() {
         // The screen stays on while it listens and works. On the text to check, or an error, only for
         // a while: left there (the watch put down), the screen goes off on its own timeout.
         androidx.compose.runtime.LaunchedEffect(stage) {
-            if (dim) return@LaunchedEffect // conversation mode: the screen is left to dim
+            // Conversation mode: the Screen timeout setting holds it (see ScreenKeeper); the microphone opening
+            // is new activity, and starts its count again.
+            if (dim) { if (stage == Stage.LISTENING) screen.touched(); return@LaunchedEffect }
             window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
             if (stage == Stage.REVIEW || stage == Stage.FAILED) {
                 kotlinx.coroutines.delay(SCREEN_ON_AFTER_MS)
@@ -678,11 +692,11 @@ class VoiceActivity : ComponentActivity() {
             }
         }
         // Conversation mode, the one exception: with sending by itself paused, nothing would ever send from a
-        // dimmed screen, so the screen stays lit, its buttons showing, until you resume or send.
+        // dimmed screen, so the screen stays lit, its buttons showing, until you resume or send (whatever the
+        // Screen timeout; the wrist-roll gesture doesn't dim it either).
         androidx.compose.runtime.LaunchedEffect(autoOff, stage) {
             if (!dim) return@LaunchedEffect
-            if (autoOff && stage == Stage.LISTENING) window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
-            else window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+            screen.pin(autoOff && stage == Stage.LISTENING)
         }
         if (dim && ambient) { AmbientScreen(); return }
         Box(Modifier.fillMaxSize().background(Color.Black), contentAlignment = Alignment.Center) {
@@ -955,7 +969,7 @@ class VoiceActivity : ComponentActivity() {
         const val EXTRA_TEXT = "text"
         /** Extra: opened by itself after a reply was read aloud; closes if you say nothing for [IdleClose.AFTER_MS]. */
         const val EXTRA_AUTO = "auto"
-        /** Extra: opened in conversation mode. The screen is left to dim (it neither turns on nor is held on), and this screen records in ambient mode. */
+        /** Extra: opened in conversation mode. The screen is not turned on, is held lit only for the Screen timeout setting (see [ScreenKeeper]), and this screen records in ambient mode. */
         const val EXTRA_DIM = "dim"
         /** Extra: record the sample your voiceprint is made from (Settings, Voice match). */
         const val EXTRA_ENROLL = "enroll"

@@ -242,6 +242,14 @@ class Settings(context: Context) {
         get() = prefs.getInt("voiceAutoSend", 0).let { if (it in VOICE_AUTO_SENDS) it else 0 }
         set(value) = prefs.edit().putInt("voiceAutoSend", value).apply()
 
+    /**
+     * Conversation mode: seconds the app keeps the screen lit after a touch, a turn of the crown or new activity
+     * (see [ScreenKeeper]); 0, the default, leaves it to the watch's own timeout (see [SCREEN_TIMEOUTS]).
+     */
+    var screenTimeout: Int
+        get() = prefs.getInt("screenTimeout", 0).let { if (it in SCREEN_TIMEOUTS) it else 0 }
+        set(value) = prefs.edit().putInt("screenTimeout", value).apply()
+
     /** Conversation mode: replies are read aloud. */
     var speak: Boolean
         get() = prefs.getBoolean("speak", false)
