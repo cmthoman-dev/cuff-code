@@ -143,10 +143,10 @@ fun DimmedChat(plain: Dimmed.Plain) {
         Text(time, fontSize = 15.sp, color = Color(0xFF8C8C8C), textAlign = TextAlign.Center, maxLines = 1, modifier = Modifier.align(row(-0.65f)))
         if (plain.title.isNotEmpty() && plain.said.isEmpty()) Text(plain.title, fontSize = 12.sp, color = Color(0xFF6E6E6E), textAlign = TextAlign.Center, maxLines = 1, overflow = TextOverflow.Ellipsis,
             modifier = Modifier.align(row(if (reader != null) -0.4f else -0.2f)).padding(horizontal = 36.dp))
-        if (plain.said.isEmpty()) Text(plain.status, fontSize = 12.sp, color = Color(0xFF8C8C8C), textAlign = TextAlign.Center, maxLines = if (reader != null) 1 else 2,
-            modifier = Modifier.align(row(if (reader != null) -0.15f else 0.27f)).padding(horizontal = 36.dp))
         // (Placed from Reply up, a touch target's height above it, so the two never overlap whatever the screen's size.)
         if (reader != null) DimmedReadingControls(reader, Modifier.align(row(0.83f)).offset(y = (-48).dp))
+        if (plain.said.isEmpty()) Text(plain.status, fontSize = 12.sp, color = Color(0xFF8C8C8C), textAlign = TextAlign.Center, maxLines = if (reader != null) 1 else 2,
+            modifier = Modifier.align(row(if (reader != null) -0.15f else 0.27f)).padding(horizontal = 36.dp))
         else Column(Modifier.align(row(0.1f)).padding(horizontal = 30.dp), horizontalAlignment = Alignment.CenterHorizontally) {
             // A waiting question: the status (which says so), then the question and its options, in the same dim greys.
             Text(plain.status, fontSize = 12.sp, color = Color(0xFF8C8C8C), textAlign = TextAlign.Center, maxLines = 1)

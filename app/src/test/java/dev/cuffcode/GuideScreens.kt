@@ -798,7 +798,12 @@ class GuideScreens {
             Waiting.stop(context)
         }
     }
-    @Test fun dimmedChat() = shot("chat-dim", Screen.Home, chat, ready = "Next step", dim = true)
+    @Test fun dimmedChat() {
+        shot("chat-dim", Screen.Home, chat, ready = "Next step", dim = true)
+        // The status once: a question's block (status and question) only shows for a question.
+        val said = compose.onAllNodes(hasText("Your turn")).fetchSemanticsNodes().size
+        check(said == 1) { "the status shows $said times" }
+    }
     @Test fun chatReading() = shot("chat-reading", Screen.Home, chat, ready = "Next step", scroll = -12, reading = READ_ALOUD, overlay = true)
     @Test fun chatReadingPaused() = shot("chat-reading-paused", Screen.Home, chat, ready = "Next step", scroll = -12, reading = READ_ALOUD, overlay = true, pause = true)
     @Test fun projectReading() = shot("project-reading", Screen.Home, project, ready = "release notes", reading = READ_ALOUD, overlay = true)
