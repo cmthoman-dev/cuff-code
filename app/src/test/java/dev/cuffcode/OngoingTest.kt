@@ -27,6 +27,7 @@ class OngoingTest {
         assertEquals(State.WAITING, Ongoing.of(on.copy(awaiting = true)))
         assertEquals(State.READING, Ongoing.of(on.copy(speaking = true, readingGrace = true)))
         assertEquals(State.MORE, Ongoing.of(on.copy(readingGrace = true)))
+        assertEquals(State.PAUSED, Ongoing.of(on.copy(paused = true)))
         assertEquals(State.STARTING, Ongoing.of(on.copy(dictation = Dictation.STARTING)))
         assertEquals(State.LISTENING, Ongoing.of(on.copy(dictation = Dictation.LISTENING)))
         assertEquals(State.WRITING, Ongoing.of(on.copy(dictation = Dictation.WRITING)))
@@ -39,6 +40,7 @@ class OngoingTest {
         assertEquals("Waiting for the reply", State.WAITING.text)
         assertEquals("Reading the reply", State.READING.text)
         assertEquals("Waiting for more of the reply", State.MORE.text)
+        assertEquals("Reading paused", State.PAUSED.text)
         assertEquals("Opening the microphone", State.STARTING.text)
         assertEquals("Listening for you", State.LISTENING.text)
         assertEquals("Writing down what you said", State.WRITING.text)
@@ -60,6 +62,9 @@ class OngoingTest {
         assertEquals(State.LISTENING, Ongoing.of(on.copy(dictation = Dictation.LISTENING, readingGrace = true, awaiting = true)))
         assertEquals(State.READING, Ongoing.of(on.copy(speaking = true, awaiting = true)))
         assertEquals(State.WAITING, Ongoing.of(on.copy(readingGrace = true, awaiting = true)))
+        // A paused reading: the microphone and a reading under way come first; it comes before a wait or the pause after a reading.
+        assertEquals(State.LISTENING, Ongoing.of(on.copy(dictation = Dictation.LISTENING, paused = true)))
+        assertEquals(State.PAUSED, Ongoing.of(on.copy(paused = true, awaiting = true, readingGrace = true)))
     }
 
     @Test fun leavingTheAppTakesItDownUnlessAWaitThePhoneWillEndIsRunning() {
@@ -67,6 +72,7 @@ class OngoingTest {
         assertNull(Ongoing.of(away))
         assertNull(Ongoing.of(away.copy(speaking = true, readingGrace = true)))
         assertNull(Ongoing.of(away.copy(dictation = Dictation.REVIEW)))
+        assertNull(Ongoing.of(away.copy(paused = true)))
         // Nothing would tell the watch the reply came: it would stay up for good.
         assertNull(Ongoing.of(away.copy(awaiting = true)))
         assertEquals(State.WAITING, Ongoing.of(away.copy(awaiting = true, followed = true)))
@@ -76,8 +82,8 @@ class OngoingTest {
     private fun every(): List<Facts> {
         val out = ArrayList<Facts>()
         val tf = listOf(false, true)
-        for (c in tf) for (a in tf) for (fo in tf) for (d in Dictation.entries) for (s in tf) for (g in tf) for (w in tf)
-            out.add(Facts(c, a, fo, d, s, g, w))
+        for (c in tf) for (a in tf) for (fo in tf) for (d in Dictation.entries) for (s in tf) for (g in tf) for (w in tf) for (p in tf)
+            out.add(Facts(c, a, fo, d, s, g, w, p))
         return out
     }
 }

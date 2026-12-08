@@ -286,6 +286,16 @@ asks the bridge for each paragraph (`/api/speech`); the bridge starts the Tontau
 it isn't running, and passes the audio back as Opus, in pieces, while the rest is still being
 made. If the computer voice can't be reached, the watch's own voice reads.
 
+The watch reads one message at a time (`Reader`, with its place kept in `Playlist`), so a reading can be
+paused, resumed and skipped like a media player's tracks. Pause keeps the place by sentence: the sound's
+position (the audio track's playback head for the computer voice, turned into a place in the text by the
+reading's length once the bridge has sent all of it, else by the voice's usual speed; the speech engine's
+progress for the watch's voice) is taken back to the start of its sentence, and resuming asks for the text from
+there, a new reading like any other. The bridge needs nothing for this. Reading aloud is also a platform
+`MediaSession` (`ReadAloudSession`): a headset's or earbuds' media keys and the system's media controls reach
+it, active while a message is read or paused and for a minute after. It posts no notification of its own,
+so it never competes with the ongoing notice below; the watch's media controls show it by themselves.
+
 ## The always-on notices
 
 Two notices stay up while they are needed, and only then. Each says what it is there for, and goes the
@@ -306,6 +316,7 @@ from the app's state each time that changes:
 | The text is on the dictation screen, waiting for a touch to send | Yes | The text you said is only on that screen. Whether it is needed here is not yet checked on a watch. | *Your message is ready to send* |
 | The dictation stopped on an error | No | Nothing is recorded or kept: going back to the watch face loses nothing. | |
 | A reply is being read aloud (or a chat, from a message you long-pressed) | Yes | Leaving the chat pauses the reading: it would be cut off as the watch went back. | *Reading the reply* |
+| You paused the reading of a reply (the playback controls, or a headset's key) | Yes | Resuming reads on from the sentence it paused in, in the chat; it would be lost if the watch went back meanwhile. A pause left for ten minutes ends the reading, and the notice with it. | *Reading paused* |
 | The app reads out a short line, such as *Conversation mode on* | No | It is over in a moment and is not a reply; nothing is lost if the watch goes back meanwhile. (Where the computer voice is still loading, the reader can wait minutes on it: shown, it said *Reading the reply* all that while.) | |
 | The reading paused less than 30 seconds ago (more of the reply may come) | Yes | The next part of the reply is read in the chat; it would not be if the app had gone back between parts. | *Waiting for more of the reply* |
 | A reply to what you said is awaited (or Claude is working when conversation mode is turned on) | Yes | The chat must still be in front, dimmed, when the reply comes, to read it there with the screen left dim (`DoneListener`); otherwise only a full-screen notification can bring it back, which Android 14 and later may refuse. | *Waiting for the reply* |
@@ -315,8 +326,8 @@ from the app's state each time that changes:
 | Conversation mode off | No | Nothing is read aloud or dictated with the screen dim. | |
 | Notifications not allowed (Android 13 and later) | Never posted | Android drops it. Turning conversation mode on asks for them (below). | |
 
-What comes first when more than one holds: the dictation screen, then a reading, then the wait, then the
-pause after a reading. Leaving the app is noticed as one of its screens stops with the screen on and
+What comes first when more than one holds: the dictation screen, then a reading, then a paused reading,
+then the wait, then the pause after a reading. Leaving the app is noticed as one of its screens stops with the screen on and
 none of the others is up (going from the chat to the dictation screen and back is not leaving: the new
 screen is up before the old one stops). It is acted on at once: moments after nothing of the app shows,
 Wear OS freezes its process, and a look put off until later never happens. A chat blocked

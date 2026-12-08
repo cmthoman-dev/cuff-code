@@ -40,6 +40,7 @@ class WaitingTest {
         Showing.dictating = false
         Showing.screenOffAt = 0
         Waiting.readingReply = { false }
+        Waiting.pausedReply = { false }
         Waiting.forgetReading()
         Settings(context).notify = false
         Waiting.dictation(context, Ongoing.Dictation.NONE)
@@ -48,6 +49,7 @@ class WaitingTest {
 
     @After fun reset() {
         Waiting.readingReply = { Voice.readingReply() }
+        Waiting.pausedReply = { Voice.pausedReply() }
         Waiting.clock = { System.currentTimeMillis() }
         Waiting.forgetReading()
         Voice.on = false
@@ -114,6 +116,32 @@ class WaitingTest {
         Waiting.stop(context)
         idle()
         assertNull(says())
+    }
+
+    /** You paused the reading: it says so, and stays while paused (the app kept in front to resume it), then goes. */
+    @Test fun aPausedReadingSaysSoUntilItEnds() {
+        var reading = true
+        var paused = false
+        var now = 1_000_000L
+        Waiting.clock = { now }
+        Waiting.readingReply = { reading }
+        Waiting.pausedReply = { paused }
+        Waiting.reading(context)
+        idle()
+        assertEquals("Reading the reply", says())
+        reading = false; paused = true
+        Waiting.reading(context)
+        idle()
+        assertEquals("Reading paused", says())
+        // Still paused well past the half minute after the last sound.
+        now += 60_000
+        idle(2_000)
+        assertEquals("Reading paused", says())
+        // Resumed.
+        paused = false; reading = true
+        Waiting.reading(context)
+        idle()
+        assertEquals("Reading the reply", says())
     }
 
     @Test fun aReplyReadThenThePauseAfterItThenNothing() {

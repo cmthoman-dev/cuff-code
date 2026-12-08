@@ -564,6 +564,42 @@ is off, full strength when it is on.
   A reply you open from a notification is read and treated the same way.
 - Long-press one of Claude's messages to hear the chat from there, including what Claude adds while
   it works; tap the chat to stop.
+- **Playback controls.** In conversation mode, while a reply is read aloud or paused, long-press the chat
+  to open the playback controls over it: previous, pause or resume, and next. Nothing shows until you do,
+  so the chat looks as ever while it reads. They close by themselves about four seconds after you opened
+  them or last pressed one, when the reading ends, or when you tap outside the buttons; that tap only
+  closes them (the reading goes on, and nothing under it opens). Reply stays at the bottom and works as
+  usual. While nothing is read, a long press hears the chat from there as above; outside conversation
+  mode it always does.
+
+  <img src="guide/annotated/chat-reading.png" width="250" alt="A chat reading a reply aloud, with the playback controls open"> <img src="guide/annotated/chat-reading-paused.png" width="250" alt="The same chat with the reading paused"> <img src="guide/annotated/project-reading.png" width="250" alt="A project's chat reading a reply aloud, with the playback controls open">
+
+  1. **Playback controls**, left to right, under the status (*Reading* or *Paused*):
+     - **Previous message**: starts the message being read again; near its start (its first three seconds
+       or so), or once the reading has ended, it goes back to the message before and reads that.
+     - **Pause** and **Resume** (the middle button, in the accent colour; second picture): resuming carries
+       on mid-message, from the start of the sentence it paused in, so no word is lost. While paused the
+       dimmed status reads *Paused*, and the microphone doesn't open. A pause left for ten minutes ends the
+       reading.
+     - **Next message**: skips the rest of the message being read (one you have already read on screen,
+       say) and goes on to the next; on the last one the reading ends.
+
+  Previous and Next also resume a paused reading. A message here is one piece of reading: a reply, or the
+  new replies read together when several came at once.
+- **The dial changes the volume** while a reply is read aloud or paused (in conversation mode or not): turn
+  the crown or bezel clockwise for louder, anticlockwise for quieter, about one volume step per click. The
+  level shows for a moment as a thin arc along the right edge, beside the crown, and fades about a second
+  after the last change. It is the watch's media volume, so it sets the speaker or, with earbuds paired
+  to the watch, the earbuds. When nothing is being read the dial scrolls the chat as usual. On the dimmed
+  screen it doesn't change the volume: wake the screen first.
+
+  <img src="guide/annotated/chat-reading-volume.png" width="250" alt="The reading's volume at the right edge while the dial changes it">
+- **Earbuds and headset buttons** do the same without touching the watch, for any reading (in
+  conversation mode or not): reading aloud is a media session, like a music app's. Play/pause (a single tap on most earbuds) pauses or resumes, next and
+  previous (often a double or triple tap) skip between messages, and stop ends the reading. The watch's
+  media controls show it too, as *Claude* with the message's first words. When the reading ends the
+  buttons stay with Cuff Code for a minute, so Previous can still hear the last message again, then go back
+  to whatever played before. They do nothing while the microphone is open for your answer.
 - How long the screen stays lit is one setting for all of conversation mode, **Screen timeout**
   ([Voice settings](#voice-settings)): reading a reply, waiting for one and dictating alike. It is **System default** to start
   with: the system timeout, and everything below holds as written. Set to 15 or 30 seconds, 1 or 2
@@ -584,7 +620,7 @@ is off, full strength when it is on.
   itself, not when you tap Reply) and your answer is heard, all with the watch in its dimmed always-on
   state. While it waits for a reply, reads one or listens, the app shows a small status icon, which
   keeps it from going back to the watch face. Its text says which (*Waiting for the reply*, *Reading the
-  reply*, *Listening for you* only while the microphone is open), and it goes as soon as that is over, or
+  reply*, *Reading paused* while you have paused it, *Listening for you* only while the microphone is open), and it goes as soon as that is over, or
   when you leave the app (a reply still awaited keeps it, with reply notifications on). With the screen
   awake and nothing going on there is none. The icon is a notification, so turning conversation mode on
   asks to allow notifications if they are not allowed yet (Android 13 and later). It turns on either way, but
@@ -607,7 +643,8 @@ is off, full strength when it is on.
   dim grey inside the edge. No list, reply text or animation. It is redrawn only when the state changes,
   and the time moves on with the watch's own once-a-minute update of its dimmed screen (no timer of
   the app's own), in the watch's 12- or 24-hour setting.
-  The status is *Listening* while the microphone is open, *Reading* while a reply is read,
+  The status is *Listening* while the microphone is open, *Reading* while a reply is read, *Paused*
+  while its reading is paused,
   *Sending*, *Claude is working* (*Thread is working* for a Remote Control thread) while the turn
   runs, *Waiting for Claude* after you have sent something, *Needs your answer* when it stopped on
   a question, *Loading* while the chat is still loading, the error's own words if something went
@@ -635,6 +672,13 @@ is off, full strength when it is on.
      line or list is cut with an ellipsis, and where several questions wait it shows the first and how
      many more (*+1 more*; a project's chat says *3 questions* above its first). The chat's title
      gives way to it. Say the answer with Reply, or brighten the screen to tap an option.
+  6. **Reading controls**, only while a reply is read aloud or paused (fourth and fifth pictures): previous,
+     pause or resume, and next, as thin outlines just above Reply, each with a touch area 48 dp across. They
+     do what the playback controls of the lit chat do, still dimmed, and need no long press (nothing is
+     covered here); the title and status move up to make room.
+
+  <img src="guide/annotated/chat-dim-reading.png" width="260" alt="A chat, dimmed in conversation mode, reading a reply aloud">
+  <img src="guide/annotated/chat-dim-paused.png" width="260" alt="A chat, dimmed in conversation mode, with the reading paused">
 - Reading stops when you leave the app. Back in the chat, what came in meanwhile is read.
 - Each chat remembers what you've heard, even after the app or watch restarts. Open it again in
   conversation mode and the reading picks up from where it stopped, then the microphone opens. A chat you

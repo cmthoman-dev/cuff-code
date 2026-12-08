@@ -62,7 +62,7 @@ class OpusPlayer(leadSeconds: Double = 1.5) {
         track = try {
             AudioTrack.Builder()
                 .setAudioAttributes(
-                    AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_MEDIA).setContentType(AudioAttributes.CONTENT_TYPE_SPEECH).build(),
+                    READ_ALOUD_AUDIO,
                 )
                 .setAudioFormat(
                     AudioFormat.Builder().setSampleRate(rate).setChannelMask(AudioFormat.CHANNEL_OUT_MONO).setEncoding(AudioFormat.ENCODING_PCM_16BIT).build(),
@@ -146,6 +146,9 @@ class OpusPlayer(leadSeconds: Double = 1.5) {
     /** Frames fed so far, 20 ms each. */
     val fed: Long get() = frames
 
+    /** How much of the sound has been played so far, in milliseconds. */
+    val playedMs: Long get() = try { (track.playbackHeadPosition.toLong() and 0xFFFFFFFFL) / 48 } catch (e: Exception) { 0L }
+
     /** Tells the decoder no more is coming and takes what it still holds, up to its end-of-stream mark. */
     private fun drainToEnd() {
         val until = System.currentTimeMillis() + DRAIN_MS
@@ -198,63 +201,95 @@ class OpusPlayer(leadSeconds: Double = 1.5) {
 
 /**
  * What conversation mode reads with: the computer's neural voice through the bridge when it is up, the
- * watch's own voice otherwise. Texts are read in the order given.
+ * watch's own voice otherwise. Texts are read in the order given, one message at a time, and can be paused,
+ * resumed, skipped and gone back over like a media player's tracks ([Playlist]): by the buttons on the watch,
+ * and by a headset's media keys and the system's media controls through a media session ([ReadAloudSession]).
  */
-class Reader(private val api: Api, private val local: Speaker, private val app: android.content.Context) {
+class Reader(private val api: Api, private val local: Speaker, private val app: android.content.Context) : ReadAloudControls {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
-    /** Each text with the [epoch] it was asked for in: a stop moves the epoch on, and what is older is dropped. */
-    private val queue = Channel<Item>(Channel.UNLIMITED)
-    /** Texts asked for and not yet read to the end, with the paragraphs the caller counted as read for them. */
-    private val unspoken = ArrayList<Item>()
+    /** The messages read and to read, and where reading is; only touched under [lock]. */
+    private val list = Playlist()
+    /** Nudges the reading loop: something was asked to be read, or resumed. */
+    private val wake = Channel<Unit>(Channel.CONFLATED)
     private val lock = Any()
-    private var pending = 0
+    /** Moved on by every stop, pause and skip: the reading under way ends when it no longer matches. */
     @Volatile private var epoch = 0
     @Volatile private var player: OpusPlayer? = null
+    /** Where the sound has got to in the message being read (a character of its text), for a pause or a skip to go by. */
+    @Volatile private var heard: () -> Int = { 0 }
     private var busy by mutableStateOf(false)
+    private var held by mutableStateOf(false)
+    private val media by lazy { ReadAloudSession(app, this) }
 
-    /** [reply]: what Claude wrote (a reply, or a chat read from a message on), not a line the app says, such as "Conversation mode on". */
-    private class Item(val epoch: Int, val text: String, val marks: List<String>, val reply: Boolean)
-    /** The text being read now (or last read, while the watch's voice finishes it) is Claude's writing. */
-    @Volatile private var currentReply = false
-
+    /** Something is being read, paused in, or is still to be read (the watch's voice included, when used directly). */
     val speaking: Boolean get() = busy || local.speaking
 
-    /** Claude's writing is being read, or is waiting its turn to be: not only a line the app says (see [Waiting]). */
-    val readingReply: Boolean get() = speaking && (currentReply || synchronized(lock) { unspoken.any { it.reply } })
+    /** A message is being read or paused in: the reading controls show. */
+    val reading: Boolean get() = busy
+
+    /** Paused by you: the place is kept, and resuming reads on from the sentence it stopped in. */
+    val paused: Boolean get() = held
+
+    /**
+     * Claude's writing is being read, or is waiting its turn to be: not only a line the app says, such as
+     * "Conversation mode on" (see [Waiting]). Not while paused: then [pausedReply].
+     */
+    val readingReply: Boolean get() = speaking && synchronized(lock) { !list.paused && list.replyLeft() }
+
+    /** A reading of Claude's writing is paused (see [Waiting]: the notice says so and keeps the app in front). */
+    val pausedReply: Boolean get() = synchronized(lock) { list.paused && list.current?.reply == true }
 
     init {
         scope.launch {
-            for (item in queue) {
-                val mine = item.epoch
-                if (mine != epoch) continue // asked for before a stop
-                currentReply = item.reply
-                try {
-                    val rest = remote(item.text, mine)
-                    if (rest.isNotBlank() && mine == epoch) {
-                        withContext(Dispatchers.Main) { local.say(rest) }
-                        // The watch's own voice reads by itself. Where the computer's may read the next
-                        // text, that waits until this one is through, or the two would talk at once.
-                        if (Voice.computer) {
-                            val until = System.currentTimeMillis() + 20_000 + rest.length * 100L
-                            while (mine == epoch && local.speaking && System.currentTimeMillis() < until) delay(200)
-                        }
+            while (true) {
+                val next = synchronized(lock) { list.toRead?.let { Triple(it, list.from, epoch) } }
+                if (next == null) { wake.receive(); continue }
+                val (entry, from, mine) = next
+                // Each reading runs by itself, and the loop goes on as soon as a pause, a skip or a stop moves the
+                // place: the old reading may still be waiting on the bridge (a request for the next piece waits up
+                // to 8 s, and can't be cut short), and the new place must not wait for it. The old one ends by
+                // itself when its request comes back, seeing it was moved on.
+                val reading = scope.launch {
+                    try {
+                        read(entry.text, from, mine)
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (e: Exception) {
+                        // Nothing to read it with: skip it.
                     }
-                } catch (e: CancellationException) {
-                    throw e
-                } catch (e: Exception) {
-                    // Nothing to read it with: skip it.
-                }
-                // Only what was asked for since the last stop counts: an older text ending must not
-                // mark a newer one as finished.
-                synchronized(lock) {
-                    if (mine == epoch) unspoken.remove(item)
-                    if (mine == epoch && --pending <= 0) {
-                        pending = 0
-                        busy = false
+                    // Only a reading nothing has stopped or moved counts as read to its end.
+                    synchronized(lock) {
+                        if (mine == epoch) { list.done(); heard = { 0 }; changed() }
                     }
+                    wake.trySend(Unit)
                 }
+                while (reading.isActive && mine == epoch) wake.receive()
             }
         }
+    }
+
+    /** Reads [text] from character [from] on: the computer's voice, and the watch's voice for whatever that leaves. */
+    private suspend fun read(text: String, from: Int, mine: Int) {
+        val part = text.substring(from.coerceIn(0, text.length))
+        heard = { from }
+        if (part.isBlank()) return
+        val rest = remote(part, from, mine)
+        if (rest.isBlank() || mine != epoch) return
+        val base = from + part.length - rest.length
+        val got = java.util.concurrent.atomic.AtomicInteger(base)
+        heard = { got.get() }
+        withContext(Dispatchers.Main) { if (mine == epoch) local.say(rest) { got.set(base + it) } }
+        // The watch's voice reads by itself: the next message waits until this one is through, or it
+        // would be queued behind it where it can't be paused or skipped.
+        val until = System.currentTimeMillis() + 20_000 + rest.length * 100L
+        while (mine == epoch && local.speaking && System.currentTimeMillis() < until) delay(100)
+    }
+
+    /** Tells the chat's state, and the media session, where reading is. Under [lock]. */
+    private fun changed() {
+        busy = list.reading
+        held = list.paused
+        media.show(list.reading, list.paused, list.current?.text.orEmpty())
     }
 
     /** Asks the bridge to get its voice ready (it takes a while to load). */
@@ -265,20 +300,25 @@ class Reader(private val api: Api, private val local: Speaker, private val app: 
         }
     }
 
-    /** [marks]: what the caller counted as read for this text, given back by [pause] if it wasn't read through. */
+    /**
+     * [marks]: what the caller counted as read for this text, given back by [pause] if it wasn't read through.
+     * [reply]: what Claude wrote (a reply, or a chat read from a message on), not a line the app says, such as
+     * "Conversation mode on".
+     */
     fun say(text: String, marks: List<String> = emptyList(), reply: Boolean = true) {
         if (text.isBlank()) return
         synchronized(lock) {
-            pending++
-            busy = true
-            val item = Item(epoch, text, marks, reply)
-            unspoken.add(item)
-            queue.trySend(item)
+            list.add(text, marks, reply)
+            changed()
         }
+        wake.trySend(Unit)
         // Keeps the app in front while this is read, dimmed (see Waiting). (Once it counts as being read.) A line
         // the app says, such as "Conversation mode on", is over in a moment and needs nothing kept in front for it.
         if (Voice.on && reply) Waiting.reading(app)
     }
+
+    /** The texts asked for and not yet read to their end. */
+    fun unread(): List<String> = synchronized(lock) { list.unread() }
 
     /**
      * Starts the bridge reading [text]. When its voice model is still loading (it unloads after a while
@@ -311,19 +351,23 @@ class Reader(private val api: Api, private val local: Speaker, private val app: 
      * nothing when it was read through, all of it when the bridge has no voice, and the part after
      * where the sound got to when the stream broke off.
      */
-    private suspend fun remote(text: String, mine: Int): String {
+    private suspend fun remote(text: String, from: Int, mine: Int): String {
         if (!Voice.computer) return text
         val (id, lead) = start(text, mine) ?: return text
         // No decoder or no sound track on this watch: its own voice reads.
         val out = try { OpusPlayer(lead) } catch (e: Exception) { return text }
         player = out
         var whole = false
+        // How long the whole reading is, once the bridge has sent all of it: then where the sound is in the
+        // text is a plain share of it, not a guess from a speaking rate.
+        val totalMs = java.util.concurrent.atomic.AtomicLong(0)
+        if (mine == epoch) heard = { from + heardChars(text.length, out.playedMs, totalMs.get()) }
         try {
-            var from = 0
+            var piece = 0
             val patience = ReadPatience()
             while (mine == epoch) {
                 val part = try {
-                    api.speechRead(id, from)
+                    api.speechRead(id, piece)
                 } catch (e: CancellationException) {
                     throw e
                 } catch (e: Exception) {
@@ -333,7 +377,7 @@ class Reader(private val api: Api, private val local: Speaker, private val app: 
                     // has, hands the rest to the watch's own voice.
                     val wait = if (e.message == GONE) null else patience.failed(System.currentTimeMillis())
                     if (wait == null) {
-                        android.util.Log.i("CuffCode", "reading: the rest goes to the watch's voice after ${patience.tries} failed reads at piece $from (${e.message.orEmpty().take(60)})")
+                        android.util.Log.i("CuffCode", "reading: the rest goes to the watch's voice after ${patience.tries} failed reads at piece $piece (${e.message.orEmpty().take(60)})")
                         break
                     }
                     delay(wait)
@@ -351,8 +395,8 @@ class Reader(private val api: Api, private val local: Speaker, private val app: 
                     false
                 }
                 if (!played) break
-                from = part.next
-                if (part.done) { whole = part.error.isEmpty(); break }
+                piece = part.next
+                if (part.done) { whole = part.error.isEmpty(); if (whole) totalMs.set(out.fed * 20); break }
             }
             if (mine == epoch) {
                 try { out.finish() } catch (e: CancellationException) { throw e } catch (e: Exception) { whole = false }
@@ -369,23 +413,85 @@ class Reader(private val api: Api, private val local: Speaker, private val app: 
         }
     }
 
+    /** Stops reading: what was still to come is dropped. The message being read stays for Previous. */
     fun stop() {
-        pause()
+        halt { list.stop() }
     }
 
-    /** Stops, like [stop]; returns the marks of the texts that weren't read through, for the caller to read again later. */
-    fun pause(): List<String> {
+    /**
+     * Stops and forgets what was read (the chat was left); returns the marks of the texts that weren't read
+     * through, for the caller to read again later.
+     */
+    fun pause(): List<String> = halt { list.clear() }
+
+    private fun halt(change: () -> List<String>): List<String> {
         val left = synchronized(lock) {
             epoch++
-            pending = 0
-            busy = false
-            unspoken.flatMap { it.marks }.also { unspoken.clear() }
+            change().also { changed() }
         }
         player?.stop()
         local.stop()
         return left
     }
+
+    /** A media key, the system's media controls or a button on the watch. Not while the microphone is open: nothing is read over it. */
+    override fun act(action: MediaAction) {
+        if (Showing.dictating) return
+        when (action) {
+            MediaAction.TOGGLE -> control { toggle(it) }
+            MediaAction.PLAY -> control { resume() }
+            MediaAction.PAUSE -> control { pause(it) }
+            MediaAction.NEXT -> control { next() }
+            MediaAction.PREVIOUS -> control { previous(it) }
+            MediaAction.STOP -> stop()
+        }
+    }
+
+    fun togglePause() = act(MediaAction.TOGGLE)
+    fun next() = act(MediaAction.NEXT)
+    fun previous() = act(MediaAction.PREVIOUS)
+
+    /**
+     * Applies [change] to where reading is, given where the sound has got to in the message being read. When
+     * that moves anything, the reading under way ends and the loop starts on the new place (nothing, when paused).
+     */
+    private fun control(change: Playlist.(Int) -> Unit) {
+        synchronized(lock) {
+            val was = listOf(list.at, list.from, list.paused, list.size)
+            list.change(if (list.paused) list.from else heard())
+            if (listOf(list.at, list.from, list.paused, list.size) == was) return
+            epoch++
+            changed()
+            if (list.paused) endPauseLater(epoch)
+        }
+        player?.stop()
+        local.stop()
+        // The notice follows: reading again, or paused (see Waiting).
+        if (Voice.on) Waiting.reading(app)
+        wake.trySend(Unit)
+    }
+
+    /** A pause left for [PAUSE_KEEP_MS] ends the reading, so the app doesn't stay in front for good. */
+    private fun endPauseLater(paused: Int) {
+        scope.launch {
+            delay(PAUSE_KEEP_MS)
+            // (On the main thread, where the watch's voice is stopped from.)
+            withContext(Dispatchers.Main) { if (epoch == paused) stop() }
+        }
+    }
 }
+
+/**
+ * Where the sound has got to in a text of [length] characters read by the computer's voice, [playedMs] into it:
+ * a share of the text by time once the whole reading's length ([totalMs]) is known; before that, from the voice's
+ * usual speed, a little early (better a few words heard twice than missed).
+ */
+fun heardChars(length: Int, playedMs: Long, totalMs: Long): Int =
+    if (totalMs > 0) (length * minOf(playedMs, totalMs) / totalMs).toInt()
+    else ((playedMs * CHARS_PER_SECOND / 1000).toInt() - CHARS_PER_SECOND).coerceIn(0, length)
+
+/** How long a paused reading waits to be resumed before it ends. */
+private const val PAUSE_KEEP_MS = 10 * 60_000L
 
 /** What the bridge says of a reading it no longer holds (it was restarted): asking again is no use. */
 private const val GONE = "No such speech"

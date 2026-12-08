@@ -31,6 +31,8 @@ object Ongoing {
         WRITING("Writing down what you said", "Writing"),
         REVIEW("Your message is ready to send", "Ready to send"),
         READING("Reading the reply", "Reading reply"),
+        /** You paused the reading of a reply (a button, the overlay or a headset's key): the app stays in front to resume it. */
+        PAUSED("Reading paused", "Paused"),
         /** The reading paused between parts of the reply (more may follow): the app stays a while for it. */
         MORE("Waiting for more of the reply", "Waiting for reply"),
         WAITING("Waiting for the reply", "Waiting for reply"),
@@ -42,7 +44,8 @@ object Ongoing {
      * watch face or another app) with the screen on, rather than the screen dimming or going off over it.
      * [followed]: the phone will say when an awaited reply has come (reply notifications on, through the
      * phone), so a wait left running away from the app still ends. [speaking]: a reply is being read
-     * aloud now (not a line the app says, such as "Conversation mode on"). [readingGrace]: reading a reply,
+     * aloud now (not a line the app says, such as "Conversation mode on"). [paused]: the reading of a reply is paused,
+     * to be resumed. [readingGrace]: reading a reply,
      * or that went quiet less than half a minute ago (see [Waiting.facts]). [awaiting]: a reply to what you said is awaited ([Showing.awaitingVoice]).
      */
     data class Facts(
@@ -53,6 +56,7 @@ object Ongoing {
         val speaking: Boolean = false,
         val readingGrace: Boolean = false,
         val awaiting: Boolean = false,
+        val paused: Boolean = false,
     )
 
     /** What it says now; null: it is taken down (or not shown). */
@@ -71,6 +75,7 @@ object Ongoing {
             Dictation.FAILED, Dictation.NONE -> {}
         }
         if (f.speaking) return State.READING
+        if (f.paused) return State.PAUSED
         if (f.awaiting) return State.WAITING
         if (f.readingGrace) return State.MORE
         return null

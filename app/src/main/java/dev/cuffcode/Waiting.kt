@@ -93,6 +93,8 @@ object Waiting {
      * that is over in a moment, needs nothing kept in front, and is not a reply. (Tests set it.)
      */
     internal var readingReply: () -> Boolean = { Voice.readingReply() }
+    /** Whether the reading of a reply is paused, to be resumed. (Tests set it.) */
+    internal var pausedReply: () -> Boolean = { Voice.pausedReply() }
     /** When a reply was last seen being read: the pause after it counts from here ([READ_GAP_MS]). */
     @Volatile private var replyReadAt = 0L
     /** After a reply's reading goes quiet this long, more of it is no longer looked for. */
@@ -116,6 +118,7 @@ object Waiting {
             followed = settings.notify && settings.viaPhone,
             dictation = dictation,
             speaking = speaking,
+            paused = pausedReply(),
             readingGrace = speaking || (replyReadAt > 0 && now - replyReadAt < READ_GAP_MS),
             awaiting = Showing.awaitingVoice,
         )
@@ -133,8 +136,9 @@ object Waiting {
                 shown = now
                 shownTitle = title
             }
-            // Nothing reports the end of a reading or of the while after it: looked at again until they are over.
-            if (now == Ongoing.State.READING || now == Ongoing.State.MORE) main.postDelayed(this, RECHECK_MS)
+            // Nothing reports the end of a reading, of a pause (it ends by itself after a while) or of the while after
+            // them: looked at again until they are over.
+            if (now == Ongoing.State.READING || now == Ongoing.State.PAUSED || now == Ongoing.State.MORE) main.postDelayed(this, RECHECK_MS)
         }
     }
 

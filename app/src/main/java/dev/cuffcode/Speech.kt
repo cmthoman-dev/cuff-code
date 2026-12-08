@@ -22,16 +22,23 @@ object Voice {
     /** The app's one speaker: its engine takes seconds to start, so it is kept once started. */
     fun speaker(context: Context): Speaker = shared ?: Speaker(context).also { shared = it }
 
-    private var reading: Reader? = null
+    /** (Compose state: the reading controls draw from the reader once a chat has made it.) */
+    private var reading by mutableStateOf<Reader?>(null)
 
     /** What reads replies: the computer's voice through the bridge, else the watch's own. */
     fun reader(context: Context, api: Api): Reader = reading ?: Reader(api, speaker(context), context.applicationContext).also { reading = it }
+
+    /** The reader, once made: what the reading controls act on. */
+    val current: Reader? get() = reading
 
     /** Something is being read aloud, or is on its way to be: asked of the reader itself, not the screen (which stops redrawing once dimmed). */
     fun busy(): Boolean = reading?.speaking == true || shared?.speaking == true
 
     /** Claude's writing is being read aloud (not a line the app says, such as "Conversation mode on"). */
     fun readingReply(): Boolean = reading?.readingReply == true
+
+    /** The reading of Claude's writing is paused, to be resumed. */
+    fun pausedReply(): Boolean = reading?.pausedReply == true
 }
 
 /**
@@ -42,8 +49,11 @@ class Speaker(context: Context) {
     private val app = context.applicationContext
     private val main = Handler(Looper.getMainLooper())
     private var tts: TextToSpeech? = null
-    private val waiting = ArrayList<String>()
+    private val waiting = ArrayList<Pair<String, ((Int) -> Unit)?>>()
     private var left = 0
+    /** Who wants to know how far the engine has got, by utterance ("reply:<n>:<where the piece starts>"). */
+    private val progress = java.util.concurrent.ConcurrentHashMap<String, (Int) -> Unit>()
+    private var said = 0
 
     /** The voice asked for by name (Display options); empty for the best one on the watch. */
     var preferred = Settings(app).voice
@@ -67,7 +77,7 @@ class Speaker(context: Context) {
             waiting.clear()
             if (ready) {
                 choose()
-                queued.forEach(::say)
+                queued.forEach { (text, onProgress) -> say(text, onProgress) }
             } else {
                 // The engine didn't start: let go of it, so the next thing to read starts a new one
                 // (kept, every later text would wait on it for good, and count as still being read).
@@ -79,11 +89,14 @@ class Speaker(context: Context) {
         }
     }.also { created ->
         tts = created
+        // (Played as the computer's voice is, so the dial's volume is the one it plays at: see ReadingVolume.)
+        runCatching { created.setAudioAttributes(READ_ALOUD_AUDIO) }
         created.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
-            override fun onStart(id: String?) {}
-            override fun onDone(id: String?) = finished()
+            override fun onStart(id: String?) = reached(id, 0)
+            override fun onRangeStart(id: String?, start: Int, end: Int, frame: Int) = reached(id, start)
+            override fun onDone(id: String?) { progress.remove(id); finished() }
             @Deprecated("Deprecated in Java")
-            override fun onError(id: String?) = finished()
+            override fun onError(id: String?) { progress.remove(id); finished() }
         })
     }
 
@@ -113,21 +126,32 @@ class Speaker(context: Context) {
         try { tts?.voice = voice } catch (e: Exception) {}
     }
 
-    /** Reads [text] after whatever is already being read. */
-    fun say(text: String) {
+    /**
+     * Reads [text] after whatever is already being read. [onProgress] is told, as the engine goes, the character
+     * of [text] it has got to (each piece's start, and each word where the engine says so).
+     */
+    fun say(text: String, onProgress: ((Int) -> Unit)? = null) {
         if (text.isBlank()) return
         val engine = engine()
         speaking = true
         if (!ready) {
-            waiting.add(text)
+            waiting.add(text to onProgress)
             return
         }
         // The engine takes only so much at once: a longer text goes in pieces, cut at sentence ends.
+        var offset = 0
         for (piece in pieces(text, TextToSpeech.getMaxSpeechInputLength() - 1)) {
             left++
+            val id = if (onProgress == null) "reply" else "reply:${++said}:$offset".also { progress[it] = onProgress }
+            offset += piece.length
             // Refused (the engine has gone away): it will never report this one done.
-            if (engine.speak(piece, TextToSpeech.QUEUE_ADD, null, "reply") != TextToSpeech.SUCCESS) finished()
+            if (engine.speak(piece, TextToSpeech.QUEUE_ADD, null, id) != TextToSpeech.SUCCESS) { progress.remove(id); finished() }
         }
+    }
+
+    private fun reached(id: String?, start: Int) {
+        val tell = progress[id ?: return] ?: return
+        tell(id.substringAfterLast(':').toIntOrNull()?.plus(start) ?: return)
     }
 
     private fun pieces(text: String, max: Int): List<String> {
@@ -154,6 +178,7 @@ class Speaker(context: Context) {
 
     fun stop() {
         waiting.clear()
+        progress.clear()
         left = 0
         speaking = false
         tts?.stop()
