@@ -411,6 +411,8 @@ test('models.json: full commits, SHA-256 for every file, speaker checksum equals
   assert.ok(!/releases\/download/.test(server), 'server.py downloads nothing from a release asset');
   for (const m of PINS.huggingface) {
     assert.match(m.revision, /^[0-9a-f]{40}$/, m.name);
+    // A rename upstream is a note; 'repo' keeps the name the cache folder and faster-whisper use.
+    if ('renamed_to' in m) { assert.match(m.renamed_to, /^[\w.-]+\/[\w.-]+$/, m.name); assert.notStrictEqual(m.renamed_to, m.repo); }
     for (const f of m.files) { assert.match(f.sha256, /^[0-9a-f]{64}$/); assert.ok(f.size > 0); }
   }
   assert.ok(PINS.huggingface.some((m) => m.role === 'punctuation'));

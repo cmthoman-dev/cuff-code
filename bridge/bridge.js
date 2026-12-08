@@ -32,6 +32,7 @@ const { askNote, coordinatorNote, foundAt } = require('./questions.js');
 const { createSetupGuard } = require('./setup-guard.js');
 const { withTelemetryOff } = require('./speech-env.js');
 const ttsUser = require('./tts-user.js');
+const ttsModels = require('./tts-models.js');
 const { trustLike: trustLikeIn } = require('./trust.js');
 const { shellPath } = require('./shell-path.js');
 const { loginKey } = require('./login-key.js');
@@ -609,6 +610,10 @@ const TTS_PIN = cpuPin('CUFF_TTS_CPUS', wslCpuCount().count, 'the WSL VM');
 // which, so a changed setting starts it again.
 const TTS_PIN_FILE = path.join(STATE_DIR, 'tts-cpus');
 const ttsPinSaved = () => { try { return fs.readFileSync(TTS_PIN_FILE, 'utf8').trim(); } catch { return ''; } };
+// The voice models at pinned commits (bridge/tts/models.json, bridge/tts-models.js), read once here. Without the
+// file the server is started as before, at its default versions (tags), and the log says so.
+let TTS_MODELS = null;
+try { TTS_MODELS = ttsModels.load(); } catch (e) { console.log(`[${new Date().toISOString()}] voice models not pinned: ${e.message}`); }
 const tts = { state: 'off', used: 0, error: '', proc: null, engine: '', slowUntil: 0 }; // off | starting | ready
 // The natural voice needs the GPU. When that is busy (a game, a build) the model can take many
 // minutes to load, so after TTS_LOAD_MAX the Flash voice is started on the CPU instead, and
@@ -675,7 +680,8 @@ function ttsEnsure() {
       // With CUFF_TTS_CPUS it runs under taskset in the VM, and its thread counts follow the list.
       const as = await ttsStartAs(); // the unprivileged user when the distro has been set up for it, else root
       if (tts.state !== 'starting') return; // stopped while the distro was being asked
-      const run = cpuTools.wslCommand('TTS_PORT=' + TTS_PORT + (engine === 'cpu' ? ' LITE_DEVICE=cpu' : ''),
+      // The models it downloads are named by repository and commit (bridge/tts/models.json), not by tag.
+      const run = cpuTools.wslCommand(ttsModels.startEnv({ port: TTS_PORT, engine, pins: TTS_MODELS }),
         as.uv + ' run --frozen tontaube serve' + (engine === 'flash' ? ' --model flash --device cpu' : ''), TTS_PIN.text, TTS_PIN.cpus.length);
       const proc = spawn('wsl.exe', ['-d', TTS_DISTRO, '-u', as.user, '--', 'bash', '-lc', run], { windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] });
       tts.proc = proc;

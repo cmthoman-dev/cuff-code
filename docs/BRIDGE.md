@@ -678,6 +678,14 @@ as before, and the log says once: re-run `bridge/tts/setup.sh` (`install.ps1 -Tt
 downloaded models from root's cache to the user's (a rename, with a link left behind), so they are not
 downloaded again. If the distro cannot be asked, that start is as root and the next one asks again.
 
+**Which model versions the computer voice downloads.** The bridge starts the voice server with
+`TTS_BACKEND=lite` and, for each model it downloads, the repository and the exact commit from
+`bridge/tts/models.json` (`TTS_MODEL_REPO_ID`/`TTS_MODEL_REVISION`, `VERBALIZATION_MODEL_REPO_ID`/
+`VERBALIZATION_MODEL_REVISION`), read once when the bridge starts. Without that file it starts the server
+as before, at the server's default versions (tags), and the log says so. Models already downloaded at the
+same version are used as they are: a tag and its commit share one folder in the cache. The *Flash* model is
+the exception: the server fetches it at a tag written in its code ([MODELS.md](MODELS.md#computer-voice-tontaube)).
+
 **Dictation's environment.** The bridge starts the dictation server with the telemetry switches of
 ONNX Runtime and Hugging Face Hub turned off, unless you set them yourself
 ([PRIVACY.md](PRIVACY.md#what-leaves-your-computer-and-your-phone)).

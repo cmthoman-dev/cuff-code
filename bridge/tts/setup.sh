@@ -9,14 +9,21 @@
 #   2. A dedicated user, "tontaube", without a password or a login shell. It owns the install, so the
 #      server can run as it and not as root (see "Running the server" below).
 #   3. uv, the Python package manager, at a pinned version, into /usr/local/bin (everybody can run it).
+#      Its installer script is downloaded to a file and run only if its SHA-256 is UV_INSTALLER_SHA256.
 #   4. The server at a pinned release (a commit) in /opt/tontaube, and its locked Python environment,
 #      both made by the tontaube user: nothing downloaded from a package index runs as root.
-# Model files are downloaded by the server on its first start; their licence is in docs/MODELS.md.
+# Model files are downloaded by the server on its first start; their licence is in docs/MODELS.md. The
+# bridge starts the server with each model's repository and commit from bridge/tts/models.json.
 #
 # What is downloaded and run is pinned: the server to a commit (a tag can be moved, a commit can't),
-# and the uv installer to a version. To update, look up the new commit with
+# and the uv installer to a version and the SHA-256 of its script. To update the server, look up the new
+# commit with
 #   git ls-remote https://github.com/craitech/tontaube.git 'refs/tags/<tag>^{}'
-# and change TAG, COMMIT and, for uv, UV_VERSION below.
+# and change TAG and COMMIT below, then "server" and the model commits in bridge/tts/models.json (a test
+# keeps the two server commits equal). To update uv, change UV_VERSION and UV_INSTALLER_SHA256 together:
+# the installer script is different for every version, so its SHA-256 changes with UV_VERSION. Work it out
+# by downloading the script without running it:
+#   curl -LsSf https://astral.sh/uv/<version>/install.sh | sha256sum
 #
 # Running the server. Once this script has run, the bridge starts the server as the tontaube user, with
 # /usr/local/bin/uv (it asks the distro once per start: bridge/tts-user.js). A distro this script has not
@@ -35,9 +42,12 @@ export DEBIAN_FRONTEND=noninteractive
 TAG=v1.2.0   # the release; COMMIT is the commit this tag points at
 COMMIT=3c2f3d75d3c3583268ca12d2d73edb27d23e9bde
 UV_VERSION=0.13.10
+# The SHA-256 of https://astral.sh/uv/$UV_VERSION/install.sh: it changes with UV_VERSION (see the note above).
+UV_INSTALLER_SHA256=51781aafe6950cc659f79873e1bdca55fbb9da6e0ef650bf98093a0f0aaaf453
 APP_USER=tontaube
 APP_DIR=/opt/tontaube
 APP_HOME=/home/$APP_USER
+UV_DIR=/usr/local/bin
 UV_BIN=/usr/local/bin/uv
 
 DRY=${DRY_RUN:-}
@@ -88,13 +98,42 @@ for c in huggingface tontaube; do
   fi
 done
 
+# The uv installer: downloaded to a file, checked against UV_INSTALLER_SHA256, and run only when it matches
+# (never piped from the network straight into a shell). UV_UNMANAGED_INSTALL puts uv in that folder and leaves
+# shell start-up files alone.
+install_uv() {
+  local url="https://astral.sh/uv/$UV_VERSION/install.sh" dir file got
+  echo "+ curl -LsSf -o <temporary folder>/install.sh $url"
+  echo "+ check that its SHA-256 is $UV_INSTALLER_SHA256"
+  echo "+ UV_UNMANAGED_INSTALL=$UV_DIR sh <temporary folder>/install.sh"
+  [ -z "$DRY" ] || return 0
+  dir=$(mktemp -d)
+  file=$dir/install.sh
+  if ! curl -LsSf -o "$file" "$url"; then
+    rm -rf "$dir"
+    echo "Could not download the uv installer from $url." >&2
+    return 1
+  fi
+  got=$(sha256sum "$file" | awk '{print $1}')
+  if [ "$got" != "$UV_INSTALLER_SHA256" ]; then
+    rm -rf "$dir"
+    echo "The uv $UV_VERSION installer from $url is not the one this script expects:" >&2
+    echo "  SHA-256 $got, expected $UV_INSTALLER_SHA256." >&2
+    echo "Stopped without running it. If uv published a changed installer on purpose, check it and update" >&2
+    echo "UV_INSTALLER_SHA256 in bridge/tts/setup.sh (see the note at the top)." >&2
+    return 1
+  fi
+  UV_UNMANAGED_INSTALL=$UV_DIR sh "$file"
+  local rc=$?
+  rm -rf "$dir"
+  return $rc
+}
+
 echo "== uv $UV_VERSION"
 if [ -x "$UV_BIN" ] && [ "$("$UV_BIN" --version 2>/dev/null | awk '{print $2}')" = "$UV_VERSION" ]; then
   echo "already at $UV_BIN"
 else
-  # UV_UNMANAGED_INSTALL puts uv in that folder and leaves shell start-up files alone.
-  echo "+ curl -LsSf https://astral.sh/uv/$UV_VERSION/install.sh | UV_UNMANAGED_INSTALL=/usr/local/bin sh"
-  [ -n "$DRY" ] || curl -LsSf "https://astral.sh/uv/$UV_VERSION/install.sh" | UV_UNMANAGED_INSTALL=/usr/local/bin sh
+  install_uv || exit 1
 fi
 # The path the bridge has always used, now pointing at the shared uv (an older real file there is left alone).
 if [ ! -e /root/.local/bin/uv ] || [ -L /root/.local/bin/uv ]; then
