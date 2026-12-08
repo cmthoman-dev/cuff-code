@@ -4,8 +4,8 @@ import android.view.KeyEvent
 
 /**
  * Where reading aloud is, the way a media player keeps it: the messages read and still to read, which one is
- * being read (or paused in) and where in it the reading starts again. No clock, no sound and no threads of its
- * own: [Reader] drives it under its lock and does the reading. A message is one text the chat handed the reader
+ * being read (or paused in) and where in it the reading starts again. It has no clock, sound or threads:
+ * [Reader] drives it under its lock and does the reading. A message is one text the chat handed the reader
  * ([Reader.say]): a reply, or the new replies read together.
  *
  * - **Pause** keeps the place by sentence: resuming starts again at the start of the sentence the sound had got

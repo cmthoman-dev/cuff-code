@@ -11,7 +11,7 @@ import android.os.Looper
 import android.view.KeyEvent
 
 /**
- * Reading aloud as a media session (the platform's own, no library): what lets a headset's or earbuds' media
+ * Reading aloud as a media session (the platform MediaSession, no library): what lets a headset's or earbuds' media
  * buttons, the system's media controls and the watch's media surface pause, resume and skip it without
  * touching the watch. The reader tells it where reading is ([show]); what it is asked goes back to the
  * reader ([ReadAloudControls]).

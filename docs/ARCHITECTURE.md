@@ -283,7 +283,7 @@ made. If the computer voice can't be reached, the watch's own voice reads.
 The watch reads one message at a time (`Reader`, with its place kept in `Playlist`), so a reading can be
 paused, resumed and skipped like a media player's tracks. Pause keeps the place by sentence: the sound's
 position (the audio track's playback head for the computer voice, turned into a place in the text by the
-reading's length once the bridge has sent all of it, else by the voice's usual speed; the speech engine's own
+reading's length once the bridge has sent all of it, else by the voice's usual speed; the speech engine's
 progress for the watch's voice) is taken back to the start of its sentence, and resuming asks for the text from
 there, a new reading like any other. The bridge needs nothing for this. Reading aloud is also a platform
 `MediaSession` (`ReadAloudSession`): a headset's or earbuds' media keys and the system's media controls reach

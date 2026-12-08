@@ -221,7 +221,7 @@ class Reader(private val api: Api, private val local: Speaker, private val app: 
     private var held by mutableStateOf(false)
     private val media by lazy { ReadAloudSession(app, this) }
 
-    /** Something is being read, paused in, or is still to be read (the watch's own voice included, when used directly). */
+    /** Something is being read, paused in, or is still to be read (the watch's voice included, when used directly). */
     val speaking: Boolean get() = busy || local.speaking
 
     /** A message is being read or paused in: the reading controls show. */
@@ -251,7 +251,7 @@ class Reader(private val api: Api, private val local: Speaker, private val app: 
         }
     }
 
-    /** Reads [text] from character [from] on: the computer's voice, and the watch's own for whatever that leaves. */
+    /** Reads [text] from character [from] on: the computer's voice, and the watch's voice for whatever that leaves. */
     private suspend fun read(text: String, from: Int, mine: Int) {
         val part = text.substring(from.coerceIn(0, text.length))
         heard = { from }
@@ -262,7 +262,7 @@ class Reader(private val api: Api, private val local: Speaker, private val app: 
         val got = java.util.concurrent.atomic.AtomicInteger(base)
         heard = { got.get() }
         withContext(Dispatchers.Main) { if (mine == epoch) local.say(rest) { got.set(base + it) } }
-        // The watch's own voice reads by itself: the next message waits until this one is through, or it
+        // The watch's voice reads by itself: the next message waits until this one is through, or it
         // would be queued behind it where it can't be paused or skipped.
         val until = System.currentTimeMillis() + 20_000 + rest.length * 100L
         while (mine == epoch && local.speaking && System.currentTimeMillis() < until) delay(100)
@@ -454,7 +454,7 @@ class Reader(private val api: Api, private val local: Speaker, private val app: 
     private fun endPauseLater(paused: Int) {
         scope.launch {
             delay(PAUSE_KEEP_MS)
-            // (On the main thread, where the watch's own voice is stopped from.)
+            // (On the main thread, where the watch's voice is stopped from.)
             withContext(Dispatchers.Main) { if (epoch == paused) stop() }
         }
     }
