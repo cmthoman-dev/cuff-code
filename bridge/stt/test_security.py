@@ -352,6 +352,14 @@ class SpeakerModelIsChecked(unittest.TestCase):
     def test_the_pinned_checksum_is_a_sha256(self):
         self.assertRegex(server.SPK_SHA256, r"^[0-9a-f]{64}$")
 
+    def test_it_is_downloaded_at_a_commit_not_a_branch_or_a_release_asset(self):
+        # The release asset it came from was replaced upstream; a commit can't be.
+        pin = server.PINS["speaker"]
+        self.assertRegex(pin["revision"], r"^[0-9a-f]{40}$")
+        self.assertEqual(server.SPK_URL, f"https://huggingface.co/{pin['repo']}/resolve/{pin['revision']}/{pin['name']}")
+        self.assertRegex(server.SPK_URL, r"^https://huggingface\.co/[^/]+/[^/]+/resolve/[0-9a-f]{40}/[^/]+\.onnx$")
+        self.assertNotIn("/releases/", server.SPK_URL)
+
     def test_a_download_that_is_not_the_model_is_refused_and_not_kept(self):
         server.SPK_SHA256 = hashlib.sha256(b"the real model").hexdigest()
         self.download_gives(b"something else")

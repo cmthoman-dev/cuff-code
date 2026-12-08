@@ -405,6 +405,10 @@ test('models.json: full commits, SHA-256 for every file, speaker checksum equals
   const server = fs.readFileSync(path.join(__dirname, 'stt', 'server.py'), 'utf8');
   assert.strictEqual(/SPK_SHA256 = "([0-9a-f]{64})"/.exec(server)[1], PINS.speaker.sha256);
   assert.ok(server.includes(PINS.speaker.file.split('/').pop()));
+  // The speaker model comes from a Hugging Face commit too, never a branch or a release asset (which can be replaced).
+  assert.match(PINS.speaker.revision, /^[0-9a-f]{40}$/);
+  assert.match(PINS.speaker.repo, /^[^/]+\/[^/]+$/);
+  assert.ok(!/releases\/download/.test(server), 'server.py downloads nothing from a release asset');
   for (const m of PINS.huggingface) {
     assert.match(m.revision, /^[0-9a-f]{40}$/, m.name);
     for (const f of m.files) { assert.match(f.sha256, /^[0-9a-f]{64}$/); assert.ok(f.size > 0); }

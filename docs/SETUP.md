@@ -920,9 +920,10 @@ restrictions are in [MODELS.md](MODELS.md).
    listed in `bridge\stt\models.json`, which also holds each file's SHA-256 for the doctor.
 
 3. **Voice match**, if you want it: on the watch, **Settings → Voice match**, and read the text on
-   screen aloud for about 15 seconds. The first time downloads the voice model (29 MB, from a
-   [sherpa-onnx release on GitHub](https://github.com/k2-fsa/sherpa-onnx/releases/tag/speaker-recongition-models),
-   into `bridge\stt\models`, or `%LOCALAPPDATA%\cuff-code\stt\models` for a release install; its terms are in
+   screen aloud for about 15 seconds. The first time downloads the voice model (29 MB, sherpa-onnx's ONNX
+   export of WeSpeaker's CAM++, from the publisher's
+   [Hugging Face repository](https://huggingface.co/csukuangfj/speaker-embedding-models) at the exact commit
+   named in `bridge\stt\models.json`, into `bridge\stt\models`, or `%LOCALAPPDATA%\cuff-code\stt\models` for a release install; its terms are in
    [MODELS.md](MODELS.md#voice-match-wespeaker-cam)), while you read. It is checked against a SHA-256 kept in
    `server.py` (and `bridge\stt\models.json`, with its size) and not used if it differs (delete the file to download it
    again). If the download fails or is not that exact file, nothing is saved and the watch says *Voice match
@@ -935,8 +936,8 @@ restrictions are in [MODELS.md](MODELS.md).
      SHA-256 and where the file goes (from `wespeaker_en_voxceleb_CAM++.onnx.refused.json`, which the speech
      server writes beside the model and removes once the expected file is in place).
 
-   A file that differs is never used: if the release on GitHub has changed, put a copy of the expected file
-   (same SHA-256) in that folder yourself, for example from another computer where Voice match works, and check
+   A file that differs is never used. If the download can't be made (no route to Hugging Face, say), put a copy of
+   the expected file (same SHA-256) in that folder yourself, for example from another computer where Voice match works, and check
    it with the doctor. Each sample is noted in `stt.log` too (its length, and *saved* or why not). Your voiceprint is kept in `%USERPROFILE%\.cuffcode\voiceprint.npy`;
    to record again from scratch, long-press Voice match on the watch. With Voice match on, a missing
    voiceprint does not switch the check off: dictation is refused ("record your voice again") until

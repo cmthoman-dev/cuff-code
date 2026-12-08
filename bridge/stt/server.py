@@ -512,7 +512,10 @@ def log(line: str):
 # beside its versions, so an update finds them), else next to this file as in a git checkout.
 STT_HOME = os.environ.get("CUFF_STT_HOME") or os.path.dirname(os.path.abspath(__file__))
 SPK_MODEL = os.path.join(STT_HOME, "models", "wespeaker_en_voxceleb_CAM++.onnx")
-SPK_URL = "https://github.com/k2-fsa/sherpa-onnx/releases/download/speaker-recongition-models/wespeaker_en_voxceleb_CAM++.onnx"
+# Where it is downloaded from: the commit pinned in models.json, on Hugging Face (a release asset, where it
+# used to come from, can be replaced; a commit cannot). Hugging Face answers with a redirect to its file
+# store, which urlopen follows.
+SPK_URL = f"https://huggingface.co/{PINS['speaker']['repo']}/resolve/{PINS['speaker']['revision']}/{PINS['speaker']['name']}"
 # Cosine similarity a half second (heard with the second before it) needs to count as you (the watch
 # sets it per message: Match strictness). Same
 # speaker scored 0.64-0.91 in tests, another voice 0.30-0.47; stt.log shows each score, to tune.
