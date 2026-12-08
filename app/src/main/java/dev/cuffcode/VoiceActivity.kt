@@ -182,7 +182,7 @@ class VoiceActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         if (dim) {
             // Conversation mode doesn't turn the screen on, and holds it lit only for the Screen timeout setting
-            // (none by default: the watch's own timeout), as the chat does. Ambient aware, this screen stays in
+            // (none by default: the system timeout), as the chat does. Ambient aware, this screen stays in
             // front, resumed and recording, as the watch dims (and, opened while it is already dim, is told so at once).
             lifecycle.addObserver(androidx.wear.ambient.AmbientLifecycleObserver(this, object : androidx.wear.ambient.AmbientLifecycleObserver.AmbientLifecycleCallback {
                 override fun onEnterAmbient(ambientDetails: androidx.wear.ambient.AmbientLifecycleObserver.AmbientDetails) {

@@ -1454,10 +1454,10 @@ fun DisplayScreen(settings: Settings, api: Api, go: (Screen) -> Unit) {
         }
         item {
             // How long conversation mode keeps the screen lit after a touch, the crown, a reply starting to be read or the
-            // microphone opening (reading, waiting and dictating alike); the watch's own timeout to start with.
+            // microphone opening (reading, waiting and dictating alike); the system timeout to start with.
             val timeout = settings.screenTimeout
-            RowChip("Screen timeout", if (timeout > 0) "Lit for ${screenTimeoutLabel(timeout)}" else "Watch's own timeout") {
-                go(Screen.Choice("Screen timeout", SCREEN_TIMEOUTS.map { screenTimeoutLabel(it) to if (it == 0) "The watch's setting" else "" }, SCREEN_TIMEOUTS.indexOf(timeout)) { i ->
+            RowChip("Screen timeout", if (timeout > 0) "Lit for ${screenTimeoutLabel(timeout)}" else "System default") {
+                go(Screen.Choice("Screen timeout", SCREEN_TIMEOUTS.map { screenTimeoutLabel(it) to "" }, SCREEN_TIMEOUTS.indexOf(timeout)) { i ->
                     settings.screenTimeout = SCREEN_TIMEOUTS[i]
                     null
                 })

@@ -513,17 +513,17 @@ is off, full strength when it is on.
 - Long-press one of Claude's messages to hear the chat from there, including what Claude adds while
   it works; tap the chat to stop.
 - How long the screen stays lit is one setting for all of conversation mode, **Screen timeout**
-  ([Voice settings](#voice-settings)): reading a reply, waiting for one and dictating alike. To start with
-  it is the watch's own timeout, and everything below holds as written. Set to 15 or 30 seconds, 1 or 2
+  ([Voice settings](#voice-settings)): reading a reply, waiting for one and dictating alike. It is **System default** to start
+  with: the system timeout, and everything below holds as written. Set to 15 or 30 seconds, 1 or 2
   minutes, the app keeps the screen lit that long after you last touched the screen or turned the crown,
   a reply started to be read or the microphone opened (each starts the count again), then lets it dim.
-  The watch's own timeout still applies on top, so a choice shorter than it changes nothing. Longer
+  The system timeout still applies on top, so a choice shorter than it changes nothing. Longer
   times cost battery.
 - **Roll your wrist over to dim the screen.** Turn the watch face down (the screen facing the ground,
   past about 40 degrees from straight down) and hold it there for a moment (0.4 seconds): the screen
   dims at once and the Screen timeout count ends; the conversation carries on dimmed as below. Raise
   your wrist, touch the screen or turn the crown and it is back as usual. It works the same with any
-  Screen timeout, the watch's own included, and only in conversation mode, in a chat or on the
+  Screen timeout, System default included, and only in conversation mode, in a chat or on the
   dictation screen; the motion sensor is listened to only then, while the screen is lit. It doesn't
   dim the dictation screen while sending by itself is paused (below).
 - The screen stays dim through the whole conversation (unless you chose a Screen timeout). With the watch's always-on display on, conversation
@@ -728,8 +728,8 @@ Just below it, **Watch voice** lists the watch's voices by number; picking one r
 
 Under it, **Screen timeout**: how long conversation mode keeps the screen lit after a touch, a turn of the
 crown, a reply starting to be read or the microphone opening, on every screen of the conversation
-(reading, waiting, dictating). **Watch's own** to start with (the row reads *Watch's own timeout*): the
-app holds nothing, as before. Or 15 seconds, 30 seconds, 1 minute or 2 minutes (the row reads, say, *Lit for
+(reading, waiting, dictating). **System default** to start with: the app holds nothing and the system
+timeout applies, as before. Or 15 seconds, 30 seconds, 1 minute or 2 minutes (the row reads, say, *Lit for
 30 seconds*); longer costs battery. Rolling your wrist over dims the screen at once whatever this is
 ([Conversation mode](#conversation-mode)).
 

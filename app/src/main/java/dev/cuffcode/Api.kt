@@ -244,7 +244,7 @@ class Settings(context: Context) {
 
     /**
      * Conversation mode: seconds the app keeps the screen lit after a touch, a turn of the crown or new activity
-     * (see [ScreenKeeper]); 0, the default, leaves it to the watch's own timeout (see [SCREEN_TIMEOUTS]).
+     * (see [ScreenKeeper]); 0, the default, leaves it to the system timeout (see [SCREEN_TIMEOUTS]).
      */
     var screenTimeout: Int
         get() = prefs.getInt("screenTimeout", 0).let { if (it in SCREEN_TIMEOUTS) it else 0 }

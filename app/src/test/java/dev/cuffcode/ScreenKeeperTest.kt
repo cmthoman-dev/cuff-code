@@ -98,7 +98,7 @@ class ScreenKeeperTest {
         }
     }
 
-    @Test fun theWatchsOwnTimeoutHoldsNothing() {
+    @Test fun theSystemTimeoutHoldsNothing() {
         start(0)
         assertFalse(lit)
         tap()
@@ -176,7 +176,7 @@ class ScreenKeeperTest {
         assertTrue(lit)
     }
 
-    @Test fun theGestureWorksWithTheWatchsOwnTimeoutToo() {
+    @Test fun theGestureWorksWithTheSystemTimeoutToo() {
         start(0)
         facing(1f, 200); facing(-1f, 600)
         assertTrue(activity.keeper.rolledDim)

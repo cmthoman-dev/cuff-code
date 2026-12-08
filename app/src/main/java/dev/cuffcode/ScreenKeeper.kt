@@ -10,12 +10,12 @@ import android.os.Looper
 import android.os.SystemClock
 import android.view.WindowManager
 
-/** The choices for [Settings.screenTimeout], in seconds; 0 is the watch's own timeout (the default). */
+/** The choices for [Settings.screenTimeout], in seconds; 0 is the system timeout (the default). */
 val SCREEN_TIMEOUTS = listOf(0, 15, 30, 60, 120)
 
 /** What the Screen timeout row and its answers say for [seconds]. */
 fun screenTimeoutLabel(seconds: Int) = when {
-    seconds <= 0 -> "Watch's own"
+    seconds <= 0 -> "System default"
     seconds < 60 -> "$seconds seconds"
     seconds == 60 -> "1 minute"
     else -> "${seconds / 60} minutes"
@@ -24,7 +24,7 @@ fun screenTimeoutLabel(seconds: Int) = when {
 /**
  * Conversation mode: how long the screen is kept lit, as the app counts it. [restart] on a touch, a turn of the
  * crown, or new activity (a reply starting to be read, the microphone opening) starts the count again from
- * [timeoutMs]; [end] (the wrist rolled over) stops it at once. [timeoutMs] 0 is the watch's own timeout: the app
+ * [timeoutMs]; [end] (the wrist rolled over) stops it at once. [timeoutMs] 0 is the system timeout: the app
  * holds nothing. [pinned] holds the screen whatever the count (sending by itself paused on the dictation screen,
  * where nothing would send from a dimmed screen). Plain arithmetic on the times it is given, so it is tested as is.
  */
@@ -47,7 +47,7 @@ class ScreenTimer(var timeoutMs: Long = 0L) {
 
 /**
  * The deliberate dim gesture: the wrist rolled so the screen faces the ground. Fed the gravity the watch feels
- * (its own axes: z points out of the screen, so face up reads about +9.8 on z and face down about -9.8), it says
+ * (on the watch's axes: z points out of the screen, so face up reads about +9.8 on z and face down about -9.8), it says
  * [Turn.ROLLED] once the screen has faced down past [FACE_DOWN] for [HOLD_MS], and [Turn.RAISED] when it faces up
  * past [FACE_UP] again after that. It only fires after the screen has been seen facing up (so a watch that is
  * already face down when this starts, someone lying back with it held overhead, does not dim), and once per roll.
@@ -84,7 +84,7 @@ class WristRoll {
 
     companion object {
         /**
-         * Facing down this far, as the share of gravity along the screen's own axis: -0.75 is the screen within
+         * Facing down this far, as the share of gravity along the axis out of the screen: -0.75 is the screen within
          * about 41 degrees of facing straight down, past what a glance at the watch or a tilt while typing does.
          */
         const val FACE_DOWN = -0.75f
@@ -100,7 +100,7 @@ class WristRoll {
 /**
  * Conversation mode's screen, for one activity's window: keeps it lit (`FLAG_KEEP_SCREEN_ON`) for the Screen
  * timeout setting from the last touch, turn of the crown or new activity, as [ScreenTimer] counts, then lets it
- * dim on the watch's own timeout. Rolling the wrist over ([WristRoll]) dims it at once: the hold ends and the
+ * dim on the system timeout. Rolling the wrist over ([WristRoll]) dims it at once: the hold ends and the
  * window drops to its lowest brightness until it is raised, touched or goes to ambient. Only while [active]
  * (conversation mode is on and this screen is part of it), and the gravity sensor is listened to only while that is
  * so and the screen is lit, to spare the battery. The activity calls [resume], [pause], [ambient] and [touched].
@@ -153,7 +153,7 @@ class ScreenKeeper(private val activity: Activity, private val active: () -> Boo
     /** The screen went to ambient ([entered]) or came back from it (raised, touched, or woken for a reply). */
     fun ambient(entered: Boolean) {
         inAmbient = entered
-        // Dimmed by the watch itself now: its own ambient brightness, not the gesture's.
+        // Ambient now: the system sets the brightness, not the gesture.
         brighten()
         if (entered) apply() else touched()
     }

@@ -18,7 +18,7 @@ class ScreenTimerTest {
         assertEquals(listOf(0, 15, 30, 60, 120), SCREEN_TIMEOUTS)
     }
 
-    @Test fun theWatchsOwnTimeoutHoldsNothing() {
+    @Test fun theSystemTimeoutHoldsNothing() {
         val t = ScreenTimer(0)
         t.restart(1_000)
         assertFalse(t.keepOn(1_000))
@@ -57,7 +57,7 @@ class ScreenTimerTest {
     }
 
     @Test fun pausedSendingHoldsWhateverTheCount() {
-        // The exception: sending by itself paused keeps the screen lit, even with the watch's own timeout, past
+        // The exception: sending by itself paused keeps the screen lit, even with the system timeout, past
         // the count and after the gesture.
         for (ms in listOf(0L, 15_000L)) {
             val t = ScreenTimer(ms)
@@ -72,6 +72,6 @@ class ScreenTimerTest {
     }
 
     @Test fun labels() {
-        assertEquals(listOf("Watch's own", "15 seconds", "30 seconds", "1 minute", "2 minutes"), SCREEN_TIMEOUTS.map { screenTimeoutLabel(it) })
+        assertEquals(listOf("System default", "15 seconds", "30 seconds", "1 minute", "2 minutes"), SCREEN_TIMEOUTS.map { screenTimeoutLabel(it) })
     }
 }

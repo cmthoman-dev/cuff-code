@@ -583,9 +583,9 @@ class GuideScreens {
     @Test fun choiceAutoSend() = shot("choice-send-after-a-pause", Screen.Home, Screen.Display,
         Screen.Choice("Send after a pause", VOICE_AUTO_SENDS.map { (if (it > 0) "$it seconds" else "Off") to "" }, 0) { null }, ready = "5 seconds")
 
-    /** Conversation mode's Screen timeout: the watch's own to start with, or 15 seconds to 2 minutes. */
+    /** Conversation mode's Screen timeout: System default to start with, or 15 seconds to 2 minutes. */
     @Test fun choiceScreenTimeout() = shot("choice-screen-timeout", Screen.Home, Screen.Display,
-        Screen.Choice("Screen timeout", SCREEN_TIMEOUTS.map { screenTimeoutLabel(it) to if (it == 0) "The watch's setting" else "" }, 0) { null }, ready = "15 seconds")
+        Screen.Choice("Screen timeout", SCREEN_TIMEOUTS.map { screenTimeoutLabel(it) to "" }, 0) { null }, ready = "15 seconds")
 
     /** The Screen timeout row names the setting in use, and a pick in its answers is kept. */
     @Test fun pickingAScreenTimeout() {
@@ -595,9 +595,9 @@ class GuideScreens {
         compose.mainClock.autoAdvance = false
         compose.setContent { WatchApp(stack, Api(settings, context), settings) {} }
         until("Settings did not show") { shows("Weekly usage ring") }
-        // (Swipes, as the pictures do: the test library's own scroll waits for an idle screen, and this one never is.)
+        // (Swipes, as the pictures do: the test library's scroll waits for an idle screen, and this one never is.)
         swipes(25)
-        until("the row did not show") { shows("Watch's own timeout") }
+        until("the row did not show") { shows("System default") }
         compose.onNode(hasText("Screen timeout") and androidx.compose.ui.test.hasClickAction()).performClick()
         until("its answers did not open") { stack.last() is Screen.Choice }
         until("the answers did not show") { shows("15 seconds") && shows("30 seconds") }
