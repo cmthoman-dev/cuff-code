@@ -679,6 +679,29 @@ class GuideScreens {
         check(!overlayShown()) { "the overlay stayed after the reading ended" }
     }
 
+    /**
+     * Next starts the next message at once, though the reading it leaves is still waiting on the bridge (a request
+     * that can't be cut short: here it hangs for good). Found on the emulated watch, where it took up to 8 s.
+     */
+    @Test fun nextDoesNotWaitForTheBridgeToAnswer() {
+        speech = java.util.concurrent.CountDownLatch(1)
+        Voice.on = true
+        Voice.computer = true
+        val reader = Voice.reader(context, Api(Settings(context), context))
+        fun asked(text: String) = posted.any { (path, body) -> path == "/api/speech" && text in body }
+        val first = "The beds go in this week."
+        val second = "Then the paths, with wood chips."
+        reader.say(first)
+        reader.say(second)
+        val until = System.currentTimeMillis() + 10_000
+        while (!asked(first)) { check(System.currentTimeMillis() < until) { "the first reading never started" }; java.lang.Thread.sleep(20) }
+        org.robolectric.shadows.ShadowLooper.idleMainLooper()
+        reader.next()
+        val by = System.currentTimeMillis() + 3_000
+        while (!asked(second)) { check(System.currentTimeMillis() < by) { "next waited on the reading it left" }; java.lang.Thread.sleep(20) }
+        check(reader.reading && second == reader.unread().firstOrNull()) { "not reading the next one: ${reader.unread()}" }
+    }
+
     /** It closes by itself a while after it opened or a button was last pressed; the reading goes on. */
     @Test fun theOverlayClosesByItself() {
         openChat(mutableStateListOf(Screen.Home, chat))

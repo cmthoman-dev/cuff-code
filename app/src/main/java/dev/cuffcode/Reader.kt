@@ -236,17 +236,25 @@ class Reader(private val api: Api, private val local: Speaker, private val app: 
                 val next = synchronized(lock) { list.toRead?.let { Triple(it, list.from, epoch) } }
                 if (next == null) { wake.receive(); continue }
                 val (entry, from, mine) = next
-                try {
-                    read(entry.text, from, mine)
-                } catch (e: CancellationException) {
-                    throw e
-                } catch (e: Exception) {
-                    // Nothing to read it with: skip it.
+                // Each reading runs by itself, and the loop goes on as soon as a pause, a skip or a stop moves the
+                // place: the old reading may still be waiting on the bridge (a request for the next piece waits up
+                // to 8 s, and can't be cut short), and the new place must not wait for it. The old one ends by
+                // itself when its request comes back, seeing it was moved on.
+                val reading = scope.launch {
+                    try {
+                        read(entry.text, from, mine)
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (e: Exception) {
+                        // Nothing to read it with: skip it.
+                    }
+                    // Only a reading nothing has stopped or moved counts as read to its end.
+                    synchronized(lock) {
+                        if (mine == epoch) { list.done(); heard = { 0 }; changed() }
+                    }
+                    wake.trySend(Unit)
                 }
-                // Only a reading nothing has stopped or moved counts as read to its end.
-                synchronized(lock) {
-                    if (mine == epoch) { list.done(); heard = { 0 }; changed() }
-                }
+                while (reading.isActive && mine == epoch) wake.receive()
             }
         }
     }
