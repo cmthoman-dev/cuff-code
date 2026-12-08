@@ -370,8 +370,52 @@ class SpeakerModelIsChecked(unittest.TestCase):
         with self.assertRaises(RuntimeError):
             server.speaker()
         with open(server.LOG, encoding="utf-8") as f:
-            line = f.read()
-        self.assertIn(f"speaker model download refused: 14 bytes, checksum differs (expected {server.PINS['speaker']['size']} bytes)", line)
+            lines = f.read().splitlines()
+        # One line, at error level, saying what happened, what came against what was expected, which file and what to do.
+        self.assertEqual(len(lines), 1, lines)
+        got = hashlib.sha256(b"a changed file").hexdigest()
+        self.assertIn(f"ERROR voice match: the speaker model download was refused and not used: {server.SPK_URL} gave 14 bytes with SHA-256 {got}, "
+                      f"expected {server.PINS['speaker']['size']} bytes with SHA-256 {server.SPK_SHA256} (pinned in bridge/stt/models.json). "
+                      f"Voice match cannot record a voice sample or check a voice until the expected file is at {server.SPK_MODEL}: see docs/SETUP.md, Voice match.", lines[0])
+        # And a note beside the model for the doctor, which the expected file in place removes.
+        with open(server.SPK_MODEL + ".refused.json", encoding="utf-8") as f:
+            note = json.load(f)
+        self.assertEqual((note["got_size"], note["got_sha256"], note["expected_sha256"]), (14, got, server.SPK_SHA256))
+        self.assertIn("refused and not used", note["reason"])
+        self.download_gives(b"the real model")
+        self.assertEqual(server.speaker(), "extractor")
+        self.assertFalse(os.path.exists(server.SPK_MODEL + ".refused.json"))
+
+    def test_a_download_that_fails_is_said_at_error_level_too(self):
+        saved_log = server.LOG
+        server.LOG = os.path.join(self.dir, "stt.log")
+        self.addCleanup(setattr, server, "LOG", saved_log)
+        import urllib.request
+        real = urllib.request.urlopen
+
+        def offline(url, timeout=0):
+            raise OSError("no route to host")
+        urllib.request.urlopen = offline
+        self.addCleanup(setattr, urllib.request, "urlopen", real)
+        with self.assertRaises(OSError):
+            server.speaker()
+        with open(server.LOG, encoding="utf-8") as f:
+            self.assertIn("ERROR voice match: the speaker model could not be downloaded from", f.read())
+        with open(server.SPK_MODEL + ".refused.json", encoding="utf-8") as f:
+            self.assertIn("no route to host", json.load(f)["reason"])
+
+    def test_a_file_in_place_that_is_not_the_model_is_said_at_error_level(self):
+        saved_log = server.LOG
+        server.LOG = os.path.join(self.dir, "stt.log")
+        self.addCleanup(setattr, server, "LOG", saved_log)
+        os.makedirs(os.path.dirname(server.SPK_MODEL))
+        with open(server.SPK_MODEL, "wb") as f:
+            f.write(b"swapped")
+        server.SPK_SHA256 = hashlib.sha256(b"the real model").hexdigest()
+        with self.assertRaises(RuntimeError):
+            server.speaker()
+        with open(server.LOG, encoding="utf-8") as f:
+            self.assertIn("ERROR voice match: the speaker model in place is not used: it is 7 bytes", f.read())
 
     def test_the_right_download_is_kept_and_used(self):
         server.SPK_SHA256 = hashlib.sha256(b"the real model").hexdigest()
