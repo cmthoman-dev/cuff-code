@@ -1002,8 +1002,9 @@ have the person's permission to use.
   notifications when asked. The watch then notifies you when Claude has answered a message you
   sent and the chat is no longer open. The watch app has four notification channels, each of which
   you can mute or change in Android's notification settings for the app: *Claude's replies*,
-  *Permission requests*, *Wake for conversation replies* and *Waiting for a conversation reply*. The phone app has
-  one more, *Voice messages* (the silent "Connected to the watch" notice while it relays a dictation).
+  *Permission requests*, *Wake for conversation replies* and *Conversation mode in progress*. The phone app has
+  one more, *Voice messages* (the silent notice while it relays a dictation, or keeps the watch's screen up to
+  date without notification access).
 - **Waking the screen for a reply read aloud:** in conversation mode with the screen fully off, the watch app
   shows a full-screen notification so the screen turns on. On Android 14 and later (Wear OS 5 and
   later) the app needs the **Full-screen notifications** permission for that, and you can turn it off

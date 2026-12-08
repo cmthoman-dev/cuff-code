@@ -517,7 +517,10 @@ is off, full strength when it is on.
   the microphone opens (with a short buzz so you know to answer without looking, only when it opens by
   itself, not when you tap Reply) and your answer is heard, all with the watch in its dimmed always-on
   state. While it waits for a reply, reads one or listens, the app shows a small status icon, which
-  keeps it from going back to the watch face. While dimmed, the dictation screen is plain: the status
+  keeps it from going back to the watch face. Its text says which (*Waiting for the reply*, *Reading the
+  reply*, *Listening for you* only while the microphone is open), and it goes as soon as that is over, or
+  when you leave the app (a reply still awaited keeps it, with reply notifications on). With the screen
+  awake and nothing going on there is none. While dimmed, the dictation screen is plain: the status
   and the last words in grey on black, no buttons. When a pause is about to send your answer, the
   seconds left show at the top in a thin ring that runs out, and the status reads *Sending*; text waiting to be checked reads *Touch to send*. Touch the screen or turn the crown to wake it when
   you want to see more or use the buttons. Waking it while it listens also pauses sending by itself,
@@ -833,8 +836,8 @@ What a notification shows depends on who might see the watch. The commands, repl
 are kept off a locked or dimmed watch: it shows only *A chat replied* or *A chat needs you* until
 you open the notification. Android sorts them into four kinds under Cuff Code, each of which can
 be switched off in the watch's notification settings: *Claude's replies*, *Permission requests*
-(which vibrates), *Wake for conversation replies* ([Conversation mode](#conversation-mode)) and *Waiting for a conversation reply*, a
-quiet ongoing one that shows while conversation mode waits for a reply.
+(which vibrates), *Wake for conversation replies* ([Conversation mode](#conversation-mode)) and *Conversation mode in progress*, a
+quiet ongoing one that shows while conversation mode waits for a reply, reads one or listens.
 
 ### Chats and projects
 
