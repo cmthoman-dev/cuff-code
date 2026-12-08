@@ -3,9 +3,9 @@
 //
 // Permission prompts in the chat they belong to: the bridge reports the prompt a chat is blocked on with
 // the chat's messages, says "waiting for permission" of it in the home list, takes the answer (Allow, Deny,
-// or one of the prompt's own "don't ask again" choices), and has the watch's notification taken down
-// however it was answered. First the choices on their own (permissions.js), then a real bridge on a free
-// port with a state folder of its own, made-up chats, and the plugin's real hook.
+// or one of the "don't ask again" choices the prompt offers), and has the watch's notification taken down
+// however it was answered. First the choices alone (permissions.js), then a real bridge on a free
+// port with a separate state folder, made-up chats, and the plugin's real hook.
 const test = require('node:test');
 const assert = require('node:assert');
 const fs = require('fs');
@@ -28,7 +28,7 @@ const EDITS = { type: 'setMode', mode: 'acceptEdits', destination: 'session' };
 
 // --- The choices ---
 
-test('options: the prompt\'s own choices, said plainly, each naming its place in the hook\'s list', () => {
+test('options: the choices the prompt offers, said plainly, each naming its place in the hook\'s list', () => {
   assert.deepStrictEqual(permissionOptions([RULE]), [{ label: 'Always allow', detail: 'Bash(npm test:*) · this project', n: 0 }]);
   assert.deepStrictEqual(permissionOptions([{ ...RULE, destination: 'session' }]), [{ label: 'Allow this session', detail: 'Bash(npm test:*)', n: 0 }]);
   assert.deepStrictEqual(permissionOptions([{ ...RULE, destination: 'userSettings', rules: [{ toolName: 'WebFetch' }] }]), [{ label: 'Always allow', detail: 'WebFetch · everywhere', n: 0 }]);
@@ -49,7 +49,7 @@ test('options: what can\'t be said plainly, or would do more than allow, is not 
   assert.deepStrictEqual(permissionOptions(odd), []);
   assert.deepStrictEqual(permissionOptions(undefined), []);
   assert.deepStrictEqual(permissionOptions({}), []);
-  // Among others, a good one keeps its own place; and no more than three.
+  // Among others, a good one keeps its place in the list; and no more than three.
   assert.deepStrictEqual(permissionOptions([{ ...RULE, behavior: 'deny' }, EDITS]).map((o) => o.n), [1]);
   assert.strictEqual(permissionOptions([RULE, RULE, RULE, RULE, RULE]).length, 3);
 });
@@ -68,12 +68,12 @@ test.before(async () => {
   for (const d of ['state', 'cfg/projects/' + PROJECT, 'desktop', 'work']) fs.mkdirSync(path.join(root, d), { recursive: true });
   fs.writeFileSync(path.join(root, 'state', 'token'), TOKEN + '\n');
   const port = await freePort();
-  const own = Object.fromEntries(Object.entries(process.env).filter(([k]) => !/^CUFF_/.test(k)));
+  const inherited = Object.fromEntries(Object.entries(process.env).filter(([k]) => !/^CUFF_/.test(k)));
   const proc = spawn(process.execPath, [BRIDGE], {
     stdio: ['ignore', 'pipe', 'pipe'],
     windowsHide: true,
     env: {
-      ...own,
+      ...inherited,
       CUFF_CLAUDE_BIN: process.execPath,
       CLAUDE_CONFIG_DIR: path.join(root, 'cfg'),
       CUFF_STATE_DIR: path.join(root, 'state'),
@@ -142,8 +142,8 @@ function writeChat(sid) {
 
 /** The plugin's hook, run as Claude Code runs it for a permission prompt; [done] resolves with what it printed. */
 function runHook(sid, input, suggestions) {
-  const own = Object.fromEntries(Object.entries(process.env).filter(([k]) => !/^CUFF_/.test(k)));
-  const p = spawn(process.execPath, [HOOK], { env: { ...own, CUFF_STATE_DIR: b.state, CUFF_PORT: String(b.port), CUFF_PERMISSION_WAIT: '30' }, stdio: ['pipe', 'pipe', 'ignore'], windowsHide: true });
+  const inherited = Object.fromEntries(Object.entries(process.env).filter(([k]) => !/^CUFF_/.test(k)));
+  const p = spawn(process.execPath, [HOOK], { env: { ...inherited, CUFF_STATE_DIR: b.state, CUFF_PORT: String(b.port), CUFF_PERMISSION_WAIT: '30' }, stdio: ['pipe', 'pipe', 'ignore'], windowsHide: true });
   let out = '';
   p.stdout.on('data', (d) => { out += d; });
   const done = new Promise((resolve) => p.on('exit', () => resolve(out)));
@@ -181,7 +181,7 @@ test('a chat blocked on a prompt carries it with its messages, and is "waiting f
   assert.strictEqual((await api('GET', '/api/home')).json.sessions.find((s) => s.id === sid).permission, false);
 });
 
-test('"always allow" from the chat: the hook hands Claude Code the prompt\'s own suggestion with the allow', async () => {
+test('"always allow" from the chat: the hook hands Claude Code the suggestion from the hook\'s input with the allow', async () => {
   const sid = crypto.randomUUID();
   writeChat(sid);
   const other = { type: 'addRules', rules: [{ toolName: 'Bash', ruleContent: 'npm run lint:*' }], behavior: 'deny', destination: 'localSettings' };

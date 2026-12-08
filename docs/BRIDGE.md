@@ -800,21 +800,21 @@ the chat it belongs to, where it can be answered too:
 
 - `GET /api/messages` of a chat blocked on a prompt carries `permission`: `{id, time, tool, text, where,
   options, more}`, the oldest prompt of that session still waiting (`more`: how many wait behind it).
-  `options` are the prompt's own choices besides Allow and Deny, `[{label, detail}]` (below). It is read
+  `options` are the choices the prompt offers besides Allow and Deny, `[{label, detail}]` (below). It is read
   from what the bridge holds, not from disk, so it adds nothing to the chat's look; the watch's held
   request for the chat (`/api/sync`) hears of a new prompt, and of one gone, at the next look (under a
   second).
 - The chat's status: the home list's sessions, a project's threads and the project itself carry
   `permission: true` while one of their prompts waits, and the watch says *Waiting for permission*
   there instead of *Working* (the turn is still open, so `busy` stays true).
-- The prompt's own choices: Claude Code gives the hook `permission_suggestions` (rules to add, a mode,
+- The choices the prompt offers: Claude Code gives the hook `permission_suggestions` (rules to add, a mode,
   folders), the "Yes, and don't ask again" lines of its prompt. The bridge offers up to three of them,
   each said plainly (`bridge/permissions.js`): a rule that allows (*Always allow* `Bash(npm test:*)` · this
   project, or *Allow this session*), accepting edits for the session (*Allow all edits*), or folders to
   allow. A rule that denies or asks, any other mode (bypassing permissions among them) and anything not
   plainly shaped is not offered. They are offered only to a hook that says it can carry one back
   (`hookVersion` 3, from this release); an older hook's prompts get Allow and Deny only. The answer
-  names a choice by its place in `options`; the hook then takes the suggestion at that place in **its own
+  names a choice by its place in `options`; the hook then takes the suggestion at that place in **the hook's
   input** (never one the bridge sends) and returns it to Claude Code as `updatedPermissions` with the allow,
   so it is kept as if picked at the computer.
 - The prompt also shows on the computer. Whichever answers first wins. However it ends (answered at the

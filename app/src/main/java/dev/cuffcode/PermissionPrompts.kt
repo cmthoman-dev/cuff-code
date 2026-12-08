@@ -14,7 +14,7 @@ import androidx.wear.compose.material.Text
 
 /**
  * A permission prompt in the chat it belongs to ([PermissionPrompt], which the bridge sends with the chat's
- * messages): what it asks, then a button for Allow, one for each of the prompt's own choices ("Always allow
+ * messages): what it asks, then a button for Allow, one for each choice the prompt offers ("Always allow
  * …"), and Deny. An answer goes to the bridge as the notification's does (POST /api/permission/answer, the
  * same prompt id), so whichever is answered first counts, and the bridge then takes the notification off the
  * watch and the prompt off the computer. Plain functions on plain values, and the list items that show them.
@@ -29,10 +29,10 @@ object PermissionPrompts {
     /** What it asks, in a line or two: for a dimmed screen. */
     fun summary(p: PermissionPrompt): String = listOf(title(p), p.text).filter { it.isNotBlank() }.joinToString("\n")
 
-    /** One answer: allow (with one of the prompt's own choices, [option], or none) or deny. */
+    /** One answer: allow (with one of the choices the prompt offers, [option], or none) or deny. */
     data class Answer(val allow: Boolean, val option: Int? = null)
 
-    /** The buttons, top to bottom: Allow, each of the prompt's own choices, Deny. Each is a label, a line under it, and its answer. */
+    /** The buttons, top to bottom: Allow, each choice the prompt offers, Deny. Each is a label, a line under it, and its answer. */
     fun buttons(p: PermissionPrompt): List<Triple<String, String?, Answer>> =
         listOf(Triple("Allow", "Just this once", Answer(true))) +
             p.options.mapIndexed { n, o -> Triple(o.label, o.detail.ifBlank { null }, Answer(true, n)) } +

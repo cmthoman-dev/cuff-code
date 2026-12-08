@@ -198,7 +198,7 @@ computer, and in its chat on the watch: the bridge sends the prompt a session is
 the chat's messages (`GET /api/messages`, `permission`) and marks the chat `permission` in the home
 list, so the watch shows the prompt and its answers in the chat and *Waiting for permission* in the
 lists. An answer there goes to the same `/api/permission/answer` (it can also pick one of the
-prompt's own "don't ask again" choices, which the hook hands back to Claude Code). The first answer
+"don't ask again" choices the prompt offers, which the hook hands back to Claude Code). The first answer
 wins, and however the prompt ends the bridge has the watch take its notification down. With no
 answer in time, or no bridge, the hook says nothing and the session asks at the computer as usual.
 Details and settings:

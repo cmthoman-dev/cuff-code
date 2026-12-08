@@ -278,7 +278,7 @@ it: open the chat.
 <img src="guide/annotated/chat-permission-lower.png" width="340" alt="The answers to a permission prompt">
 
 1. **Allow**: just this once.
-2. **The prompt's own choices**, when it offers any: *Always allow* a command like this one in this
+2. **The choices the prompt offers**, if any: *Always allow* a command like this one in this
    project, *Allow this session*, or *Allow all edits* for this session. These are the "Yes, and don't
    ask again" lines of the prompt at the computer, and do the same. (They need the *cuff-code* plugin
    from this release; with an older one only Allow and Deny show.)
@@ -301,7 +301,7 @@ Dimmed in conversation mode:
 <img src="guide/annotated/home-permission.png" width="340" alt="A chat waiting for permission in the list">
 
 1. **Waiting for permission**: a chat blocked on a prompt says so in Your sessions, a project's
-   threads say so in *Threads*, and the project's own row says *waiting for permission*. The
+   threads say so in *Threads*, and the project's row says *waiting for permission*. The
    [tile](#tile) counts it among the chats that need you, and the [Updates](#updates-switching-chats)
    page lists it first, as *Asks permission*.
 
@@ -521,7 +521,7 @@ only says *A chat needs you*: the command stays hidden until you open the notifi
 1. **Allow** lets it go ahead; **Deny** refuses it ("Denied from the watch."). A short message on
    the watch confirms.
 2. The same prompt waits on the computer, and in its chat on the watch, where it can be answered too,
-   with the prompt's own "don't ask again" choices as well
+   with the "don't ask again" choices the prompt offers as well
    ([Answering a permission prompt in the chat](#answering-a-permission-prompt-in-the-chat)).
    Whichever you answer first counts, and the notification leaves the watch however it was answered.
 3. Left alone, nothing changes: the computer keeps asking, for up to 8 hours, and the chat says

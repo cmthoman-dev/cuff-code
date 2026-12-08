@@ -1,11 +1,11 @@
 'use strict';
 // The choices a permission prompt offers besides Allow and Deny, as the watch shows them.
 //
-// Claude Code gives the PermissionRequest hook the prompt's own "don't ask again" choices as
+// Claude Code gives the PermissionRequest hook the "don't ask again" choices the prompt offers as
 // `permission_suggestions` (permission updates: rules to add, a mode to switch to, folders to allow),
 // and takes one back in the hook's allow decision as `updatedPermissions`. The watch is shown a short
 // label for each it can say plainly; its answer names the choice by its place in that list, and the
-// hook (hooks/permission-request.js) hands Claude Code the suggestion from its own input, never one
+// hook (hooks/permission-request.js) hands Claude Code the suggestion from the hook's input, never one
 // the bridge or the watch made up.
 const path = require('path');
 

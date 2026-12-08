@@ -101,8 +101,8 @@ data class Thread(
 
 /**
  * A permission prompt a chat is blocked on: [id] answers it (the same one its notification answers), "Allow
- * [tool]?" with the command or file in [text] and the folder in [where]. [options] are the prompt's own
- * choices besides Allow and Deny ("Always allow …"), in the order the bridge numbers them; [more] says how many
+ * [tool]?" with the command or file in [text] and the folder in [where]. [options] are the choices the
+ * prompt offers besides Allow and Deny ("Always allow …"), in the order the bridge numbers them; [more] says how many
  * more prompts of the chat wait behind this one.
  */
 data class PermissionPrompt(val id: String, val tool: String, val text: String, val where: String, val options: List<PermissionOption>, val more: Int = 0)
@@ -891,7 +891,7 @@ class Api(private val settings: Settings, private val context: Context) {
 
     /**
      * Answers a permission prompt a session on the computer is waiting on (from its notification, [PermissionNotice],
-     * or its chat). [option]: with [allow], which of the prompt's own choices besides plain Allow ([PermissionPrompt.options]).
+     * or its chat). [option]: with [allow], which of the choices the prompt offers besides plain Allow ([PermissionPrompt.options]).
      */
     suspend fun answerPermission(id: String, allow: Boolean, option: Int? = null) {
         val body = JSONObject().put("id", id).put("allow", allow)

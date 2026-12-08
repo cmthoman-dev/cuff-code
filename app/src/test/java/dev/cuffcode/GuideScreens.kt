@@ -291,7 +291,7 @@ class GuideScreens {
 
     /**
      * A chat blocked on a permission prompt shows it under the last message, says it waits for permission, and
-     * answers it there: the prompt's own choice goes to the bridge with its number, as the notification's answer
+     * answers it there: a choice the prompt offers goes to the bridge with its number, as the notification's answer
      * does, and the buttons give way to what was answered.
      */
     @Test fun aPermissionPromptIsAnsweredInItsChat() {

@@ -2961,7 +2961,7 @@ function permissionAsk(body, req) {
   const where = body.cwd ? path.basename(String(body.cwd)).slice(0, 80) : '';
   // The chat's project, as the watch names it: the folder its transcript is in.
   const project = body.transcript_path ? path.basename(path.dirname(String(body.transcript_path))).slice(0, 200) : '';
-  // The prompt's own "don't ask again" choices (permissions.js), offered only to a hook that can carry one
+  // The "don't ask again" choices the prompt offers (permissions.js), offered only to a hook that can carry one
   // back (hookVersion 3 or later): an older one would take the answer for a plain Allow.
   const options = Number(body.hookVersion) >= 3 ? permissionOptions(body.permission_suggestions) : [];
   const p = { id, time: Date.now(), tool: String(body.tool_name || 'Tool').slice(0, 80), summary: permissionSummary(body.tool_input), where, session: String(body.session_id || '').slice(0, 80), project, options };

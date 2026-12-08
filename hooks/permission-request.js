@@ -74,8 +74,8 @@ function answersFor(input, sent) {
   return out;
 }
 
-// The prompt's own "don't ask again" choice the watch picked, as Claude Code takes it back in an allow
-// decision: the suggestion at that place in this hook's own input, never one the bridge sent; null for none.
+// The "don't ask again" choice the watch picked, as Claude Code takes it back in an allow
+// decision: the suggestion at that place in the hook's input, never one the bridge sent; null for none.
 function suggestionFor(input, n) {
   const all = input && Array.isArray(input.permission_suggestions) ? input.permission_suggestions : null;
   if (!all || !Number.isInteger(n) || n < 0 || n >= all.length) return null;
@@ -85,8 +85,8 @@ function suggestionFor(input, n) {
 
 function ask(body, token) {
   // hookVersion 2: this hook can carry an answer to a question dialog back (see answersFor); the bridge
-  // offers the question to the watch only when it hears so. 3: and one of a permission prompt's own
-  // choices besides Allow (see suggestionFor), which the bridge offers only then.
+  // offers the question to the watch only when it hears so. 3: and one of the choices a permission
+  // prompt offers besides Allow (see suggestionFor), which the bridge offers only then.
   const data = Buffer.from(JSON.stringify({ ...body, wait, hookVersion: 3 }));
   const req = http.request({
     host: '127.0.0.1', port, path: '/api/permission/ask', method: 'POST',
