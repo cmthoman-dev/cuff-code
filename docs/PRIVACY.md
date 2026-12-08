@@ -42,6 +42,11 @@ when you record your voice for Voice match. The watch stops recording a message 
 (and a voice sample after 30 seconds), and the speech server ends a message that runs past twenty
 minutes of audio.
 
+**Wrist motion.** In conversation mode, while a chat or the dictation screen is lit, the watch app reads
+which way gravity points (the watch's gravity sensor, which needs no permission) to notice the wrist
+rolled over, the gesture that dims the screen. The readings are used as they come and then dropped: none
+is kept, and none leaves the watch.
+
 **Transcripts.** The speech server turns the audio into text and sends it back as you speak. The
 text appears on the watch for you to read and send. It is not kept by the project. Once you send it,
 it is a message to a Claude Code chat, and Claude Code keeps chats in its own folder

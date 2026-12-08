@@ -62,12 +62,15 @@ CALLOUTS = {
     "settings-3": [(240, 228), (240, 350)],
     "settings-4": [(240, 130), (240, 242), (240, 354)],
     "settings-5": [(240, 297), (240, 405)],
-    "settings-6": [(240, 362)],
+    "settings-6": [(240, 346)],
     "settings-7": [(240, 228), (240, 340)],
     "settings-8": [(240, 280), (240, 390)],
     "settings-9": [(240, 262), (240, 374)],
     "settings-10": [(240, 212)],
     "settings-11": [(240, 290), (240, 400)],
+    # Conversation mode's Screen timeout row and its answers: no callouts.
+    "settings-screen-timeout": [],
+    "choice-screen-timeout": [],
     # A setting with two answers, and what it says when the answer picked is not installed on the computer.
     "choice-dictation": [(240, 238), (240, 350)],
     "choice-send-after-a-pause": [(240, 238), (240, 350)],
