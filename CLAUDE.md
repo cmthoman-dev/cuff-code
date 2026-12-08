@@ -59,7 +59,11 @@ possible before anything is installed anywhere.
   Android Virtual Device with a Wear OS system image, round screen) and drive it with the developer
   tools: `adb` (install, `am start`, `input`, `screencap`, `logcat`) against the emulator. Pair it with a
   test bridge (its own port and `CUFF_STATE_DIR`), never the real one. Only install on a real watch when
-  asked.
+  asked. `node scripts/bench.js` does all of that: `setup` makes the virtual watch (once), `up [--apk <file>]`
+  starts it and a bridge of its own (own port, state and Claude folders: nothing of `~/.cuffcode`), installs the
+  app and pairs them, `tap "<text>"`, `texts`, `back` and `shot <file.png>` drive and read the screen, `down`
+  stops both. It needs `ANDROID_HOME` with the emulator and the Wear OS image the script names; there is no
+  phone in it (the watch asks the bridge itself), so what goes through the phone app is not covered.
 - **Layout changes: show the renders before applying them.** When a change alters how a watch or phone
   screen looks, render the new screens first (Roborazzi records, or emulator screenshots) and show them
   to the maintainer, ideally beside the current ones, and get a go-ahead before the change goes into a
