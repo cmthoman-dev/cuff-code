@@ -88,16 +88,35 @@ object Waiting {
     /** Takes down a notice nothing stands behind any more (the app was ended while it showed). */
     fun clear(context: Context) = update(context)
 
+    /**
+     * Whether Claude's writing is being read aloud now. Not a line the app says, such as "Conversation mode on":
+     * that is over in a moment, needs nothing kept in front, and is not a reply. (Tests set it.)
+     */
+    internal var readingReply: () -> Boolean = { Voice.readingReply() }
+    /** When a reply was last seen being read: the pause after it counts from here ([READ_GAP_MS]). */
+    @Volatile private var replyReadAt = 0L
+    /** After a reply's reading goes quiet this long, more of it is no longer looked for. */
+    private const val READ_GAP_MS = 30_000L
+
+    /** The time now (tests set it). */
+    internal var clock: () -> Long = { System.currentTimeMillis() }
+
+    /** Forgets the last reply read and the pause after it (for tests, which share this object). */
+    internal fun forgetReading() { replyReadAt = 0L }
+
     /** The app's state now, as [Ongoing.of] takes it. */
     fun facts(context: Context): Ongoing.Facts {
         val settings = Settings(context)
+        val speaking = readingReply()
+        val now = clock()
+        if (speaking) replyReadAt = now
         return Ongoing.Facts(
             conversation = Voice.on,
             away = !Showing.resumed && !Showing.dictating && Showing.screenOffAt == 0L,
             followed = settings.notify && settings.viaPhone,
             dictation = dictation,
-            speaking = Voice.busy(),
-            readingGrace = Showing.reading,
+            speaking = speaking,
+            readingGrace = speaking || (replyReadAt > 0 && now - replyReadAt < READ_GAP_MS),
             awaiting = Showing.awaitingVoice,
         )
     }

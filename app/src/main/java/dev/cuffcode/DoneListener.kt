@@ -42,8 +42,6 @@ object Showing {
         set(on) { if (speaking && !on) spokeAt = System.currentTimeMillis(); speaking = on }
     @Volatile private var speaking = false
     @Volatile private var spokeAt = 0L
-    /** Forgets the last reading and the while after it (for tests, which share this object). */
-    internal fun forgetReading() { speaking = false; spokeAt = 0L }
     private const val READ_GAP_MS = 30_000L
     /** A voice message is being recorded over the chat. */
     @Volatile var dictating = false

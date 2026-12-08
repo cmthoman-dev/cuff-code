@@ -300,13 +300,15 @@ from the app's state each time that changes:
 | The microphone has closed, the computer is writing down the last words | Yes | The finished text is sent from this screen; stopped, it would wait until you came back. | *Writing down what you said* |
 | The text is on the dictation screen, waiting for a touch to send | Yes | The text you said is only on that screen. Whether it is needed here is not yet checked on a watch. | *Your message is ready to send* |
 | The dictation stopped on an error | No | Nothing is recorded or kept: going back to the watch face loses nothing. | |
-| A reply is being read aloud | Yes | Leaving the chat pauses the reading: it would be cut off as the watch went back. | *Reading the reply* |
+| A reply is being read aloud (or a chat, from a message you long-pressed) | Yes | Leaving the chat pauses the reading: it would be cut off as the watch went back. | *Reading the reply* |
+| The app reads out a short line, such as *Conversation mode on* | No | It is over in a moment and is not a reply; nothing is lost if the watch goes back meanwhile. (Where the computer voice is still loading, the reader can wait minutes on it: shown, it said *Reading the reply* all that while.) | |
 | The reading paused less than 30 seconds ago (more of the reply may come) | Yes | The next part of the reply is read in the chat; it would not be if the app had gone back between parts. | *Waiting for more of the reply* |
 | A reply to what you said is awaited | Yes | The chat must still be in front, dimmed, when the reply comes, to read it there with the screen left dim (`DoneListener`); otherwise only a full-screen notification can bring it back, which Android 14 and later may refuse. | *Waiting for the reply* |
 | A reply is awaited and you left the app (watch face, another app) | Only if the phone will say when the reply has come (reply notifications on, through the phone) | Nothing needs the app in front then; the notice is a way back to the chat (tap the icon). Without the phone's word nothing would ever end the wait, so it is not shown. | *Waiting for the reply* |
 | Left the app, nothing awaited | No | Reading stops and the microphone closes on leaving anyway. | |
 | The screen awake, nothing of the above | No | The app is already in front. | |
 | Conversation mode off | No | Nothing is read aloud or dictated with the screen dim. | |
+| Notifications not allowed (Android 13 and later) | Never posted | Android drops it. Turning conversation mode on asks for them (below). | |
 
 What comes first when more than one holds: the dictation screen, then a reading, then the wait, then the
 pause after a reading. Leaving the app is noticed as one of its screens stops with the screen on and
@@ -314,6 +316,15 @@ none of the others is up (going from the chat to the dictation screen and back i
 screen is up before the old one stops). It is acted on at once: moments after nothing of the app shows,
 Wear OS freezes its process, and a look put off until later never happens. Waiting for a
 permission answer (issue #20) gets a line in `Ongoing.of`.
+
+The notice is a notification, so on Android 13 and later it needs the notifications permission, which the
+app otherwise asks for only when reply notifications are switched on. Turning conversation mode on (a long
+press on Reply) asks for it when it is missing (`NoticePermission.kt`, tested in `NoticePermissionTest`): the
+first time, and again on a later turning-on while Android would still show the question (after one
+refusal); not at all once Android stops showing it, and never at app start or for conversation mode left
+on from before. Conversation mode turns on whatever the answer. Granted, the notice goes up at once for
+whatever needs it; refused, the watch says *Without notifications, the watch may leave the chat when the
+screen dims.*
 
 It used to say *Listening* when the microphone was closed: the dictation screen set it whenever it came
 to the front, whatever it showed (the text to check, an error), and it stayed for half a minute after

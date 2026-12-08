@@ -39,13 +39,17 @@ class WaitingTest {
         Showing.resumed = true
         Showing.dictating = false
         Showing.screenOffAt = 0
-        Showing.forgetReading()
+        Waiting.readingReply = { false }
+        Waiting.forgetReading()
         Settings(context).notify = false
         Waiting.dictation(context, Ongoing.Dictation.NONE)
         idle()
     }
 
     @After fun reset() {
+        Waiting.readingReply = { Voice.readingReply() }
+        Waiting.clock = { System.currentTimeMillis() }
+        Waiting.forgetReading()
         Voice.on = false
         Showing.awaitingVoice = false
         Showing.resumed = false
@@ -112,15 +116,37 @@ class WaitingTest {
         assertNull(says())
     }
 
-    @Test fun theGapAfterAReadingSaysMoreMayCome() {
-        Showing.reading = true
-        Showing.reading = false
+    @Test fun aReplyReadThenThePauseAfterItThenNothing() {
+        var reading = true
+        var now = 1_000_000L
+        Waiting.clock = { now }
+        Waiting.readingReply = { reading }
         Waiting.reading(context)
         idle()
+        assertEquals("Reading the reply", says())
+        // The reading ends: noticed at the next look, two seconds on at most.
+        reading = false
+        now += 2_000
+        idle(2_000)
         assertEquals("Waiting for more of the reply", says())
-        Showing.forgetReading()
+        now += 30_000
         idle(2_000)
         assertNull(says())
+    }
+
+    @Test fun theConversationModeOnLineIsNotAReply() {
+        // Read by the app's reader, as turning conversation mode on reads it: no notice, as nothing is kept in
+        // front for a line that is over in a moment (it used to say "Reading the reply", for minutes where the
+        // computer voice was still loading).
+        Waiting.readingReply = { Voice.readingReply() }
+        Voice.computer = false
+        val reader = Voice.reader(context, Api(Settings(context), context))
+        reader.say("Conversation mode on", reply = false)
+        assertEquals(false, reader.readingReply)
+        Waiting.update(context)
+        idle()
+        assertNull(says())
+        reader.stop()
     }
 
     @Test fun goneAfterLeavingForTheWatchFace() {

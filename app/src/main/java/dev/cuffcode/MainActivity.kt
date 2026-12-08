@@ -725,6 +725,22 @@ fun rememberTextInput(label: String, onText: (String) -> Unit): () -> Unit {
 }
 
 /**
+ * Long-press Reply: switches conversation mode ([NoticePermission.switch]), its lines read by [speaker];
+ * [stopped] ends what conversation mode was doing in the chat when it turns off.
+ */
+@Composable
+fun rememberConversationSwitch(settings: Settings, speaker: Reader, stopped: () -> Unit): () -> Unit {
+    val context = LocalContext.current
+    val line: (String) -> Unit = { speaker.say(it, reply = false) }
+    val ask = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted -> NoticePermission.answered(context, granted, line) }
+    val onStopped by rememberUpdatedState(stopped)
+    return {
+        NoticePermission.switch(context, settings, line, { onStopped() }, { ask.launch(it) },
+            { (context as? android.app.Activity)?.shouldShowRequestPermissionRationale(NoticePermission.PERMISSION) == true })
+    }
+}
+
+/**
  * Opens the microphone and hands what was said to [onText]. First the phone's Whisper ([VoiceActivity]:
  * you review the text and tap Send); when the phone can't, the watch's own speech input, opened
  * by itself (nothing to tap); [fallback] (the keyboard)
@@ -1458,6 +1474,8 @@ fun DisplayScreen(settings: Settings, api: Api, go: (Screen) -> Unit) {
                     permission = { i -> if (i == 0 && android.os.Build.VERSION.SDK_INT >= 33) android.Manifest.permission.POST_NOTIFICATIONS else null },
                 ) { i ->
                     settings.notify = i == 0
+                    // (Notifications may just have been allowed: conversation mode's notice goes up now if something needs it.)
+                    Waiting.update(context)
                     Background.launch { runCatching { api.syncPoll() } }
                     null
                 })
@@ -1875,6 +1893,8 @@ fun ProjectScreen(api: Api, project: Screen.Project, go: (Screen) -> Unit) {
     var readOpened by remember { mutableStateOf(project.readFrom == 0L || "${project.id}:${project.readFrom}" in readFromUsed) }
     val noticeRead = { readOpened = true; readFromUsed.add("${project.id}:${project.readFrom}") }
     val hear = rememberVoiceInput(send, fallback = message) { listening = false }
+    // Long-press Reply switches conversation mode (asking for notifications as it turns on: see NoticePermission).
+    val switchConversation = rememberConversationSwitch(settings, speaker) { voiceTurn = false; speaker.stop() }
     val listen = { auto: Boolean -> listening = true; hear(auto) }
     // What was cut off by leaving counts as unread again, so it is read from there on coming back.
     LaunchedEffect(Showing.resumed) {
@@ -2122,11 +2142,7 @@ fun ProjectScreen(api: Api, project: Screen.Project, go: (Screen) -> Unit) {
             edge.reply.value = EdgeAction(
                 label, can,
                 onClick = { voiceTurn = false; unprompted = false; speaker.stop(); if (Voice.on) listen(false) else message() },
-                onLong = {
-                    Voice.on = !Voice.on
-                    settings.speak = Voice.on
-                    if (Voice.on) speaker.say("Conversation mode on") else { voiceTurn = false; speaker.stop(); Waiting.stop(context) }
-                },
+                onLong = switchConversation,
                 voice = if (otherAccount) null else Voice.on,
             )
         }
@@ -2719,6 +2735,8 @@ fun ChatScreen(api: Api, chat: Screen.Chat, go: (Screen) -> Unit) {
     // Conversation mode: read the finished reply, then open the input for your answer. The screen stays
     // awake only while a reply is awaited or being read.
     val hear = rememberVoiceInput(say, fallback = reply) { listening = false }
+    // Long-press Reply switches conversation mode (asking for notifications as it turns on: see NoticePermission).
+    val switchConversation = rememberConversationSwitch(settings, speaker) { voiceTurn = false; speaker.stop() }
     val listen = { auto: Boolean -> listening = true; hear(auto) }
 
     // Answering the question dialog it waits on by tapping (see AnswerQuestions): the draft lives as long as
@@ -3069,11 +3087,7 @@ fun ChatScreen(api: Api, chat: Screen.Chat, go: (Screen) -> Unit) {
                             // In conversation mode Reply opens the microphone straight away.
                             onClick = { voiceTurn = false; unprompted = false; watching = false; follow = false; speaker.stop(); if (Voice.on) listen(false) else reply() },
                             // Long-press switches conversation mode, and says so.
-                            onLong = {
-                                Voice.on = !Voice.on
-                                settings.speak = Voice.on
-                                if (Voice.on) speaker.say("Conversation mode on") else { voiceTurn = false; speaker.stop(); Waiting.stop(context) }
-                            },
+                            onLong = switchConversation,
                             voice = Voice.on,
                         )
                     }

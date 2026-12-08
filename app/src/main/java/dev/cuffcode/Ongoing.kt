@@ -41,9 +41,9 @@ object Ongoing {
      * The facts it is decided from. [conversation]: conversation mode is on. [away]: you left the app (the
      * watch face or another app) with the screen on, rather than the screen dimming or going off over it.
      * [followed]: the phone will say when an awaited reply has come (reply notifications on, through the
-     * phone), so a wait left running away from the app still ends. [speaking]: something is being read
-     * aloud now. [readingGrace]: reading, or it went quiet less than a short while ago (see
-     * [Showing.reading]). [awaiting]: a reply to what you said is awaited ([Showing.awaitingVoice]).
+     * phone), so a wait left running away from the app still ends. [speaking]: a reply is being read
+     * aloud now (not a line the app says, such as "Conversation mode on"). [readingGrace]: reading a reply,
+     * or that went quiet less than half a minute ago (see [Waiting.facts]). [awaiting]: a reply to what you said is awaited ([Showing.awaitingVoice]).
      */
     data class Facts(
         val conversation: Boolean,

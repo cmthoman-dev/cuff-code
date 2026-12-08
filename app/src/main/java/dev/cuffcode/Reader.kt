@@ -212,15 +212,22 @@ class Reader(private val api: Api, private val local: Speaker, private val app: 
     @Volatile private var player: OpusPlayer? = null
     private var busy by mutableStateOf(false)
 
-    private class Item(val epoch: Int, val text: String, val marks: List<String>)
+    /** [reply]: what Claude wrote (a reply, or a chat read from a message on), not a line the app says, such as "Conversation mode on". */
+    private class Item(val epoch: Int, val text: String, val marks: List<String>, val reply: Boolean)
+    /** The text being read now (or last read, while the watch's voice finishes it) is Claude's writing. */
+    @Volatile private var currentReply = false
 
     val speaking: Boolean get() = busy || local.speaking
+
+    /** Claude's writing is being read, or is waiting its turn to be: not only a line the app says (see [Waiting]). */
+    val readingReply: Boolean get() = speaking && (currentReply || synchronized(lock) { unspoken.any { it.reply } })
 
     init {
         scope.launch {
             for (item in queue) {
                 val mine = item.epoch
                 if (mine != epoch) continue // asked for before a stop
+                currentReply = item.reply
                 try {
                     val rest = remote(item.text, mine)
                     if (rest.isNotBlank() && mine == epoch) {
@@ -259,17 +266,18 @@ class Reader(private val api: Api, private val local: Speaker, private val app: 
     }
 
     /** [marks]: what the caller counted as read for this text, given back by [pause] if it wasn't read through. */
-    fun say(text: String, marks: List<String> = emptyList()) {
+    fun say(text: String, marks: List<String> = emptyList(), reply: Boolean = true) {
         if (text.isBlank()) return
         synchronized(lock) {
             pending++
             busy = true
-            val item = Item(epoch, text, marks)
+            val item = Item(epoch, text, marks, reply)
             unspoken.add(item)
             queue.trySend(item)
         }
-        // Keeps the app in front while this is read, dimmed (see Waiting). (Once it counts as being read.)
-        if (Voice.on) Waiting.reading(app)
+        // Keeps the app in front while this is read, dimmed (see Waiting). (Once it counts as being read.) A line
+        // the app says, such as "Conversation mode on", is over in a moment and needs nothing kept in front for it.
+        if (Voice.on && reply) Waiting.reading(app)
     }
 
     /**

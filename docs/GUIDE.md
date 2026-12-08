@@ -520,7 +520,10 @@ is off, full strength when it is on.
   keeps it from going back to the watch face. Its text says which (*Waiting for the reply*, *Reading the
   reply*, *Listening for you* only while the microphone is open), and it goes as soon as that is over, or
   when you leave the app (a reply still awaited keeps it, with reply notifications on). With the screen
-  awake and nothing going on there is none. While dimmed, the dictation screen is plain: the status
+  awake and nothing going on there is none. The icon is a notification, so turning conversation mode on
+  asks to allow notifications if they are not allowed yet (Android 13 and later). It turns on either way, but
+  without notifications the watch may leave the chat when the screen dims, and it says so. If you say no, it
+  asks again the next time you turn conversation mode on, until Android stops showing the question. While dimmed, the dictation screen is plain: the status
   and the last words in grey on black, no buttons. When a pause is about to send your answer, the
   seconds left show at the top in a thin ring that runs out, and the status reads *Sending*; text waiting to be checked reads *Touch to send*. Touch the screen or turn the crown to wake it when
   you want to see more or use the buttons. Waking it while it listens also pauses sending by itself,
