@@ -29,6 +29,9 @@ object Voice {
 
     /** Something is being read aloud, or is on its way to be: asked of the reader itself, not the screen (which stops redrawing once dimmed). */
     fun busy(): Boolean = reading?.speaking == true || shared?.speaking == true
+
+    /** Claude's writing is being read aloud (not a line the app says, such as "Conversation mode on"). */
+    fun readingReply(): Boolean = reading?.readingReply == true
 }
 
 /**

@@ -12,6 +12,7 @@ What talks to what, and the speech models that run on your computer. Setup is in
 - [Permission prompts](#permission-prompts)
 - [Dictation](#dictation)
 - [Reading replies aloud](#reading-replies-aloud)
+- [The always-on notices](#the-always-on-notices)
 - [The models](#the-models)
 - [Files the speech parts keep](#files-the-speech-parts-keep)
 - [Internal names](#internal-names)
@@ -284,6 +285,69 @@ The watch's own voice needs nothing from the computer. With **Use computer voice
 asks the bridge for each paragraph (`/api/speech`); the bridge starts the Tontaube server in WSL if
 it isn't running, and passes the audio back as Opus, in pieces, while the rest is still being
 made. If the computer voice can't be reached, the watch's own voice reads.
+
+## The always-on notices
+
+Two notices stay up while they are needed, and only then. Each says what it is there for, and goes the
+moment that ends.
+
+**On the watch: conversation mode's ongoing activity** (the small status icon; `Waiting.kt`, decided in
+`Ongoing.kt`, tested in `OngoingTest` and `WaitingTest`). With the screen dimmed, the watch keeps an app
+that has an ongoing activity in front, instead of sending it back to the watch face after a while. Going
+back would stop what conversation mode is doing: leaving the chat pauses a reading, and the dictation
+screen stops recording when it is stopped. It shows only in conversation mode, and is worked out afresh
+from the app's state each time that changes:
+
+| State | Shown | Why (what breaks without it) | Says |
+| --- | --- | --- | --- |
+| The microphone is open on the dictation screen | Yes | The screen dims while you speak; sent back to the watch face, the dictation screen is stopped and recording ends mid-answer. | *Listening for you* |
+| The dictation screen is up, the microphone not open yet | Yes | As above: it opens at once, or once its permission is answered. | *Opening the microphone* |
+| The microphone has closed, the computer is writing down the last words | Yes | The finished text is sent from this screen; stopped, it would wait until you came back. | *Writing down what you said* |
+| The text is on the dictation screen, waiting for a touch to send | Yes | The text you said is only on that screen. Whether it is needed here is not yet checked on a watch. | *Your message is ready to send* |
+| The dictation stopped on an error | No | Nothing is recorded or kept: going back to the watch face loses nothing. | |
+| A reply is being read aloud (or a chat, from a message you long-pressed) | Yes | Leaving the chat pauses the reading: it would be cut off as the watch went back. | *Reading the reply* |
+| The app reads out a short line, such as *Conversation mode on* | No | It is over in a moment and is not a reply; nothing is lost if the watch goes back meanwhile. (Where the computer voice is still loading, the reader can wait minutes on it: shown, it said *Reading the reply* all that while.) | |
+| The reading paused less than 30 seconds ago (more of the reply may come) | Yes | The next part of the reply is read in the chat; it would not be if the app had gone back between parts. | *Waiting for more of the reply* |
+| A reply to what you said is awaited (or Claude is working when conversation mode is turned on) | Yes | The chat must still be in front, dimmed, when the reply comes, to read it there with the screen left dim (`DoneListener`); otherwise only a full-screen notification can bring it back, which Android 14 and later may refuse. | *Waiting for the reply* |
+| A reply is awaited and you left the app (watch face, another app) | Only if the phone will say when the reply has come (reply notifications on, through the phone) | Nothing needs the app in front then; the notice is a way back to the chat (tap the icon). Without the phone's word nothing would ever end the wait, so it is not shown. | *Waiting for the reply* |
+| Left the app, nothing awaited | No | Reading stops and the microphone closes on leaving anyway. | |
+| The screen awake, nothing of the above | No | The app is already in front. | |
+| Conversation mode off | No | Nothing is read aloud or dictated with the screen dim. | |
+| Notifications not allowed (Android 13 and later) | Never posted | Android drops it. Turning conversation mode on asks for them (below). | |
+
+What comes first when more than one holds: the dictation screen, then a reading, then the wait, then the
+pause after a reading. Leaving the app is noticed as one of its screens stops with the screen on and
+none of the others is up (going from the chat to the dictation screen and back is not leaving: the new
+screen is up before the old one stops). It is acted on at once: moments after nothing of the app shows,
+Wear OS freezes its process, and a look put off until later never happens. A chat blocked
+on a permission prompt (*Waiting for permission* in the chat and the lists) still counts as Claude working
+here, so the notice says *Waiting for the reply*; a separate line for it would go in `Ongoing.of`.
+
+The notice is a notification, so on Android 13 and later it needs the notifications permission, which the
+app otherwise asks for only when reply notifications are switched on. Turning conversation mode on (a long
+press on Reply) asks for it when it is missing (`NoticePermission.kt`, tested in `NoticePermissionTest`): the
+first time, and again on a later turning-on while Android would still show the question (after one
+refusal); not at all once Android stops showing it, and never at app start or for conversation mode left
+on from before. Conversation mode turns on whatever the answer. Granted, the notice goes up at once for
+whatever needs it; refused, the watch says *Without notifications, the watch may leave the chat when the
+screen dims.*
+
+It used to say *Listening* when the microphone was closed: the dictation screen set it whenever it came
+to the front, whatever it showed (the text to check, an error), and it stayed for half a minute after
+the screen closed. Its "reading" flag made a later *Reading the reply* stay instead of *Waiting for the
+reply* and the other way round. A wait also stayed up for good when the message or a tapped answer
+didn't go, or when conversation mode was turned off: these now end it.
+
+**On the phone: the foreground notice** (`VoiceKeepAlive.kt`, tested in `VoiceKeepAliveTest`). In the
+background Android freezes the phone app seconds after it last did something; a foreground service
+isn't frozen. It is silent and of the lowest importance, in the *Voice messages* channel.
+
+| State | Shown | Why (what breaks without it) | Says |
+| --- | --- | --- | --- |
+| A voice message is being relayed from the watch to the computer | Yes | Frozen partway, the message is cut off mid-sentence. Whether notification access alone would keep the relay going is not yet checked on a phone, so it shows with it too. | *Relaying a voice message from the watch* |
+| The watch app is in front and the phone has no notification access | Yes | The request held open to the bridge for the watch's screen (`SyncLink.kt`) freezes, and the watch's screen stops updating. | *Keeping the watch's screen up to date* |
+| The watch app is in front, notification access granted | No | The notification listener keeps the app running. | |
+| Neither | No | | |
 
 ## The models
 

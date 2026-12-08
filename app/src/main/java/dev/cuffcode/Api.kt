@@ -306,6 +306,11 @@ class Settings(context: Context) {
         get() = prefs.getBoolean("relayFallback", false)
         set(value) = prefs.edit().putBoolean("relayFallback", value).apply()
 
+    /** Turning conversation mode on has asked for notifications before (see [NoticePermission]). */
+    var noticeAsked: Boolean
+        get() = prefs.getBoolean("noticeAsked", false)
+        set(value) = prefs.edit().putBoolean("noticeAsked", value).apply()
+
     /** A notification when Claude has answered a message you sent and the chat is no longer open. */
     var notify: Boolean
         get() = prefs.getBoolean("notify", false)

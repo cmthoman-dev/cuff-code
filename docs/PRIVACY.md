@@ -99,8 +99,10 @@ unlocked. A permission notice goes away by itself after 8 hours, as the computer
 The bridge sends the watch at most the first 300 characters of a command or path, and says when it cut it.
 To wake the screen for a reply read aloud (conversation mode, screen fully off) the watch app asks to show
 full-screen notifications; Android 14 and later let you turn that off per app, and then the screen just
-stays dark. The phone app shows a silent, minimum-importance ongoing notification, "Connected to the watch",
-while it relays a dictation (it keeps Android from stopping the relay), and it restarts its link to the bridge after the phone reboots or the app is updated.
+stays dark. It asks to post notifications (Android 13 and later) when you turn on reply notifications, and
+when you turn on conversation mode, whose small status icon is a notification. The phone app shows a silent, minimum-importance ongoing notification while it relays a dictation
+("Relaying a voice message from the watch") and, without notification access, while the watch app is in
+front ("Keeping the watch's screen up to date"): it keeps Android from stopping the app meanwhile. It restarts its link to the bridge after the phone reboots or the app is updated.
 
 ## Where things are kept
 

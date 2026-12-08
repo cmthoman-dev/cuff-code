@@ -256,8 +256,8 @@ class MainActivity : ComponentActivity() {
         api.savedHome()?.let { runCatching { Rings.weekly = Parse.home(it).weekly } }
         Voice.on = settings.speak
         Voice.computer = settings.computerVoice
-        // A "Waiting for the reply" notice left by a run of the app that was ended has nothing behind it.
-        if (!Showing.awaitingVoice && !Voice.busy()) Waiting.clear(this)
+        // A notice left by a run of the app that was ended has nothing behind it.
+        Waiting.clear(this)
         if (Voice.on) Voice.speaker(this).warm()
         CuffThemes.current = CuffThemes.byId(settings.theme)
         Rings.showWeekly = settings.weeklyRing
@@ -280,6 +280,8 @@ class MainActivity : ComponentActivity() {
         Showing.resumed = true
         Showing.screenOffAt = 0
         DoneListener.clearWake(this)
+        // Back in front: the ongoing activity shows again if something is still going on (see Waiting).
+        Waiting.update(this)
         // Back from the dictation screen with the screen still dim: the pushes must not wait for a
         // redraw to be switched on again (a dimmed screen is hardly redrawn).
         if (Voice.on && ::settings.isInitialized && settings.configured) api?.let { Live.front(it, this, true) }
@@ -294,6 +296,12 @@ class MainActivity : ComponentActivity() {
         // Only the wake itself turns the screen on, not every return to the app.
         if (android.os.Build.VERSION.SDK_INT >= 27) { setTurnScreenOn(false); setShowWhenLocked(false) }
         super.onPause()
+    }
+
+    override fun onStop() {
+        super.onStop()
+        // Left the app (not the screen dimming or going off over it): the ongoing activity goes now, unless a wait still needs it.
+        Waiting.stopped(this)
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -725,6 +733,22 @@ fun rememberTextInput(label: String, onText: (String) -> Unit): () -> Unit {
         val intent = RemoteInputIntentHelper.createActionRemoteInputIntent()
         RemoteInputIntentHelper.putRemoteInputsExtra(intent, listOf(RemoteInput.Builder("text").setLabel(label).build()))
         launcher.launch(intent)
+    }
+}
+
+/**
+ * Long-press Reply: switches conversation mode ([NoticePermission.switch]), its lines read by [speaker];
+ * [stopped] ends what conversation mode was doing in the chat when it turns off.
+ */
+@Composable
+fun rememberConversationSwitch(settings: Settings, speaker: Reader, stopped: () -> Unit): () -> Unit {
+    val context = LocalContext.current
+    val line: (String) -> Unit = { speaker.say(it, reply = false) }
+    val ask = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted -> NoticePermission.answered(context, granted, line) }
+    val onStopped by rememberUpdatedState(stopped)
+    return {
+        NoticePermission.switch(context, settings, line, { onStopped() }, { ask.launch(it) },
+            { (context as? android.app.Activity)?.shouldShowRequestPermissionRationale(NoticePermission.PERMISSION) == true })
     }
 }
 
@@ -1475,6 +1499,8 @@ fun DisplayScreen(settings: Settings, api: Api, go: (Screen) -> Unit) {
                     permission = { i -> if (i == 0 && android.os.Build.VERSION.SDK_INT >= 33) android.Manifest.permission.POST_NOTIFICATIONS else null },
                 ) { i ->
                     settings.notify = i == 0
+                    // (Notifications may just have been allowed: conversation mode's notice goes up now if something needs it.)
+                    Waiting.update(context)
                     Background.launch { runCatching { api.syncPoll() } }
                     null
                 })
@@ -1859,6 +1885,7 @@ fun ProjectScreen(api: Api, project: Screen.Project, go: (Screen) -> Unit) {
             } catch (e: Exception) {
                 error = "Not sent: ${e.message ?: "can't reach the bridge"}"
                 pending = null
+                Waiting.notSent(context) // no reply is coming: no wait for one (it held for 15 minutes)
             }
             sending = false
         }
@@ -1891,6 +1918,8 @@ fun ProjectScreen(api: Api, project: Screen.Project, go: (Screen) -> Unit) {
     var readOpened by remember { mutableStateOf(project.readFrom == 0L || "${project.id}:${project.readFrom}" in readFromUsed) }
     val noticeRead = { readOpened = true; readFromUsed.add("${project.id}:${project.readFrom}") }
     val hear = rememberVoiceInput(send, fallback = message) { listening = false }
+    // Long-press Reply switches conversation mode (asking for notifications as it turns on: see NoticePermission).
+    val switchConversation = rememberConversationSwitch(settings, speaker) { voiceTurn = false; speaker.stop() }
     val listen = { auto: Boolean -> listening = true; hear(auto) }
     // What was cut off by leaving counts as unread again, so it is read from there on coming back.
     LaunchedEffect(Showing.resumed) {
@@ -2138,11 +2167,7 @@ fun ProjectScreen(api: Api, project: Screen.Project, go: (Screen) -> Unit) {
             edge.reply.value = EdgeAction(
                 label, can,
                 onClick = { voiceTurn = false; unprompted = false; speaker.stop(); if (Voice.on) listen(false) else message() },
-                onLong = {
-                    Voice.on = !Voice.on
-                    settings.speak = Voice.on
-                    if (Voice.on) speaker.say("Conversation mode on") else { voiceTurn = false; speaker.stop() }
-                },
+                onLong = switchConversation,
                 voice = if (otherAccount) null else Voice.on,
             )
         }
@@ -2732,6 +2757,7 @@ fun ChatScreen(api: Api, chat: Screen.Chat, go: (Screen) -> Unit) {
                 error = "Not sent: ${e.message ?: "can't reach the bridge"}"
                 sending = false
                 pending = null
+                Waiting.notSent(context) // no reply is coming (dimmed, the effect on `expecting` waits for a redraw)
             }
         }
     }
@@ -2740,6 +2766,8 @@ fun ChatScreen(api: Api, chat: Screen.Chat, go: (Screen) -> Unit) {
     // Conversation mode: read the finished reply, then open the input for your answer. The screen stays
     // awake only while a reply is awaited or being read.
     val hear = rememberVoiceInput(say, fallback = reply) { listening = false }
+    // Long-press Reply switches conversation mode (asking for notifications as it turns on: see NoticePermission).
+    val switchConversation = rememberConversationSwitch(settings, speaker) { voiceTurn = false; speaker.stop() }
     val listen = { auto: Boolean -> listening = true; hear(auto) }
 
     // Answering the question dialog it waits on by tapping (see AnswerQuestions): the draft lives as long as
@@ -2765,6 +2793,7 @@ fun ChatScreen(api: Api, chat: Screen.Chat, go: (Screen) -> Unit) {
                 throw e
             } catch (e: Exception) {
                 error = e.message ?: "Can't reach the bridge"
+                Waiting.notSent(context) // the answer didn't go: nothing else would end the wait begun for it
             }
             answering = false
         }
@@ -2887,7 +2916,8 @@ fun ChatScreen(api: Api, chat: Screen.Chat, go: (Screen) -> Unit) {
     // DoneListener) instead of notifying.
     val expecting = busy || waiting || sending
     DisposableEffect(Unit) { onDispose { if (Showing.awaitingVoice) Waiting.stop(context) } }
-    LaunchedEffect(expecting) {
+    // (Conversation mode too: turned on while Claude works, the reply is awaited from then on.)
+    LaunchedEffect(expecting, Voice.on) {
         if (expecting && Voice.on && !Showing.awaitingVoice) Waiting.start(context, chat.title)
         else if (!expecting && Showing.awaitingVoice) {
             // The turn is over as far as this chat can see. The phone's word that it ended (which
@@ -3127,11 +3157,7 @@ fun ChatScreen(api: Api, chat: Screen.Chat, go: (Screen) -> Unit) {
                             // In conversation mode Reply opens the microphone straight away.
                             onClick = { voiceTurn = false; unprompted = false; watching = false; follow = false; speaker.stop(); if (Voice.on) listen(false) else reply() },
                             // Long-press switches conversation mode, and says so.
-                            onLong = {
-                                Voice.on = !Voice.on
-                                settings.speak = Voice.on
-                                if (Voice.on) speaker.say("Conversation mode on") else { voiceTurn = false; speaker.stop() }
-                            },
+                            onLong = switchConversation,
                             voice = Voice.on,
                         )
                     }
