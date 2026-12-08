@@ -482,11 +482,10 @@ class GuideScreens {
             val stack = mutableStateListOf(Screen.Home, screen)
             compose.setContent { WatchApp(stack, api, settings) {} }
             until("the reply did not show") { org.robolectric.shadows.ShadowLooper.idleMainLooper(); shows(ready) }
-            val asked = Reader::class.java.getDeclaredField("unspoken").also { it.isAccessible = true }.get(reader) as List<*>
-            until("nothing was read") { org.robolectric.shadows.ShadowLooper.idleMainLooper(); asked.isNotEmpty() }
+            until("nothing was read") { org.robolectric.shadows.ShadowLooper.idleMainLooper(); reader.unread().isNotEmpty() }
             // (Long enough for the fresh copy, and for anything that would read it again.)
             repeat(60) { org.robolectric.shadows.ShadowLooper.idleMainLooper(); step() }
-            return asked.toList().map { item -> item!!.javaClass.getDeclaredField("text").also { it.isAccessible = true }.get(item) as String }
+            return reader.unread()
         } finally {
             reader.stop()
             speech.countDown()

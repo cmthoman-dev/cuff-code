@@ -280,6 +280,15 @@ asks the bridge for each paragraph (`/api/speech`); the bridge starts the Tontau
 it isn't running, and passes the audio back as Opus, in pieces, while the rest is still being
 made. If the computer voice can't be reached, the watch's own voice reads.
 
+The watch reads one message at a time (`Reader`, with its place kept in `Playlist`), so a reading can be
+paused, resumed and skipped like a media player's tracks. Pause keeps the place by sentence: the sound's
+position (the audio track's playback head for the computer voice, turned into a place in the text by the
+reading's length once the bridge has sent all of it, else by the voice's usual speed; the speech engine's own
+progress for the watch's voice) is taken back to the start of its sentence, and resuming asks for the text from
+there, a new reading like any other. The bridge needs nothing for this. Reading aloud is also a platform
+`MediaSession` (`ReadAloudSession`): a headset's or earbuds' media keys and the system's media controls reach
+it, active while a message is read or paused and for a minute after.
+
 ## The models
 
 All of them run on the bridge computer. None sends audio or text anywhere else.
