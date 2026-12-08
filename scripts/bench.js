@@ -56,7 +56,7 @@ function nodes() {
   shell('uiautomator', 'dump', '/sdcard/cuff-bench-ui.xml');
   const xml = shell('cat', '/sdcard/cuff-bench-ui.xml');
   return [...xml.matchAll(/<node [^>]*text="([^"]*)"[^>]*bounds="\[(\d+),(\d+)\]\[(\d+),(\d+)\]"/g)].filter((m) => m[1]).map((m) => ({
-    text: m[1].replace(/&amp;/g, '&').replace(/&#10;/g, ' ').replace(/&apos;/g, "'").replace(/&quot;/g, '"'),
+    text: m[1].replace(/&#10;/g, ' ').replace(/&apos;/g, "'").replace(/&quot;/g, '"').replace(/&amp;/g, '&'), // "&amp;" last, so "&amp;quot;" stays "&quot;"
     x: (Number(m[2]) + Number(m[4])) >> 1, y: (Number(m[3]) + Number(m[5])) >> 1,
   }));
 }
