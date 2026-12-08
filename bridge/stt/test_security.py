@@ -361,6 +361,18 @@ class SpeakerModelIsChecked(unittest.TestCase):
         self.assertFalse(os.path.exists(server.SPK_MODEL + ".part"))
         self.assertEqual(self.built, [])
 
+    def test_a_refused_download_is_noted_with_its_size(self):
+        saved_log = server.LOG
+        server.LOG = os.path.join(self.dir, "stt.log")
+        self.addCleanup(setattr, server, "LOG", saved_log)
+        server.SPK_SHA256 = hashlib.sha256(b"the real model").hexdigest()
+        self.download_gives(b"a changed file")
+        with self.assertRaises(RuntimeError):
+            server.speaker()
+        with open(server.LOG, encoding="utf-8") as f:
+            line = f.read()
+        self.assertIn(f"speaker model download refused: 14 bytes, checksum differs (expected {server.PINS['speaker']['size']} bytes)", line)
+
     def test_the_right_download_is_kept_and_used(self):
         server.SPK_SHA256 = hashlib.sha256(b"the real model").hexdigest()
         self.download_gives(b"the real model")
@@ -383,6 +395,86 @@ class SpeakerModelIsChecked(unittest.TestCase):
             f.write(b"the real model")
         server.SPK_SHA256 = hashlib.sha256(b"the real model").hexdigest()
         self.assertEqual(server.speaker(), "extractor")
+
+
+class VoiceSample(unittest.TestCase):
+    """Recording the sample a voiceprint is made from (the bridge's {"enroll": true})."""
+
+    def setUp(self):
+        self.saved = (server.STATE, server.VOICEPRINT, server.speaker, server.enroll, server.LOG)
+        server.STATE = STATE
+        server.VOICEPRINT = os.path.join(STATE, "voiceprint.npy")
+        server.LOG = os.path.join(STATE, "stt-sample.log")
+        remove_state("voiceprint.npy")
+        remove_state("stt-sample.log")
+        self.loaded_at = []
+        server.speaker = lambda: self.loaded_at.append(time.monotonic()) or "extractor"
+        server.enroll = lambda audio, file: (np.save(file, np.ones(4, dtype=np.float32)), 12.5)[1]
+
+    def tearDown(self):
+        server.STATE, server.VOICEPRINT, server.speaker, server.enroll, server.LOG = self.saved
+        remove_state("voiceprint.npy")
+        remove_state("stt-sample.log")
+
+    def logged(self):
+        with open(server.LOG, encoding="utf-8") as f:
+            return f.read()
+
+    def record(self, seconds_before_audio=0.0, audio=b"\1\1" * 32000):
+        """A sample as the watch sends it: the first line at once, the audio after [seconds_before_audio]."""
+        with Serving() as srv:
+            conn = socket.create_connection(("127.0.0.1", srv.port), timeout=10)
+            conn.sendall((json.dumps({"enroll": True, **sign()}) + "\n").encode())
+            time.sleep(seconds_before_audio)
+            self.audio_ended = time.monotonic()
+            conn.sendall(audio)
+            conn.shutdown(socket.SHUT_WR)
+            data = b""
+            while True:
+                got = conn.recv(65536)
+                if not got:
+                    break
+                data += got
+            conn.close()
+        return [json.loads(l) for l in data.decode().splitlines() if l.strip()]
+
+    def test_the_speaker_model_loads_while_the_sample_is_read(self):
+        # The bug: the model (a download the first time) was only fetched once the whole sample was in,
+        # so a first sample could outlast the watch's wait and never be saved.
+        replies = self.record(seconds_before_audio=0.5)
+        self.assertEqual(replies, [{"text": "saved", "seconds": 12.5}])
+        self.assertTrue(self.loaded_at, "the speaker model was never loaded")
+        self.assertLess(self.loaded_at[0], self.audio_ended)
+        self.assertTrue(os.path.exists(server.VOICEPRINT))
+        self.assertIn("voice sample saved: 2.0s in, 12.5s of it speech", self.logged())
+
+    def test_a_speaker_model_that_fails_its_check_saves_nothing_and_says_so(self):
+        def refused():
+            raise RuntimeError("the downloaded speaker model is not the expected file (checksum differs)")
+        server.speaker = refused
+        replies = self.record()
+        self.assertEqual(len(replies), 1)
+        self.assertIn("speaker model", replies[0]["error"])
+        self.assertIn("checksum differs", replies[0]["error"])
+        self.assertFalse(os.path.exists(server.VOICEPRINT))
+        self.assertIn("voice sample not saved (2.0s in): the downloaded speaker model is not the expected file", self.logged())
+
+    def test_a_download_that_cannot_be_made_names_the_speaker_model(self):
+        def offline():
+            raise OSError("timed out")
+        server.speaker = offline
+        replies = self.record()
+        self.assertEqual(replies[0]["error"], "the speaker model could not be downloaded (timed out)")
+        self.assertFalse(os.path.exists(server.VOICEPRINT))
+
+    def test_a_sample_without_enough_speech_is_still_refused_and_logged(self):
+        # The real check (server.enroll), unchanged: a sample that is not speech is never a voiceprint.
+        server.enroll = self.saved[3]
+        server.speaker = lambda: "extractor"
+        replies = self.record(audio=b"\0\0" * 16000 * 15)
+        self.assertIn("Not enough speech", replies[0]["error"])
+        self.assertFalse(os.path.exists(server.VOICEPRINT))
+        self.assertIn("voice sample not saved (15.0s in): Not enough speech", self.logged())
 
 
 class LogHoldsNoWordsByDefault(unittest.TestCase):

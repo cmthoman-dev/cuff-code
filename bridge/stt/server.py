@@ -558,7 +558,10 @@ def speaker():
                     shutil.copyfileobj(got, f)
                 # Checked before it is put in place: a file that isn't the known model is never kept.
                 if file_sha256(SPK_MODEL + ".part") != SPK_SHA256:
+                    got_size = os.path.getsize(SPK_MODEL + ".part")
                     os.remove(SPK_MODEL + ".part")
+                    # What came, in numbers, for stt.log: a changed file upstream shows as another size.
+                    log(f"speaker model download refused: {got_size} bytes, checksum differs (expected {PINS.get('speaker', {}).get('size', '?')} bytes)")
                     raise RuntimeError("the downloaded speaker model is not the expected file (checksum differs)")
                 os.replace(SPK_MODEL + ".part", SPK_MODEL)
             elif file_sha256(SPK_MODEL) != SPK_SHA256:
@@ -1128,7 +1131,20 @@ class Message(socketserver.BaseRequestHandler):
 
     def enroll(self, sock: socket.socket, data: bytearray, file: str):
         """A voice sample in, until the bridge half-closes: saves the voiceprint, answers with how
-        many seconds of speech it had, or an error."""
+        many seconds of speech it had, or an error. stt.log notes each sample: its length and whether
+        it was saved, or why not (in numbers and this program's own words, never what was said)."""
+        # The speaker model loads (the first time, a ~29 MB download) while you read, not after: done
+        # after the sample, the download alone could outlast the watch's wait for the answer.
+        loaded = {}
+
+        def load():
+            try:
+                speaker()
+            except Exception as e:  # noqa: BLE001
+                loaded["error"] = e
+
+        loader = threading.Thread(target=load, daemon=True)
+        loader.start()
         try:
             while True:
                 chunk = sock.recv(65536)
@@ -1138,10 +1154,16 @@ class Message(socketserver.BaseRequestHandler):
                 if len(data) > MAX_SAMPLE:
                     raise ValueError("That voice sample is far longer than the 15 seconds or so it needs")
             audio =np.frombuffer(bytes(data[: len(data) // 2 * 2]), dtype="<i2").astype(np.float32) / 32768
+            loader.join()
+            if "error" in loaded:
+                e = loaded["error"]
+                raise RuntimeError(str(e) if "speaker model" in str(e) else f"the speaker model could not be downloaded ({e or type(e).__name__})")
             seconds = enroll(audio, file)
             reply = {"text": "saved", "seconds": round(seconds, 1)}
+            log(f"voice sample saved: {len(data) / (RATE * 2):.1f}s in, {seconds:.1f}s of it speech")
         except Exception as e:  # noqa: BLE001
             reply = {"error": str(e) or type(e).__name__}
+            log(f"voice sample not saved ({len(data) / (RATE * 2):.1f}s in): {reply['error']}")
         try:
             sock.sendall((json.dumps(reply) + "\n").encode())
             sock.shutdown(socket.SHUT_RDWR)

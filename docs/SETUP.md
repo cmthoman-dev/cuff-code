@@ -922,8 +922,14 @@ restrictions are in [MODELS.md](MODELS.md).
 3. **Voice match**, if you want it: on the watch, **Settings → Voice match**, and read the text on
    screen aloud for about 15 seconds. The first time downloads the voice model (29 MB, from a
    [sherpa-onnx release on GitHub](https://github.com/k2-fsa/sherpa-onnx/releases/tag/speaker-recongition-models),
-   into `bridge\stt\models`; its terms are in [MODELS.md](MODELS.md#voice-match-wespeaker-cam)); it is checked against a SHA-256 kept in `server.py` and not used if it
-   differs (delete the file to download it again). Your voiceprint is kept in `%USERPROFILE%\.cuffcode\voiceprint.npy`;
+   into `bridge\stt\models`, or `%LOCALAPPDATA%\cuff-code\stt\models` for a release install; its terms are in
+   [MODELS.md](MODELS.md#voice-match-wespeaker-cam)), while you read. It is checked against a SHA-256 kept in
+   `server.py` (and `bridge\stt\models.json`, with its size) and not used if it differs (delete the file to download it
+   again). If the download fails or is not that exact file, nothing is saved and the watch says *your computer
+   couldn't get the voice model that Voice match needs*; `stt.log` notes the size that came. A file that differs is
+   never used: if the release on GitHub has changed, put a copy of the expected file (same SHA-256) in that folder
+   yourself, for example from another computer where Voice match works. Each sample is noted in `stt.log` too
+   (its length, and *saved* or why not). Your voiceprint is kept in `%USERPROFILE%\.cuffcode\voiceprint.npy`;
    to record again from scratch, long-press Voice match on the watch. With Voice match on, a missing
    voiceprint does not switch the check off: dictation is refused ("record your voice again") until
    you record one or switch Voice match off.
