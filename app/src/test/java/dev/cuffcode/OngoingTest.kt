@@ -43,7 +43,7 @@ class OngoingTest {
         assertEquals("Listening for you", State.LISTENING.text)
         assertEquals("Writing down what you said", State.WRITING.text)
         assertEquals("Your message is ready to send", State.REVIEW.text)
-        // Each says something of its own.
+        // No two say the same thing.
         assertEquals(State.entries.size, State.entries.map { it.text }.toSet().size)
     }
 

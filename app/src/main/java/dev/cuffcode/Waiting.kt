@@ -24,7 +24,7 @@ import androidx.wear.ongoing.Status
 object Waiting {
     private const val CHANNEL = "waiting"
     private const val ID = 0x57414954
-    /** While it says the reply is being read, or more of it may come: looked at again this often, as the reading ends by itself. */
+    /** While it says the reply is being read, or more of it may come: looked at again this often, as nothing reports the end of a reading. */
     private const val RECHECK_MS = 2_000L
     /**
      * After one of the app's screens pauses with the screen on: how long before it counts as leaving the
@@ -62,7 +62,7 @@ object Waiting {
         if (Showing.awaitingVoice) stop(context)
     }
 
-    /** Something has started being read aloud (its end is noticed by itself). */
+    /** Something has started being read aloud (the periodic look notices its end). */
     fun reading(context: Context) = update(context)
 
     /** The conversation-mode dictation screen is at [now] ([Ongoing.Dictation.NONE] once it is closed). */
@@ -114,7 +114,7 @@ object Waiting {
                 shown = now
                 shownTitle = title
             }
-            // A reading ends by itself, and so does the while after it: looked at again until they have.
+            // Nothing reports the end of a reading or of the while after it: looked at again until they are over.
             if (now == Ongoing.State.READING || now == Ongoing.State.MORE) main.postDelayed(this, RECHECK_MS)
         }
     }

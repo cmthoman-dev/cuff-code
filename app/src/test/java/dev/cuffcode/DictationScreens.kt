@@ -235,7 +235,7 @@ class DictationScreens {
         val screen = open(enroll = true)
         pass(2500)
         org.junit.Assert.assertFalse("the screen closed", screen.isFinishing)
-        // (The stage is held in a state of its own, `stageState`, as each change of it is told to the ongoing activity.)
+        // (The stage is held in `stageState`, as each change of it is told to the ongoing activity.)
         fun state(name: String) = (VoiceActivity::class.java.declaredFields.first { it.name == name + "\$delegate" || it.name == name + "State" }
             .apply { isAccessible = true }.get(screen) as androidx.compose.runtime.State<*>).value
         org.junit.Assert.assertEquals("FAILED", state("stage").toString())

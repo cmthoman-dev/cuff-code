@@ -305,13 +305,13 @@ from the app's state each time that changes:
 | A reply to what you said is awaited | Yes | The chat must still be in front, dimmed, when the reply comes, to read it there with the screen left dim (`DoneListener`); otherwise only a full-screen notification can bring it back, which Android 14 and later may refuse. | *Waiting for the reply* |
 | A reply is awaited and you left the app (watch face, another app) | Only if the phone will say when the reply has come (reply notifications on, through the phone) | Nothing needs the app in front then; the notice is a way back to the chat (tap the icon). Without the phone's word nothing would ever end the wait, so it is not shown. | *Waiting for the reply* |
 | Left the app, nothing awaited | No | Reading stops and the microphone closes on leaving anyway. | |
-| The screen awake, nothing of the above | No | The app is in front on its own. | |
+| The screen awake, nothing of the above | No | The app is already in front. | |
 | Conversation mode off | No | Nothing is read aloud or dictated with the screen dim. | |
 
 What comes first when more than one holds: the dictation screen, then a reading, then the wait, then the
 pause after a reading. Leaving the app counts from a second after one of its screens paused with the
 screen on (going from the chat to the dictation screen and back is not leaving). Waiting for a
-permission answer (issue #20) gets its own line in `Ongoing.of`.
+permission answer (issue #20) gets a line in `Ongoing.of`.
 
 It used to say *Listening* when the microphone was closed: the dictation screen set it whenever it came
 to the front, whatever it showed (the text to check, an error), and it stayed for half a minute after
