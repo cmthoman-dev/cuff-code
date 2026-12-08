@@ -960,8 +960,12 @@ imitate a person's voice without their authorisation. The *Flash* voice is Apach
 licence says, in more detail and with the link to its text, is in
 [MODELS.md](MODELS.md#computer-voice-tontaube): read it before you rely on this. Everything stays
 on your computer. The setup script runs as root in that distro, so what it fetches is pinned: the
-server to a commit (the release `v1.2.0`) and the uv installer to a version; both are at the top of
-`bridge/tts/setup.sh`.
+server to a commit (the release `v1.2.0`), and the uv installer to a version and the SHA-256 of its
+script (it is downloaded to a file and run only if that matches; otherwise setup stops and says so);
+both are at the top of `bridge/tts/setup.sh`. The voice models the server downloads on its first
+start come at the commits in `bridge/tts/models.json`, which the bridge passes when it starts the
+server (all but the *Flash* model, which the server fetches at a tag:
+[MODELS.md](MODELS.md#computer-voice-tontaube)).
 
 1. Create a distro named `tontaube` (pick any folder for it):
 

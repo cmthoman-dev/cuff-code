@@ -27,7 +27,8 @@ The models run on your computer and do not send your audio or text anywhere. The
 fetch them use the network to download them, and only then: the speech server loads the dictation
 models from the cache, without contacting Hugging Face, when every file of the pinned version is
 already there, and downloads only what is missing (the first start, or after a download was
-interrupted). The computer voice's server (Tontaube) manages its own downloads. More in [PRIVACY.md](PRIVACY.md#what-leaves-your-computer-and-your-phone).
+interrupted). The computer voice's server (Tontaube) downloads its models itself, at the commits
+the bridge gives it ([below](#computer-voice-tontaube)). More in [PRIVACY.md](PRIVACY.md#what-leaves-your-computer-and-your-phone).
 
 ## Speech to text: Whisper distil-small.en
 
@@ -57,7 +58,9 @@ Not used unless you ask for it: set `CUFF_STT_MODEL` to `large-v3-turbo` (or `tu
   Better than distil-small.en on hard audio, slower, and it needs more memory.
   [Model card](https://huggingface.co/mobiuslabsgmbh/faster-whisper-large-v3-turbo) (Hugging
   Face now serves it under the name `dropbox-dash/faster-whisper-large-v3-turbo`; the old name
-  forwards there); original
+  forwards there, to the same commit and files. `bridge\stt\models.json` keeps the old name, notes
+  the new one as `renamed_to`, because faster-whisper asks for the old name and an existing
+  install's cache folder is called by it); original
   [openai/whisper-large-v3-turbo](https://huggingface.co/openai/whisper-large-v3-turbo).
 - **Downloaded:** by faster-whisper, from Hugging Face, into the same cache, at the exact commit
   named in `bridge\stt\models.json`, the first time dictation starts with this model: about 1.6 GB.
@@ -69,9 +72,13 @@ Not used unless you ask for it: set `CUFF_STT_MODEL` to `large-v3-turbo` (or `tu
 
 - **What:** a small model that adds punctuation and capital letters to your words.
   [Model card](https://huggingface.co/1-800-BAD-CODE/punct_cap_seg_en), used through the
-  [punctuators](https://github.com/1-800-BAD-CODE/punctuators) package.
-- **Downloaded:** by punctuators, from Hugging Face, into the same cache, the first time the speech
-  server starts.
+  [punctuators](https://github.com/1-800-BAD-CODE/punctuators) package. Hugging Face now serves it
+  under the name `1-800-BAD-CODE/punctuation_fullstop_truecase_english`; the old name forwards
+  there, to the same commit and files. `bridge\stt\models.json` keeps the old name and notes the
+  new one as `renamed_to`: an existing install's cache folder is called by the old name, and the
+  speech server, the doctor check and `uninstall.ps1` look for that folder.
+- **Downloaded:** by the speech server, from Hugging Face, into the same cache, at the exact commit
+  named in `bridge\stt\models.json`, the first time the speech server starts.
 - **Licence:** Apache-2.0.
 - **Use restrictions:** none in the licence. The card says it was trained on news text from the WMT
   News Crawl and "may not perform well on conversational or informal data"; its training data was
@@ -132,6 +139,15 @@ Hugging Face when it first starts. The weights have their own, different licence
 | --- | --- | --- |
 | TontaubeV1.1-int4, the 4-bit version the server uses by default, and TontaubeV1.1 | [TontaubeAI/TontaubeV1.1-int4](https://huggingface.co/TontaubeAI/TontaubeV1.1-int4), [TontaubeAI/TontaubeV1.1](https://huggingface.co/TontaubeAI/TontaubeV1.1) | Tontaube Community Model License 1.0 |
 | TontaubeV1.1 Flash | [TontaubeAI/TontaubeV1.1-Flash](https://huggingface.co/TontaubeAI/TontaubeV1.1-Flash) | Apache-2.0 |
+
+**Versions.** By default the server downloads the TontaubeV1.1 weights and the verbalizer at tags
+(`v1.1.1`, `v1.1.0`), and the owner of a repository can move a tag. So the bridge starts the server
+with the repository and the exact commit of each, from `bridge/tts/models.json`: the int4 model
+for the server's `lite` backend, the one the bridge starts (the full TontaubeV1.1 is listed for the
+`vllm` backend, which setup does not install). That file says how to move to a newer version. The
+models made by others below are pinned to commits in the server's code. The *Flash* weights cannot
+be pinned this way: the server names their repository and tag (`v1.1.0`) in its code and reads no
+setting for them, so they come at whatever that tag points to when Flash is first used.
 
 The server also loads models made by others (DualCodec, W2V-BERT 2.0, VibeVoice, and the Qwen3
 models the Tontaube weights are built on) and, when switched on, an optional verbalizer and speech

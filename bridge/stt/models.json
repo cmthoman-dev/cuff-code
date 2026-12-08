@@ -1,5 +1,5 @@
 {
-  "_about": "The speech models this project downloads, each pinned to one exact version. server.py loads Hugging Face models at the commit named here (a branch can move, a commit cannot) and the doctor check (node bridge/start.js --doctor) compares each file on disk with the SHA-256 and size here. To move to a newer model: look up its commit on huggingface.co (the repository's History), download it, check the sizes and SHA-256 (the files page of a Hugging Face model shows each large file's SHA-256), and change this file. The speaker model's SHA-256 is also kept in server.py (SPK_SHA256), which refuses a file that differs; a test keeps the two equal.",
+  "_about": "The speech models this project downloads, each pinned to one exact version. server.py loads Hugging Face models at the commit named here (a branch can move, a commit cannot) and the doctor check (node bridge/start.js --doctor) compares each file on disk with the SHA-256 and size here. To move to a newer model: look up its commit on huggingface.co (the repository's History), download it, check the sizes and SHA-256 (the files page of a Hugging Face model shows each large file's SHA-256), and change this file. The speaker model's SHA-256 is also kept in server.py (SPK_SHA256), which refuses a file that differs; a test keeps the two equal. 'renamed_to' notes a repository that was renamed on Hugging Face: the old name forwards to the new one at the same commit and files, so 'repo' keeps the old name. It is the name faster-whisper uses for large-v3-turbo and the name the Hugging Face cache folder (models--<owner>--<name>) of an existing install is called by, which server.py, the doctor check and uninstall.ps1 look for; changing it would download the model again into a new folder and leave the old one behind. Move to the new name only together with those, and with a faster-whisper that uses it.",
   "speaker": {
     "file": "models/wespeaker_en_voxceleb_CAM++.onnx",
     "size": 29281636,
@@ -25,6 +25,7 @@
       "aliases": ["turbo"],
       "role": "whisper",
       "repo": "mobiuslabsgmbh/faster-whisper-large-v3-turbo",
+      "renamed_to": "dropbox-dash/faster-whisper-large-v3-turbo",
       "revision": "0a363e9161cbc7ed1431c9597a8ceaf0c4f78fcf",
       "files": [
         { "name": "config.json", "size": 2263, "sha256": "b0253ea6c0d3bea6b1e19e91a02acfd3b53f4467362efcb5a3e6b16c9b3a9b7e" },
@@ -39,6 +40,7 @@
       "aliases": [],
       "role": "punctuation",
       "repo": "1-800-BAD-CODE/punct_cap_seg_en",
+      "renamed_to": "1-800-BAD-CODE/punctuation_fullstop_truecase_english",
       "revision": "b26fd1c40e88678859048898218ea4edcc24c84a",
       "files": [
         { "name": "config.yaml", "size": 302, "sha256": "002ea72d7ef44a6d547b9ca251d6201c20bcf1e0d02e8bb2890141d92b8bfc8e" },

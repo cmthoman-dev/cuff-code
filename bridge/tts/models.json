@@ -1,0 +1,45 @@
+{
+  "_about": "The computer voice's models, each pinned to one exact version. The voice server (installed by setup.sh at the commit in 'server') downloads its models from Hugging Face itself, at tags by default, and a tag can be moved; a commit cannot. So the bridge starts it with the repository and the commit named here, for the backend it starts (bridge/tts-models.js). To move to a newer version: look up the commit the new tag points at (curl -s https://huggingface.co/api/models/<repo>/refs), check that the server at 'server' (or the new server commit in setup.sh) expects that tag (its app/model_sources.py), and change the tag and revision here. When setup.sh moves to a new server commit, change 'server' too (a test keeps the two equal) and check every entry again. The other models the server loads (DualCodec, w2v-BERT 2.0, VibeVoice) are already pinned to commits in its code (app/model_sources.py). The Flash voice cannot be pinned from outside: the server downloads it at a tag written in its code ('unpinned' below).",
+  "server": {
+    "repo": "https://github.com/craitech/tontaube",
+    "commit": "3c2f3d75d3c3583268ca12d2d73edb27d23e9bde"
+  },
+  "huggingface": [
+    {
+      "name": "TontaubeV1.1-int4",
+      "role": "speech",
+      "backend": "lite",
+      "repo": "TontaubeAI/TontaubeV1.1-int4",
+      "tag": "v1.1.1",
+      "revision": "615e0be7175890b3779c592eabac42a72289e3c1",
+      "env": { "repo": "TTS_MODEL_REPO_ID", "revision": "TTS_MODEL_REVISION" }
+    },
+    {
+      "name": "TontaubeV1.1",
+      "role": "speech",
+      "backend": "vllm",
+      "repo": "TontaubeAI/TontaubeV1.1",
+      "tag": "v1.1.1",
+      "revision": "5a969ff4b8fe43fcda6be0e2804f2148097dae02",
+      "env": { "repo": "TTS_MODEL_REPO_ID", "revision": "TTS_MODEL_REVISION" }
+    },
+    {
+      "name": "TontaubeV1-Verbalizer",
+      "role": "verbalizer",
+      "backend": "any",
+      "repo": "TontaubeAI/TontaubeV1-Verbalizer",
+      "tag": "v1.1.0",
+      "revision": "12c2b8e70ca7bfe5bf5e5301904b64455bf762d5",
+      "env": { "repo": "VERBALIZATION_MODEL_REPO_ID", "revision": "VERBALIZATION_MODEL_REVISION" }
+    }
+  ],
+  "unpinned": [
+    {
+      "name": "TontaubeV1.1-Flash",
+      "repo": "TontaubeAI/TontaubeV1.1-Flash",
+      "tag": "v1.1.0",
+      "revision_now": "7f320ee371f27742afff24ad5216e28287ea5b50",
+      "why": "The server's flash/common/stream.py names the repository and the tag in its code and reads no variable for them (only FLASH_MODEL_PATH, a local folder). It is downloaded only when Flash is picked on the watch."
+    }
+  ]
+}
