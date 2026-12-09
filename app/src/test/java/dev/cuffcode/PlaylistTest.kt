@@ -187,6 +187,79 @@ class PlaylistTest {
         assertEquals(0, Playlist.sentenceStart("", 5))
     }
 
+    // One long sentence, as a list read in one breath is: no stop until its end.
+    private val list = "The update changes four things: the trail map now works offline, tiles are cached for a week, " +
+        "sync runs at night when the watch is on its charger, the icons match the guide and the release notes are drafted " +
+        "for the people who asked about them last week."
+    private val breathless = "one two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen sixteen " +
+        "seventeen eighteen nineteen twenty twentyone twentytwo twentythree twentyfour twentyfive twentysix twentyseven " +
+        "twentyeight twentynine thirty thirtyone thirtytwo thirtythree thirtyfour thirtyfive thirtysix"
+
+    @Test fun pauseInALongSentenceResumesAtThePartItWasInNotItsStart() {
+        val p = Playlist().apply { add(list) }
+        p.pause(list.indexOf("drafted"))
+        assertEquals("the icons match the guide and the release notes", list.substring(p.from).take(47))
+        // Early in it, the sentence's own start is still near enough.
+        assertEquals(0, Playlist.resumeAt(list, list.indexOf("offline")))
+    }
+
+    @Test fun pauseInALongSentenceWithNoCommasGoesAFewWordsBack() {
+        val heard = breathless.indexOf("thirtyfour")
+        val from = Playlist.resumeAt(breathless, heard)
+        assertTrue("not from the start", from > 0)
+        assertTrue("a few words back, no more", heard - from in 1..Playlist.BACK + 12)
+        assertTrue("on a word's first letter", breathless[from - 1] == ' ' && breathless[from] != ' ')
+    }
+
+    @Test fun previousGoesBackIntoTheChatsEarlierReplies() {
+        val p = Playlist()
+        p.before(listOf(notes, icons))
+        assertFalse("they count as read: nothing is to be read for them", p.reading)
+        p.add(trail, listOf("mark:trail"))
+        assertEquals(trail, p.toRead?.text)
+        p.previous(5)
+        assertEquals("the reply before the one being read", icons, p.toRead?.text)
+        p.previous(0)
+        assertEquals(notes, p.toRead?.text)
+        p.previous(0)
+        assertEquals("nothing before the first", notes, p.toRead?.text)
+        // Read on from there: the replies after it follow, as on a media player.
+        p.done(); assertEquals(icons, p.toRead?.text)
+        p.done(); assertEquals(trail, p.toRead?.text)
+    }
+
+    @Test fun withoutEarlierRepliesPreviousOnlyStartsTheMessageAgain() {
+        val p = Playlist().apply { add(trail) }
+        p.previous(5)
+        assertEquals(trail, p.toRead?.text)
+    }
+
+    @Test fun earlierRepliesGivenAgainReplaceTheOnesBefore() {
+        val p = Playlist()
+        p.before(listOf(notes))
+        p.add(trail)
+        p.before(listOf(icons))
+        assertEquals("the message being read stays the one being read", trail, p.toRead?.text)
+        p.previous(0)
+        assertEquals(icons, p.toRead?.text)
+        // While one of them is being read they are left alone: the place would move under it.
+        p.before(listOf(notes, notes, notes))
+        assertEquals(icons, p.toRead?.text)
+        p.previous(0)
+        assertEquals("still nothing before it", icons, p.toRead?.text)
+    }
+
+    @Test fun earlierRepliesHaveNoMarksAndGoWithTheChat() {
+        val p = Playlist(history = 2)
+        p.before(listOf("One.", "Two.", "Three."))
+        p.add(trail, listOf("mark:trail"))
+        p.previous(0); p.previous(0); p.previous(0)
+        assertEquals("only the last few are kept", "Two.", p.toRead?.text)
+        assertEquals(listOf("mark:trail"), p.clear())
+        p.previous(0)
+        assertNull(p.toRead)
+    }
+
     @Test fun whereTheComputersVoiceHasGot() {
         // Before the reading's length is known: the usual speed, a second early.
         assertEquals(0, heardChars(200, 500, 0))
@@ -195,5 +268,14 @@ class PlaylistTest {
         // Once it is: a plain share of the text.
         assertEquals(100, heardChars(200, 5000, 10_000))
         assertEquals(200, heardChars(200, 12_000, 10_000))
+        // A slower voice, as the last whole reading showed it: the place before the length is known follows it.
+        assertEquals(11 * 4 - 11, heardChars(200, 4000, 0, perSecond = 11))
+    }
+
+    @Test fun theVoicesSpeedIsLearntFromAWholeReading() {
+        assertEquals(11, paceOf(330, 30_000, 14))
+        assertEquals("too short to tell", 14, paceOf(33, 3_000, 14))
+        assertEquals("never slower or faster than speech is", 6, paceOf(10, 60_000, 14))
+        assertEquals(25, paceOf(9_000, 60_000, 14))
     }
 }

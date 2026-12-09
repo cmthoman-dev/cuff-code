@@ -8,20 +8,25 @@ import android.view.KeyEvent
  * [Reader] drives it under its lock and does the reading. A message is one text the chat handed the reader
  * ([Reader.say]): a reply, or the new replies read together.
  *
- * - **Pause** keeps the place by sentence: resuming starts again at the start of the sentence the sound had got
- *   to, so a word cut off is heard whole.
+ * - **Pause** keeps the place: resuming starts again at the start of the sentence the sound had got to, so a word
+ *   cut off is heard whole; in a long sentence, at the part of it the sound was in, or a few words back ([resumeAt]).
  * - **Next** skips the rest of the message being read and goes on to the one after it (none: the reading ends).
  * - **Previous**, as on a media player: a message heard past its first few seconds ([RESTART_AFTER] characters)
  *   starts again; near its start, or when everything has been read, the message before is read again.
  * - Next and Previous play: a paused reading carries on from the message they go to.
  *
- * The last [history] messages read are kept for Previous.
+ * The last [history] messages read are kept for Previous. The chat's earlier replies, read before this reading
+ * began, can be put before them ([before]), so Previous goes back into the chat and not only over what was read
+ * since it was opened.
  */
 class Playlist(private val history: Int = 10) {
     /** [reply]: Claude's writing, not a line the app says, such as "Conversation mode on". */
     class Entry(val text: String, val marks: List<String>, val reply: Boolean = true)
 
     private val entries = ArrayList<Entry>()
+
+    /** How many of the first entries are the chat's earlier replies ([before]), not messages read here. */
+    private var earlier = 0
 
     /** The message being read or paused in; [size] once everything has been read. */
     var at = 0
@@ -49,6 +54,22 @@ class Playlist(private val history: Int = 10) {
         trim()
     }
 
+    /**
+     * The chat's replies from before this reading, oldest first (the last [history] are kept): Previous goes back
+     * into them. They count as read. Given again, they replace the ones given before; not while one of them is
+     * being read or paused in (the place would move under it).
+     */
+    fun before(texts: List<String>) {
+        if (at < earlier) return
+        repeat(earlier) { entries.removeAt(0) }
+        at -= earlier
+        val keep = texts.filter { it.isNotBlank() }.takeLast(history)
+        entries.addAll(0, keep.map { Entry(it, emptyList()) })
+        earlier = keep.size
+        at += earlier
+        trim()
+    }
+
     /** The message being read got to its end. */
     fun done() {
         if (!reading) return
@@ -57,10 +78,10 @@ class Playlist(private val history: Int = 10) {
         trim()
     }
 
-    /** Pauses, the sound having got to [heard] (a character of the current message): resuming starts at that sentence. */
+    /** Pauses, the sound having got to [heard] (a character of the current message): resuming starts there ([resumeAt]). */
     fun pause(heard: Int) {
         val now = current ?: return
-        from = sentenceStart(now.text, maxOf(heard, from))
+        from = maxOf(from, resumeAt(now.text, maxOf(heard, from)))
         paused = true
     }
 
@@ -99,6 +120,7 @@ class Playlist(private val history: Int = 10) {
         if (reading) {
             while (entries.size > at + 1) entries.removeAt(entries.lastIndex)
             at = entries.size
+            earlier = minOf(earlier, entries.size)
         }
         from = 0
         paused = false
@@ -110,6 +132,7 @@ class Playlist(private val history: Int = 10) {
     fun clear(): List<String> {
         val left = entries.drop(at).flatMap { it.marks }
         entries.clear()
+        earlier = 0
         at = 0
         from = 0
         paused = false
@@ -123,7 +146,7 @@ class Playlist(private val history: Int = 10) {
     fun unread(): List<String> = entries.drop(at).map { it.text }
 
     private fun trim() {
-        while (at > history) { entries.removeAt(0); at-- }
+        while (at > history) { entries.removeAt(0); at--; if (earlier > 0) earlier-- }
     }
 
     companion object {
@@ -143,8 +166,38 @@ class Playlist(private val history: Int = 10) {
             return i
         }
 
+        /** A sentence longer than this (about ten seconds of speech) is not started again from its start. */
+        const val LONG_SENTENCE = 160
+
+        /** In a long sentence with nowhere better to start, this far back from where the sound was (about two seconds). */
+        const val BACK = 30
+
+        /**
+         * Where reading starts again after a pause with the sound at character [heard] of [text]: the start of that
+         * sentence ([sentenceStart]). A long sentence (a list read in one breath, say) is not heard again from its
+         * start: then the part of it the sound was in (after the last comma, semicolon or colon), or, with none near,
+         * a word about [BACK] characters back, so a few words are heard twice rather than a long stretch.
+         */
+        fun resumeAt(text: String, heard: Int): Int {
+            val upTo = heard.coerceIn(0, maxOf(0, text.trimEnd().length - 1))
+            val sentence = sentenceStart(text, heard)
+            if (upTo - sentence <= LONG_SENTENCE) return sentence
+            var i = upTo
+            while (i > sentence && !endsPart(text, i)) i--
+            if (i > sentence && upTo - i <= LONG_SENTENCE) {
+                while (i < upTo && text[i].isWhitespace()) i++
+                return i
+            }
+            i = maxOf(sentence, upTo - BACK)
+            while (i > sentence && !text[i - 1].isWhitespace()) i--
+            return i
+        }
+
+        /** A part of a sentence ends just before [i]: a comma, semicolon or colon with a space after it. */
+        fun endsPart(text: String, i: Int): Boolean = i < text.length && text[i - 1] in ",;:" && text[i].isWhitespace()
+
         /** A sentence ends just before [i]: a line break, or '.', '!' or '?' with a space (or the end) after it. */
-        private fun endsSentence(text: String, i: Int): Boolean {
+        fun endsSentence(text: String, i: Int): Boolean {
             val c = text[i - 1]
             return c == '\n' || (c in ".!?" && (i >= text.length || text[i].isWhitespace()))
         }

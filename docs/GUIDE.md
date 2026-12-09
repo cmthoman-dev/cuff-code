@@ -576,9 +576,12 @@ is off, full strength when it is on.
 
   1. **Playback controls**, left to right, under the status (*Reading* or *Paused*):
      - **Previous message**: starts the message being read again; near its start (its first three seconds
-       or so), or once the reading has ended, it goes back to the message before and reads that.
+       or so), or once the reading has ended, it goes back to the message before and reads that, and on
+       from there. The message before is the reply before it in the chat, also one you heard before you
+       opened the chat or before your last answer (up to ten back).
      - **Pause** and **Resume** (the middle button, in the accent colour; second picture): resuming carries
-       on mid-message, from the start of the sentence it paused in, so no word is lost. While paused the
+       on mid-message, from the start of the sentence it paused in, so no word is lost; in a long sentence
+       (a list read in one breath, say) from the part of it it had got to, not from its start. While paused the
        dimmed status reads *Paused*, and the microphone doesn't open. A pause left for ten minutes ends the
        reading.
      - **Next message**: skips the rest of the message being read (one you have already read on screen,

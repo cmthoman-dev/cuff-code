@@ -128,7 +128,9 @@ class Speaker(context: Context) {
 
     /**
      * Reads [text] after whatever is already being read. [onProgress] is told, as the engine goes, the character
-     * of [text] it has got to (each piece's start, and each word where the engine says so).
+     * of [text] it has got to (each piece's start, and each word where the engine says so). With it, the text goes
+     * to the engine a sentence at a time ([spokenPieces]): not every engine says which word it is at, and a pause
+     * must still know the sentence.
      */
     fun say(text: String, onProgress: ((Int) -> Unit)? = null) {
         if (text.isBlank()) return
@@ -140,7 +142,9 @@ class Speaker(context: Context) {
         }
         // The engine takes only so much at once: a longer text goes in pieces, cut at sentence ends.
         var offset = 0
-        for (piece in pieces(text, TextToSpeech.getMaxSpeechInputLength() - 1)) {
+        val max = TextToSpeech.getMaxSpeechInputLength() - 1
+        for (piece in if (onProgress == null) pieces(text, max) else spokenPieces(text, max)) {
+            if (piece.isBlank()) { offset += piece.length; continue }
             left++
             val id = if (onProgress == null) "reply" else "reply:${++said}:$offset".also { progress[it] = onProgress }
             offset += piece.length
@@ -152,21 +156,6 @@ class Speaker(context: Context) {
     private fun reached(id: String?, start: Int) {
         val tell = progress[id ?: return] ?: return
         tell(id.substringAfterLast(':').toIntOrNull()?.plus(start) ?: return)
-    }
-
-    private fun pieces(text: String, max: Int): List<String> {
-        if (text.length <= max) return listOf(text)
-        val out = ArrayList<String>()
-        var rest = text
-        while (rest.length > max) {
-            var cut = rest.lastIndexOfAny(charArrayOf('.', '!', '?', '\n'), max - 1) + 1
-            if (cut < max / 2) cut = rest.lastIndexOf(' ', max - 1) + 1
-            if (cut <= 0) cut = max
-            out.add(rest.substring(0, cut))
-            rest = rest.substring(cut)
-        }
-        if (rest.isNotBlank()) out.add(rest)
-        return out
     }
 
     private fun finished() {
@@ -185,12 +174,62 @@ class Speaker(context: Context) {
     }
 }
 
+/** [text] in pieces of at most [max] characters, cut at sentence ends where it can be: what the engine takes at once. */
+fun pieces(text: String, max: Int): List<String> {
+    if (text.length <= max) return listOf(text)
+    val out = ArrayList<String>()
+    var rest = text
+    while (rest.length > max) {
+        var cut = rest.lastIndexOfAny(charArrayOf('.', '!', '?', '\n'), max - 1) + 1
+        if (cut < max / 2) cut = rest.lastIndexOf(' ', max - 1) + 1
+        if (cut <= 0) cut = max
+        out.add(rest.substring(0, cut))
+        rest = rest.substring(cut)
+    }
+    if (rest.isNotBlank()) out.add(rest)
+    return out
+}
+
+/**
+ * [text] as the watch's voice is given it when its place matters (a reading that can be paused): a sentence to a
+ * piece, each starting on the sentence's first letter, so that the start of a piece, which every engine reports,
+ * is a place to resume from. A sentence longer than [Playlist.LONG_SENTENCE] is cut again after its commas,
+ * semicolons and colons, and nothing is longer than [max]. The pieces put together are [text], to the character.
+ */
+fun spokenPieces(text: String, max: Int): List<String> {
+    val out = ArrayList<String>()
+    var start = 0
+    var part = -1 // where the sentence could be cut, if it turns out long
+    fun cut(at: Int) { out.addAll(pieces(text.substring(start, at), max)); start = at; part = -1 }
+    for (i in 1 until text.length) {
+        // (A piece starts on a letter: the space after a stop stays with the piece before.)
+        if (!text[i].isWhitespace() && text[i - 1].isWhitespace()) {
+            var stop = i
+            while (stop > start && text[stop - 1].isWhitespace()) stop--
+            if (stop > start && Playlist.endsSentence(text, stop)) cut(i)
+            else if (stop > start && Playlist.endsPart(text, stop)) part = i
+        }
+        if (i - start >= Playlist.LONG_SENTENCE && part > start) cut(part)
+    }
+    if (start < text.length) out.addAll(pieces(text.substring(start), max))
+    return out
+}
+
 /** A message as the paragraphs conversation mode reads and remembers; a code block counts as one. */
 fun paragraphs(markdown: String): List<String> = markdown
     .replace(CODE_BLOCK, "\n\nCode block.\n\n")
     .split(BLANK_LINE)
     .map { it.trim() }
     .filter { it.isNotEmpty() }
+
+/**
+ * The replies heard to their end, oldest first, as they are read aloud: what Previous goes back into when a
+ * reading starts (see [Reader.before]). [replies]: Claude's messages in the chat; [read]: the paragraphs heard.
+ * A reply cut off, or not read yet, is left out: it is still to be read.
+ */
+fun heardReplies(replies: List<String>, read: Set<String>): List<String> =
+    replies.filter { reply -> paragraphs(reply).let { it.isNotEmpty() && read.containsAll(it) } }
+        .takeLast(10).map { speakable(it) }.filter { it.isNotBlank() }
 
 /**
  * Whether a reply invites an answer: its last sentence ends in a question mark (closing quotes,

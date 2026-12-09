@@ -1940,9 +1940,10 @@ fun ProjectScreen(api: Api, project: Screen.Project, go: (Screen) -> Unit) {
     // follow the state itself (snapshotFlow) rather than waiting for a redraw to restart an effect.
     LaunchedEffect(Unit) {
         var rebase = false // back from away: what arrived meanwhile is not read as a reply out of turn
+        var away = false // leaving stopped the reading and forgot its messages
         snapshotFlow { load.latest() to Showing.resumed }.collect {
             val now = load.latest()
-            if (!Showing.resumed) rebase = true
+            if (!Showing.resumed) { rebase = true; away = true }
             // First load: what you heard here before counts as read, and in conversation mode the rest is read
             // now, then the microphone opens. A chat never opened in conversation mode starts fresh.
             if (!primed && now != null) {
@@ -1960,6 +1961,12 @@ fun ProjectScreen(api: Api, project: Screen.Project, go: (Screen) -> Unit) {
                         spoke = false
                     }
                 }
+                // Previous can go back into the replies heard before (see Reader.before).
+                speaker.before(heardReplies(projectChat(now).filter { it.kind == FeedEntry.Kind.REPLY }.map { it.text }, read))
+            } else if (primed && away && Showing.resumed) {
+                // Back in front: the same, before anything is read.
+                away = false
+                speaker.before(heardReplies(projectChat(now).filter { it.kind == FeedEntry.Kind.REPLY }.map { it.text }, read))
             }
             // A reply out of turn (none of yours is on): in conversation mode it is read, then the microphone opens
             // if it asks you something. Not read: what came in while away, or while you dictate. (The reply a
@@ -2122,9 +2129,11 @@ fun ProjectScreen(api: Api, project: Screen.Project, go: (Screen) -> Unit) {
                 // (While a reply is read in conversation mode, the long press opens the playback overlay instead.)
                 val hold: (() -> Unit)? = if (entry.kind == FeedEntry.Kind.SENT || entry.text.isBlank()) null else readingFirst {
                     voiceTurn = false; unprompted = false
-                    speaker.stop()
+                    speaker.pause()
                     speaker.warm()
                     val from = chat.indexOf(entry).coerceAtLeast(0)
+                    // (Previous goes back from here into what comes before it in the chat.)
+                    speaker.before(chat.take(from).filter { it.kind == FeedEntry.Kind.REPLY || it.kind == FeedEntry.Kind.PUSH }.takeLast(10).map { speakable(it.text) })
                     for (later in chat.drop(from)) {
                         if (later === entry || later.kind == FeedEntry.Kind.REPLY || later.kind == FeedEntry.Kind.PUSH) speaker.say(speakable(later.text))
                     }
@@ -2618,6 +2627,9 @@ fun ChatScreen(api: Api, chat: Screen.Chat, go: (Screen) -> Unit) {
                             opened = false
                         }
                     }
+                    // Previous can go back into the replies heard before (see Reader.before). (Not the reply a
+                    // notification opened this for: that one is read now.)
+                    speaker.before(heardReplies(thread.messages.filter { !it.fromUser && (readOpened || it.time <= chat.readFrom) }.map { it.text }, read))
                 }
                 // Opened from a reply notification: conversation mode reads that reply.
                 if (!readOpened) {
@@ -2862,8 +2874,10 @@ fun ChatScreen(api: Api, chat: Screen.Chat, go: (Screen) -> Unit) {
             read.removeAll(speaker.pause().toSet())
             if (primed) session?.let { Heard.save(context, it, read) }
             unprompted = false // away: nothing is read and the microphone stays shut
-        } else if ((Voice.on && voiceTurn || follow) && !listening) {
-            for (m in answerOf(messages)) {
+        } else {
+            // Leaving stopped the reading and forgot its messages: Previous goes back into what was heard, as on opening.
+            if (primed) speaker.before(heardReplies(messages.filter { !it.fromUser }.map { it.text }, read))
+            if ((Voice.on && voiceTurn || follow) && !listening) for (m in answerOf(messages)) {
                 if (m.fromUser || m.text.isBlank()) continue
                 val fresh = paragraphs(m.text).filter { read.add(it) }
                 if (fresh.isEmpty()) continue
@@ -3070,8 +3084,10 @@ fun ChatScreen(api: Api, chat: Screen.Chat, go: (Screen) -> Unit) {
                                     // (While a reply is read in conversation mode, the long press opens the playback overlay instead.)
                                     if (ReadingOverlay.longPress()) return@detectTapGestures
                                     voiceTurn = false; unprompted = false; watching = false
-                                    speaker.stop()
+                                    speaker.pause()
                                     speaker.warm()
+                                    // (Previous goes back from here into the replies before it in the chat.)
+                                    speaker.before(shown.take(n).filter { !it.fromUser && it.text.isNotBlank() }.takeLast(10).map { speakable(it.text) })
                                     // From here on, including what Claude adds while it works (it comes in as new messages).
                                     read.clear()
                                     for (earlier in shown.take(n)) if (!earlier.fromUser) read.addAll(paragraphs(earlier.text))

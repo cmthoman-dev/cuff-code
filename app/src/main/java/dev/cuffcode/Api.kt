@@ -48,7 +48,8 @@ class VoiceInfo(
     val state: String = "",
 )
 
-class SpeechPart(val chunks: List<String>, val next: Int, val done: Boolean, val error: String = "")
+/** [frames]: how long the whole reading is, in 20 ms frames, once the bridge knows (0 until then, and from an older bridge). */
+class SpeechPart(val chunks: List<String>, val next: Int, val done: Boolean, val error: String = "", val frames: Int = 0)
 
 /**
  * [image] is what to ask the bridge for when the item is a picture, empty otherwise; [v] is its version
@@ -826,7 +827,7 @@ class Api(private val settings: Settings, private val context: Context) {
     suspend fun speechRead(id: String, from: Int): SpeechPart {
         val o = request("/api/speech?id=${Paths.enc(id)}&from=$from", null)
         val a = o.optJSONArray("chunks")
-        return SpeechPart(if (a == null) emptyList() else List(a.length()) { a.getString(it) }, o.optInt("next", from), o.optBoolean("done"), o.optString("error"))
+        return SpeechPart(if (a == null) emptyList() else List(a.length()) { a.getString(it) }, o.optInt("next", from), o.optBoolean("done"), o.optString("error"), o.optInt("frames", 0))
     }
 
     suspend fun model(project: String, session: String): ModelInfo =

@@ -32,6 +32,7 @@ const { askNote, coordinatorNote, foundAt } = require('./questions.js');
 const { createSetupGuard } = require('./setup-guard.js');
 const { withTelemetryOff } = require('./speech-env.js');
 const ttsUser = require('./tts-user.js');
+const { opusPieces, pieceFrames } = require('./opus-pieces.js');
 const ttsModels = require('./tts-models.js');
 const { trustLike: trustLikeIn } = require('./trust.js');
 const { shellPath } = require('./shell-path.js');
@@ -848,38 +849,7 @@ async function voiceSet(id, style, engine) {
   return voiceInfo();
 }
 
-// One piece from the server (a little-endian uint16 frame count, then each 20 ms frame as a uint16
-// length and its bytes) cut into pieces of at most ~24 KB, in the same layout: the server sends
-// many seconds at once, and the phone's link to the watch carries small messages.
-function opusPieces(b64) {
-  const buf = Buffer.from(b64, 'base64');
-  if (buf.length < 2) return [];
-  const count = buf.readUInt16LE(0);
-  const out = [];
-  let frames = [];
-  let size = 0;
-  const flush = () => {
-    if (!frames.length) return;
-    const head = Buffer.alloc(2);
-    head.writeUInt16LE(frames.length, 0);
-    out.push(Buffer.concat([head, ...frames]).toString('base64'));
-    frames = [];
-    size = 0;
-  };
-  let at = 2;
-  for (let i = 0; i < count && at + 2 <= buf.length; i++) {
-    const len = buf.readUInt16LE(at);
-    if (at + 2 + len > buf.length) break;
-    frames.push(buf.subarray(at, at + 2 + len));
-    size += 2 + len;
-    at += 2 + len;
-    if (size >= 24_000) flush();
-  }
-  flush();
-  return out;
-}
-
-const speeches = new Map(); // id -> { chunks: [base64 Opus pieces], done, error, wake: [], at }
+const speeches = new Map(); // id -> { chunks: [base64 Opus pieces], frames (20 ms each, so far), done, error, wake: [], at }
 
 // Starts reading [text] aloud: the pieces collect in a job the watch then reads from.
 async function speechStart(text) {
@@ -916,7 +886,7 @@ async function speechStart(text) {
     throw httpError(502, 'The voice server refused' + (res ? ' (' + res.statusCode + ')' : ''));
   }
   const id = crypto.randomBytes(8).toString('hex');
-  const job = { chunks: [], done: false, error: '', wake: [], at: Date.now(), res };
+  const job = { chunks: [], frames: 0, done: false, error: '', wake: [], at: Date.now(), res };
   speeches.set(id, job);
   const wake = () => { for (const w of job.wake.splice(0)) w(); };
   let buf = '';
@@ -932,7 +902,7 @@ async function speechStart(text) {
         if (!line.startsWith('data:')) continue;
         try {
           const e = JSON.parse(line.slice(5));
-          if (e.audio_b64) job.chunks.push(...opusPieces(e.audio_b64));
+          if (e.audio_b64) for (const piece of opusPieces(e.audio_b64)) { job.chunks.push(piece); job.frames += pieceFrames(piece); }
           if (e.done) job.done = true;
           if (e.error || e.detail) job.error = String(e.error || e.detail).slice(0, 200);
         } catch {}
@@ -968,7 +938,10 @@ async function speechRead(id, from) {
   let size = 0;
   for (let i = from; i < job.chunks.length && (!chunks.length || size + job.chunks[i].length <= 70_000); i++) { chunks.push(job.chunks[i]); size += job.chunks[i].length; }
   const next = from + chunks.length;
-  return { chunks, next, done: job.done && next >= job.chunks.length, error: job.error };
+  // [frames]: how long the whole reading is (20 ms each), as soon as the voice has made all of it, which is
+  // usually well before the watch has fetched it all: the watch then knows where in the text the sound is
+  // (to pause and resume in place). 0 until then, and for a reading that was cut off.
+  return { chunks, next, done: job.done && next >= job.chunks.length, error: job.error, frames: job.done && !job.error ? job.frames : 0 };
 }
 
 // --- Pictures ---

@@ -287,11 +287,16 @@ it isn't running, and passes the audio back as Opus, in pieces, while the rest i
 made. If the computer voice can't be reached, the watch's own voice reads.
 
 The watch reads one message at a time (`Reader`, with its place kept in `Playlist`), so a reading can be
-paused, resumed and skipped like a media player's tracks. Pause keeps the place by sentence: the sound's
+paused, resumed and skipped like a media player's tracks. Pause keeps the place: the sound's
 position (the audio track's playback head for the computer voice, turned into a place in the text by the
-reading's length once the bridge has sent all of it, else by the voice's usual speed; the speech engine's
-progress for the watch's voice) is taken back to the start of its sentence, and resuming asks for the text from
-there, a new reading like any other. The bridge needs nothing for this. Reading aloud is also a platform
+reading's length, which the bridge sends as `frames` as soon as its voice has made all of it, else by the
+voice's usual speed; for the watch's voice, the start of the piece the engine is on, the text going to it a
+sentence at a time, since not every engine says which word it is at) is taken back to the start of its
+sentence, or in a long sentence to the part of it the sound was in, and resuming asks for the text from
+there, a new reading like any other. Previous goes back over the messages read and, before them, the chat's
+earlier replies: the chat hands the reader those it has heard to their end when it opens, when the app
+comes back in front (leaving it forgets the messages read) and when a reading is started from a message.
+Reading aloud is also a platform
 `MediaSession` (`ReadAloudSession`): a headset's or earbuds' media keys and the system's media controls reach
 it, active while a message is read or paused and for a minute after. It posts no notification of its own,
 so it never competes with the ongoing notice below; the watch's media controls show it by themselves.
