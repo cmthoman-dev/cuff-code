@@ -742,8 +742,9 @@ function Find-Node {
         if ($c -and (Test-Path -LiteralPath $c -PathType Leaf)) {
             $v = (Invoke-Program -FilePath $c -Arguments @('--version')) -join ''
             if ($v -match '^v(\d+)\.') {
-                $full = (Resolve-Path -LiteralPath $c).Path
-                $same = $onPath -and ($onPath.Source -ieq $full)
+                # Long names on both sides: one may be given in its short form (C:\PROGRA~1\nodejs\node.exe).
+                $full = [IO.Path]::GetFullPath((Resolve-Path -LiteralPath $c).Path)
+                $same = $onPath -and ([IO.Path]::GetFullPath($onPath.Source) -ieq $full)
                 return [pscustomobject]@{ Path = $full; Version = $v; Major = [int]$Matches[1]; OnPath = [bool]$same }
             }
         }

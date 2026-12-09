@@ -28,7 +28,8 @@ function Test-Case([string]$Name, [scriptblock]$Body) {
 function Assert-That($Condition, [string]$Message = 'assertion failed') { if (-not $Condition) { throw $Message } }
 function Assert-Equal($Actual, $Expected, [string]$Message = '') { if ($Actual -ne $Expected) { throw ("expected '$Expected' but got '$Actual' " + $Message) } }
 
-$tmp = Join-Path $env:TEMP ('cw-test-' + [guid]::NewGuid().ToString('N').Substring(0, 8))
+# The long name: TEMP may be given in its short form (C:\Users\RUNNER~1\...), and the scripts give paths in the long one.
+$tmp = [IO.Path]::GetFullPath((Join-Path $env:TEMP ('cw-test-' + [guid]::NewGuid().ToString('N').Substring(0, 8))))
 New-Item -ItemType Directory -Path $tmp | Out-Null
 $node = Find-Node -Hint $NodePath
 if (-not $node) { throw 'Node.js not found: pass -NodePath' }
@@ -239,6 +240,18 @@ Test-Case 'a junction inside is removed as a link: what it points to survives' {
     Assert-That ((Get-Content (Join-Path $victim 'chat.jsonl')) -eq 'precious') 'the junction target was deleted through'
     Assert-That (($said -join ' ') -match 'removed the link') 'no word about the link'
 }
+Test-Case 'a folder given by its short name (8.3, as TEMP often is) is the same folder as by its long one' {
+    $long = Join-Path $tmp 'A Long Folder Name'; New-Item -ItemType Directory (Join-Path $long 'versions\2.1.0') -Force | Out-Null
+    Set-Content (Join-Path $long 'start.ps1') '# launcher'
+    $short = ((cmd.exe /c ('for %I in ("' + $long + '") do @echo %~sI')) -join '').Trim()
+    if ($short -ieq $long) { Write-Host '       (this drive makes no short names: only the long one is tried)' }
+    Assert-That (Test-SafeDeletePath -Path $short -Expected $long).Ok ('short and long refused as different: ' + $short)
+    Assert-That (Test-SafeDeletePath -Path $long -Expected $short).Ok ('long and short refused as different: ' + $short)
+    Assert-Equal (Get-StartScript -Root (Join-Path $short 'versions\2.1.0')) (Join-Path $long 'start.ps1')
+    $saved = $env:CUFF_STT_HOME; $env:CUFF_STT_HOME = ''
+    try { Assert-Equal (Get-SpeechHome -Root (Join-Path $short 'versions\2.1.0')) (Join-Path $long 'stt') } finally { $env:CUFF_STT_HOME = $saved }
+    Assert-That (-not (Test-SafeDeletePath -Path $short -Expected (Join-Path $tmp 'another')).Ok) 'another folder accepted'
+}
 Test-Case 'Remove-OwnedFolder throws instead of deleting a folder that is not the expected one' {
     $x = Join-Path $tmp 'x'; $y = Join-Path $tmp 'y'; New-Item -ItemType Directory $x, $y | Out-Null
     $threw = $false
@@ -262,7 +275,8 @@ Test-Case 'a folder emptied of every file but held open by another program is le
         $r = Remove-OwnedFolder -Path $held -Expected $held
         Assert-That $r.EmptyLeft 'not marked as left behind'
         Assert-Equal @([IO.Directory]::GetFiles($held, '*', [IO.SearchOption]::AllDirectories)).Count 0 'files are left'
-        Assert-That ($r.Note.Contains($held) -and $r.Note.Contains('another program') -and $r.Note.Contains('safe to delete')) $r.Note
+        Assert-That ($r.Note.Contains($held)) ('the note does not name the folder ' + $held + ': ' + $r.Note)
+        Assert-That ($r.Note.Contains('another program') -and $r.Note.Contains('safe to delete')) ('the note does not say why, or that it is safe to delete: ' + $r.Note)
     } finally { Stop-Process -Id $holder.Id -Force -ErrorAction SilentlyContinue; $holder.WaitForExit() }
     Assert-That (-not (Remove-OwnedFolder -Path $held -Expected $held).EmptyLeft) 'still left once the program has ended'
     Assert-That (-not (Test-Path $held)) 'not removed once the program has ended'

@@ -91,7 +91,9 @@ if (-not $PSCommandPath) {
 if ($PSVersionTable.PSVersion.Major -ge 6 -and -not $IsWindows) {
     throw 'install.ps1 is for Windows. On macOS or Linux use ./install.sh.'
 }
-$root = $PSScriptRoot
+# The long name, as other programs report it (the speech server's command line): the script may have been started
+# through a short one (C:\PROGRA~1\...).
+$root = [IO.Path]::GetFullPath($PSScriptRoot).TrimEnd('\')
 if (-not (Test-Path -LiteralPath (Join-Path $root 'bridge\bridge.js'))) {
     throw ('bridge\bridge.js is not next to install.ps1 (' + $root + '). Run it from an installed release or the repository folder.')
 }
