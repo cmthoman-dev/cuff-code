@@ -487,20 +487,40 @@ function Test-SafeDeletePath {
 }
 
 # Deletes the folder [Path] after Test-SafeDeletePath said yes. Links inside are removed as links (what they
-# point to is never touched), then the rest. Returns what was removed as text lines.
+# point to is never touched), then the rest. Returns { Path; Said; EmptyLeft; Note }: Said, the links removed, as text lines;
+# EmptyLeft, $true when every file in it was deleted but the (now empty) folder itself could not be removed because
+# another program has it open, and Note says so in plain words. Throws when a file is left in it.
 function Remove-OwnedFolder {
     param([Parameter(Mandatory)][string]$Path, [Parameter(Mandatory)][string]$Expected, [string]$MustContain = '')
     $check = Test-SafeDeletePath -Path $Path -Expected $Expected -MustContain $MustContain
     if (-not $check.Ok) { throw ('Refusing to delete: ' + $check.Reason) }
-    if (-not (Test-Path -LiteralPath $Path)) { return @() }
-    $full = [IO.Path]::GetFullPath($Path).TrimEnd('\')
     $said = New-Object System.Collections.ArrayList
+    if (-not (Test-Path -LiteralPath $Path)) { return [pscustomobject]@{ Path = $Path; Said = @(); EmptyLeft = $false; Note = '' } }
+    $full = [IO.Path]::GetFullPath($Path).TrimEnd('\')
     foreach ($l in (Find-Links -Path $full)) {
         if ([IO.Directory]::Exists($l)) { [IO.Directory]::Delete($l) } else { [IO.File]::Delete($l) }
         [void]$said.Add('removed the link ' + $l + ' (what it points to was not touched)')
     }
-    Remove-Item -LiteralPath $full -Recurse -Force -Confirm:$false
-    return $said.ToArray()
+    try {
+        Remove-Item -LiteralPath $full -Recurse -Force -Confirm:$false -ErrorAction Stop
+    } catch {
+        $why = $_.Exception.Message
+        # Something may hold the folder only for a moment (a program that just ended, a virus scan): try a few times.
+        for ($i = 0; $i -lt 5 -and [IO.Directory]::Exists($full); $i++) {
+            if (@([IO.Directory]::GetFiles($full, '*', [IO.SearchOption]::AllDirectories)).Count -gt 0) { break }
+            Start-Sleep -Milliseconds 400
+            try { Remove-Item -LiteralPath $full -Recurse -Force -Confirm:$false -ErrorAction Stop } catch { $why = $_.Exception.Message }
+        }
+        if ([IO.Directory]::Exists($full)) {
+            $files = @([IO.Directory]::GetFiles($full, '*', [IO.SearchOption]::AllDirectories))
+            if ($files.Count -gt 0) {
+                throw ('Not everything in ' + $full + ' could be deleted: ' + $files.Count + ' file(s) are left in it (' + $why + '). Close what uses them and run this again.')
+            }
+            $note = ('Every file in it was deleted, but the empty folder ' + $full + ' is left: another program still has it open, so Windows does not let it be removed (' + $why + '). Nothing is in it any more; it is safe to delete it later, once that program has ended (after a restart at the latest).')
+            return [pscustomobject]@{ Path = $full; Said = $said.ToArray(); EmptyLeft = $true; Note = $note }
+        }
+    }
+    return [pscustomobject]@{ Path = $full; Said = $said.ToArray(); EmptyLeft = $false; Note = '' }
 }
 
 # ---- Python packages ---------------------------------------------------------------------------------------
@@ -586,6 +606,45 @@ function Get-WslDistros {
 }
 
 function Test-DistroName { param([string]$Name) return ($Name -match '^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$') }
+
+# One argument as a Windows command line gives it to a program (quoted when it has a space or a quote in it).
+function ConvertTo-ProcessArgument {
+    param([string]$Value)
+    if ($Value -and $Value -notmatch '[\s"]') { return $Value }
+    $quoted = [regex]::Replace($Value, '(\\*)"', { param($m) $m.Groups[1].Value + $m.Groups[1].Value + '\"' })
+    $quoted = [regex]::Replace($quoted, '(\\+)$', { param($m) $m.Groups[1].Value + $m.Groups[1].Value })
+    return '"' + $quoted + '"'
+}
+
+# Runs [FilePath] with [Arguments] and gives it [Text] on its standard input, exactly: line ends LF only, UTF-8 without a
+# byte-order mark, and nothing after the text's last character. (A string piped to a program in PowerShell gets a CR LF
+# added at the end, which "bash -s" reads as one more command, "\r", that fails; and on a UTF-8 console Windows
+# PowerShell puts a byte-order mark in front.) What the program prints goes where this script's output goes.
+# Returns the program's exit code.
+function Invoke-WithInput {
+    param([Parameter(Mandatory)][string]$FilePath, [string[]]$Arguments = @(), [Parameter(Mandatory)][AllowEmptyString()][string]$Text)
+    $bytes = (New-Object Text.UTF8Encoding $false).GetBytes($Text.Replace("`r", ''))
+    $psi = New-Object Diagnostics.ProcessStartInfo
+    $psi.FileName = $FilePath
+    $psi.Arguments = (@($Arguments | ForEach-Object { ConvertTo-ProcessArgument $_ }) -join ' ')
+    $psi.UseShellExecute = $false
+    $psi.RedirectStandardInput = $true
+    # Windows PowerShell's .NET writes the console's input encoding's byte-order mark to the program's input as it starts
+    # it (on a UTF-8 console): for the start, that encoding is one without.
+    $oldIn = $null
+    try { if ([Console]::InputEncoding.GetPreamble().Length -gt 0) { $oldIn = [Console]::InputEncoding; [Console]::InputEncoding = New-Object Text.UTF8Encoding $false } } catch { $oldIn = $null }
+    try { $p = [Diagnostics.Process]::Start($psi) }
+    finally { if ($oldIn) { try { [Console]::InputEncoding = $oldIn } catch { } } }
+    try {
+        $in = $p.StandardInput.BaseStream
+        $in.Write($bytes, 0, $bytes.Length)
+        $in.Flush()
+    } catch [IO.IOException] {
+        # The program ended before it read all of it: its exit code says how it went.
+    } finally { try { $p.StandardInput.Close() } catch { } }
+    $p.WaitForExit()
+    return $p.ExitCode
+}
 
 # ---- the node program -----------------------------------------------------------------------------------------
 

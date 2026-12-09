@@ -213,7 +213,11 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\uninstall.ps1 -WhatIf
 task that carry this project's exact names (and no other), and deletes your data only behind its own
 question (`-RemoveState` the bridge folder with the token, voiceprint and logs; `-RemoveSpeech` the
 speech environment and downloaded models; `-RemoveDistro` the WSL distro). It deletes only the exact
-folders it expects, never through a link, and leaves your Claude Code login alone. Other switches:
+folders it expects, never through a link, and leaves your Claude Code login alone. Each deletion is done
+on its own: one that fails (a file in use, say) is reported, the ones after it still run, and the script ends
+with exit code 1; run it again once that program is closed. A folder whose files were all deleted but which
+another program still has open is left empty, with a warning that says so: Windows does not let an open folder
+be removed, and it is safe to delete it later. Other switches:
 `-KeepFirewallRule` and `-KeepTask` leave those two alone, `-StateDir`, `-NodePath` and `-DistroName`
 name a different bridge folder, Node.js or WSL distro than the defaults. Then uninstall the
 two apps (Settings, then Apps, on the phone; `adb uninstall dev.cuffcode` or the watch's own Settings for the watch) and the plugin

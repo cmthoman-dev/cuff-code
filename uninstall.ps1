@@ -23,6 +23,11 @@
     as links, never followed, so your Claude projects folder, which saved logins link to, is not touched).
     It never touches the Claude Code login in %USERPROFILE%\.claude.
 
+    Each deletion is done on its own: one that fails is reported and the ones after it still run, and the script
+    then ends with exit code 1. A folder whose files were all deleted but which another program still has open
+    (so Windows does not let the empty folder itself be removed) is left with a warning that says so; it is safe
+    to delete later.
+
 .PARAMETER Yes
     Answer yes to the steps that do not delete data, and to a deletion whose switch is given.
 .PARAMETER KeepFirewallRule
@@ -87,6 +92,26 @@ function Confirm-Deletion {
         return $false
     }
     return (Confirm-Step -Title $Title -Why $Why)
+}
+
+# Each deletion runs on its own: one that fails is told and remembered, the ones after it still run, and the script
+# ends with exit code 1. A folder emptied of everything but left because another program has it open is a warning.
+$failedDeletions = New-Object System.Collections.ArrayList
+$emptyLeft = New-Object System.Collections.ArrayList
+function Invoke-Deletion {
+    param([Parameter(Mandatory)][string]$What, [Parameter(Mandatory)][scriptblock]$Do)
+    try { & $Do }
+    catch {
+        Write-Problem ($What + ': not done. ' + $_.Exception.Message)
+        [void]$failedDeletions.Add($What + ': ' + $_.Exception.Message)
+    }
+}
+function Write-Removed($Result) {
+    foreach ($m in $Result.Said) { Write-Host ('   ' + $m) }
+    if ($Result.EmptyLeft) {
+        Write-Problem $Result.Note
+        [void]$emptyLeft.Add($Result.Path)
+    } else { Write-Done 'Deleted.' }
 }
 
 # ---- 1. stop the bridge and the speech server -------------------------------------------------------------------
@@ -180,9 +205,10 @@ if (-not (Test-Path -LiteralPath $state)) {
     $why = "Deletes $state and everything in it: the access token (the phone and watch must be paired again after a new install), your voiceprint, the logs, the setup key, saved logins of further accounts.`nThis cannot be undone."
     if ($links.Count -gt 0) { $why += "`nLinks inside it are removed as links; what they point to (your Claude projects) is not touched:`n  " + ($links -join "`n  ") }
     if (Confirm-Deletion -Title 'Delete the bridge folder (token, voiceprint, logs, logins)' -Why $why -Switch ([bool]$RemoveState) -SwitchName '-RemoveState') {
-        foreach ($m in (Remove-OwnedFolder -Path $state -Expected $state)) { Write-Host ('   ' + $m) }
-        Write-Done 'Deleted.'
-        Complete-Step
+        Invoke-Deletion 'Delete the bridge folder' {
+            Write-Removed (Remove-OwnedFolder -Path $state -Expected $state)
+            Complete-Step
+        }
     }
 }
 
@@ -194,9 +220,10 @@ if (-not (Test-Path -LiteralPath $venv)) {
     $check = Test-SafeDeletePath -Path $venv -Expected (Join-Path $speechHome '.venv') -MustContain 'pyvenv.cfg'
     if (-not $check.Ok) { Write-Problem ('The speech environment is not deleted: ' + $check.Reason) }
     elseif (Confirm-Deletion -Title 'Delete the speech server''s Python environment' -Why ('Deletes ' + $venv + ' (several GB). Dictation stops working until install.ps1 -Dictation is run again.') -Switch ([bool]$RemoveSpeech) -SwitchName '-RemoveSpeech') {
-        Remove-OwnedFolder -Path $venv -Expected (Join-Path $speechHome '.venv') -MustContain 'pyvenv.cfg' | Out-Null
-        Write-Done 'Deleted.'
-        Complete-Step
+        Invoke-Deletion 'Delete the speech server''s Python environment' {
+            Write-Removed (Remove-OwnedFolder -Path $venv -Expected (Join-Path $speechHome '.venv') -MustContain 'pyvenv.cfg')
+            Complete-Step
+        }
     }
 }
 
@@ -206,12 +233,14 @@ $speaker = $null
 if ($pins) { $speaker = Join-Path $speechHome ($pins.speaker.file -replace '/', '\') }
 if ($speaker -and (Test-Path -LiteralPath $speaker -PathType Leaf)) {
     if (Confirm-Deletion -Title 'Delete the voice-match speaker model' -Why ('Deletes the one file ' + $speaker + ' (29 MB). It downloads again, and is checked against its SHA-256, when Voice match is set up.') -Switch ([bool]$RemoveSpeech) -SwitchName '-RemoveSpeech') {
-        if ((Split-Path $speaker -Parent) -ine (Join-Path $speechHome 'models')) { throw 'unexpected model path' }
-        Remove-Item -LiteralPath $speaker -Force -Confirm:$false
-        $dir = Split-Path $speaker -Parent
-        if ((Test-Path -LiteralPath $dir) -and -not (Get-ChildItem -LiteralPath $dir -Force)) { Remove-Item -LiteralPath $dir -Force -Confirm:$false }
-        Write-Done 'Deleted.'
-        Complete-Step
+        Invoke-Deletion 'Delete the voice-match speaker model' {
+            if ((Split-Path $speaker -Parent) -ine (Join-Path $speechHome 'models')) { throw 'unexpected model path' }
+            Remove-Item -LiteralPath $speaker -Force -Confirm:$false
+            $dir = Split-Path $speaker -Parent
+            if ((Test-Path -LiteralPath $dir) -and -not (Get-ChildItem -LiteralPath $dir -Force)) { try { Remove-Item -LiteralPath $dir -Force -Confirm:$false } catch { } }
+            Write-Done 'Deleted.'
+            Complete-Step
+        }
     }
 } else {
     Write-Done 'There is no downloaded speaker model.'
@@ -230,8 +259,9 @@ if ($hfFolders.Count -eq 0) {
 } else {
     $why = "Deletes these folders from the Hugging Face cache (the speech models Whisper and the punctuation model):`n  " + ($hfFolders -join "`n  ") + "`nOther programs on this computer may use the same cached models; they would download them again."
     if (Confirm-Deletion -Title 'Delete the downloaded speech models' -Why $why -Switch ([bool]$RemoveSpeech) -SwitchName '-RemoveSpeech') {
-        foreach ($f in $hfFolders) { Remove-OwnedFolder -Path $f -Expected $f -MustContain 'snapshots' | Out-Null }
-        Write-Done 'Deleted.'
+        foreach ($f in $hfFolders) {
+            Invoke-Deletion ('Delete ' + $f) { Write-Removed (Remove-OwnedFolder -Path $f -Expected $f -MustContain 'snapshots') }
+        }
         Complete-Step
     }
 }
@@ -259,10 +289,12 @@ if (-not (Test-DistroName $DistroName)) {
             }
         }
         if ($go) {
-            & wsl.exe --unregister $DistroName
-            if ($LASTEXITCODE -ne 0) { throw 'wsl --unregister failed (see above).' }
-            Write-Done 'Deleted.'
-            Complete-Step
+            Invoke-Deletion ('Delete the WSL distro "' + $DistroName + '"') {
+                & wsl.exe --unregister $DistroName
+                if ($LASTEXITCODE -ne 0) { throw 'wsl --unregister failed (see above).' }
+                Write-Done 'Deleted.'
+                Complete-Step
+            }
         }
     }
 }
@@ -283,3 +315,15 @@ Write-Host '  - the Cuff Code app on the phone (Settings > Apps > Cuff Code > Un
 Write-Host '  - the Claude Code plugin:  claude plugin uninstall cuff-code@cuff-code   (cuff-code-pre@cuff-code if you installed the pre-release one)'
 Write-Host '  - Windows'' own firewall rules for node.exe, if Windows asked you and you allowed it (Windows Defender Firewall > Inbound rules); this script does not touch rules it did not make'
 Write-Host 'Your Claude Code login (%USERPROFILE%\.claude) is not touched.'
+if ($emptyLeft.Count -gt 0) {
+    Write-Host ''
+    Write-Host 'Left behind, empty: safe to delete yourself later, once the program that has it open has ended:'
+    foreach ($e in $emptyLeft) { Write-Host ('  ' + $e) }
+}
+if ($failedDeletions.Count -gt 0) {
+    Write-Host ''
+    Write-Problem 'Not everything asked for was deleted:'
+    foreach ($e in $failedDeletions) { Write-Wrapped -Text ('- ' + $e) -Indent 2 }
+    Write-Host 'Close what uses it and run this again: what is already gone is skipped.'
+    exit 1
+}
