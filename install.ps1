@@ -407,13 +407,10 @@ if ($doTts) {
                 & wsl.exe --install Ubuntu-24.04 --name $DistroName --location $location --no-launch
                 if ($LASTEXITCODE -ne 0) { throw 'WSL could not create the distro (see above).' }
             }
-            $script = ([IO.File]::ReadAllText($setupSh)).Replace("`r", '')
-            $old = $OutputEncoding
-            try {
-                $OutputEncoding = New-Object Text.UTF8Encoding $false
-                $script | & wsl.exe -d $DistroName -u root -- bash -s | ForEach-Object { Write-Host ('      ' + $_) }
-            } finally { $OutputEncoding = $old }
-            if ($LASTEXITCODE -ne 0) { throw 'The setup script in WSL failed (see above). It is safe to run setup again.' }
+            # Given to bash on its standard input byte for byte (Invoke-WithInput), not piped: PowerShell adds a CR LF to
+            # what it pipes, and bash would run that lone CR as one more command and fail after everything else worked.
+            $code = Invoke-WithInput -FilePath 'wsl.exe' -Arguments @('-d', $DistroName, '-u', 'root', '--', 'bash', '-s') -Text ([IO.File]::ReadAllText($setupSh))
+            if ($code -ne 0) { throw ('The setup script in WSL failed (exit code ' + $code + ', see above). It is safe to run setup again.') }
             'installed'
         }
     }
