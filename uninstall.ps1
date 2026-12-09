@@ -53,7 +53,9 @@ param(
 $ErrorActionPreference = 'Stop'
 if (-not $PSCommandPath) { throw 'Run uninstall.ps1 as a file from the repository folder (not piped or pasted into PowerShell).' }
 if ($PSVersionTable.PSVersion.Major -ge 6 -and -not $IsWindows) { throw 'uninstall.ps1 is for Windows.' }
-$root = $PSScriptRoot
+# The long name, as other programs report it (the speech server's command line): the script may have been started
+# through a short one (C:\PROGRA~1\...).
+$root = [IO.Path]::GetFullPath($PSScriptRoot).TrimEnd('\')
 if (-not (Test-Path -LiteralPath (Join-Path $root 'bridge\bridge.js'))) { throw 'bridge\bridge.js is not next to uninstall.ps1: run it from the repository folder.' }
 . (Join-Path $root 'scripts\common.ps1')
 Initialize-Steps -Yes ([bool]$Yes) -WhatIf ([bool]$WhatIfPreference)

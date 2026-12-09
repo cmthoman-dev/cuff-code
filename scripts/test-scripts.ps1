@@ -5,7 +5,8 @@
 #
 # Everything happens in a temporary folder: a bridge of its own on a free port, its own state folder, a
 # junction to a decoy folder. Your real bridge folder, firewall, scheduled tasks and WSL are never changed
-# (the firewall, task and WSL steps are only shown with -WhatIf). It refuses to run against port 8477.
+# (the firewall, task and WSL steps are only shown with -WhatIf; install.ps1 and uninstall.ps1 get stand-ins for wsl.exe
+# and claude.exe, and Git Bash, when installed, stands in for bash in WSL). It refuses to run against port 8477.
 # -Only 'Settings file','Packages' runs just those groups (the install.ps1 and uninstall.ps1 groups depend on each other).
 # CUFF_TEST_PYTHON (optional): a python.exe whose packages the package check is tried against (read only).
 param([string]$NodePath = '', [string[]]$Only = @())
@@ -27,14 +28,45 @@ function Test-Case([string]$Name, [scriptblock]$Body) {
 function Assert-That($Condition, [string]$Message = 'assertion failed') { if (-not $Condition) { throw $Message } }
 function Assert-Equal($Actual, $Expected, [string]$Message = '') { if ($Actual -ne $Expected) { throw ("expected '$Expected' but got '$Actual' " + $Message) } }
 
-$tmp = Join-Path $env:TEMP ('cw-test-' + [guid]::NewGuid().ToString('N').Substring(0, 8))
+# The long name: TEMP may be given in its short form (C:\Users\RUNNER~1\...), and the scripts give paths in the long one.
+$tmp = [IO.Path]::GetFullPath((Join-Path $env:TEMP ('cw-test-' + [guid]::NewGuid().ToString('N').Substring(0, 8))))
 New-Item -ItemType Directory -Path $tmp | Out-Null
 $node = Find-Node -Hint $NodePath
 if (-not $node) { throw 'Node.js not found: pass -NodePath' }
 $port = (& $node.Path -e "const s=require('net').createServer();s.listen(0,'127.0.0.1',()=>{console.log(s.address().port);s.close()})") -join ''
 if ([int]$port -eq 8477 -or [int]$port -lt 1024) { throw 'refusing to use port ' + $port }
 
-# A child PowerShell with the throwaway environment (never the real folder or port).
+# Stand-ins for wsl.exe and claude.exe, first on PATH for install.ps1 and uninstall.ps1 here: no test needs WSL or Claude
+# Code, and none can reach a real WSL distro. One small program, built here, that acts by its file name:
+#   claude --version     a version line; claude plugin ...: nothing, exit code 0
+#   wsl --status         exit code 0; wsl --list --quiet: "cw-test-distro" (in UTF-16, as wsl.exe writes it)
+#   wsl ... bash ...     what CW_WSL_PROBE says: "dubious" (git's refusal on the error output, exit code 128, as a
+#                        checkout another user owns gives), "answer:<text>" (a line on the error output, then <text>),
+#                        otherwise nothing; anything else (--install, --unregister) is refused with exit code 1.
+$standinBin = Join-Path $tmp 'standin-bin'
+New-Item -ItemType Directory -Path $standinBin | Out-Null
+$standinSource = @(
+    'using System; using System.IO; using System.Text;'
+    'class StandIn { static int Main(string[] a) {'
+    '  string me = Path.GetFileNameWithoutExtension(System.Reflection.Assembly.GetEntryAssembly().Location).ToLowerInvariant();'
+    '  string all = string.Join(" ", a);'
+    '  if (me == "claude") { if (all == "--version") { Console.WriteLine("2.1.999 (Claude Code)"); return 0; } return all.StartsWith("plugin") ? 0 : 1; }'
+    '  if (all == "--status") return 0;'
+    '  if (all == "--list --quiet") { byte[] b = Encoding.Unicode.GetBytes("cw-test-distro\r\n"); Stream o = Console.OpenStandardOutput(); o.Write(b, 0, b.Length); o.Flush(); return 0; }'
+    '  if (Array.IndexOf(a, "bash") >= 0) {'
+    '    if (a[a.Length - 1] == "-s") Console.In.ReadToEnd();'
+    '    string mode = Environment.GetEnvironmentVariable("CW_WSL_PROBE") ?? "";'
+    '    if (mode == "dubious") { Console.Error.WriteLine("fatal: detected dubious ownership in repository at ''/opt/tontaube''"); return 128; }'
+    '    if (mode.StartsWith("answer:")) { Console.Error.WriteLine("a warning on the error output"); Console.WriteLine(mode.Substring(7)); }'
+    '    return 0;'
+    '  }'
+    '  Console.Error.WriteLine("stand-in wsl.exe: not done in tests: " + all); return 1;'
+    '} }'
+) -join "`r`n"
+Add-Type -TypeDefinition $standinSource -OutputAssembly (Join-Path $standinBin 'wsl.exe') -OutputType ConsoleApplication
+Copy-Item (Join-Path $standinBin 'wsl.exe') (Join-Path $standinBin 'claude.exe')
+
+# A child PowerShell with the throwaway environment (never the real folder or port), the stand-ins first on PATH.
 function Invoke-Script {
     param([string]$Script, [string[]]$Arguments, [string]$State)
     $env:CUFF_STATE_DIR = $State
@@ -43,7 +75,12 @@ function Invoke-Script {
     $env:CLAUDE_CONFIG_DIR = Join-Path $tmp 'claude'
     $env:CUFF_DESKTOP_DIR = Join-Path $tmp 'desktop'
     $env:CUFF_HOST = '127.0.0.1'
-    return Invoke-Child -File (Join-Path $root $Script) -Arguments $Arguments
+    $savedPath = $env:PATH
+    try {
+        $env:PATH = $standinBin + ';' + $env:PATH
+        $env:CUFF_CLAUDE_BIN = Join-Path $standinBin 'claude.exe'
+        return Invoke-Child -File (Join-Path $root $Script) -Arguments $Arguments
+    } finally { $env:PATH = $savedPath; Remove-Item Env:CUFF_CLAUDE_BIN -ErrorAction SilentlyContinue }
 }
 
 # Runs a script in a child PowerShell and collects its output through files (a bridge the script starts keeps running
@@ -203,6 +240,18 @@ Test-Case 'a junction inside is removed as a link: what it points to survives' {
     Assert-That ((Get-Content (Join-Path $victim 'chat.jsonl')) -eq 'precious') 'the junction target was deleted through'
     Assert-That (($said -join ' ') -match 'removed the link') 'no word about the link'
 }
+Test-Case 'a folder given by its short name (8.3, as TEMP often is) is the same folder as by its long one' {
+    $long = Join-Path $tmp 'A Long Folder Name'; New-Item -ItemType Directory (Join-Path $long 'versions\2.1.0') -Force | Out-Null
+    Set-Content (Join-Path $long 'start.ps1') '# launcher'
+    $short = ((cmd.exe /c ('for %I in ("' + $long + '") do @echo %~sI')) -join '').Trim()
+    if ($short -ieq $long) { Write-Host '       (this drive makes no short names: only the long one is tried)' }
+    Assert-That (Test-SafeDeletePath -Path $short -Expected $long).Ok ('short and long refused as different: ' + $short)
+    Assert-That (Test-SafeDeletePath -Path $long -Expected $short).Ok ('long and short refused as different: ' + $short)
+    Assert-Equal (Get-StartScript -Root (Join-Path $short 'versions\2.1.0')) (Join-Path $long 'start.ps1')
+    $saved = $env:CUFF_STT_HOME; $env:CUFF_STT_HOME = ''
+    try { Assert-Equal (Get-SpeechHome -Root (Join-Path $short 'versions\2.1.0')) (Join-Path $long 'stt') } finally { $env:CUFF_STT_HOME = $saved }
+    Assert-That (-not (Test-SafeDeletePath -Path $short -Expected (Join-Path $tmp 'another')).Ok) 'another folder accepted'
+}
 Test-Case 'Remove-OwnedFolder throws instead of deleting a folder that is not the expected one' {
     $x = Join-Path $tmp 'x'; $y = Join-Path $tmp 'y'; New-Item -ItemType Directory $x, $y | Out-Null
     $threw = $false
@@ -226,7 +275,8 @@ Test-Case 'a folder emptied of every file but held open by another program is le
         $r = Remove-OwnedFolder -Path $held -Expected $held
         Assert-That $r.EmptyLeft 'not marked as left behind'
         Assert-Equal @([IO.Directory]::GetFiles($held, '*', [IO.SearchOption]::AllDirectories)).Count 0 'files are left'
-        Assert-That ($r.Note.Contains($held) -and $r.Note.Contains('another program') -and $r.Note.Contains('safe to delete')) $r.Note
+        Assert-That ($r.Note.Contains($held)) ('the note does not name the folder ' + $held + ': ' + $r.Note)
+        Assert-That ($r.Note.Contains('another program') -and $r.Note.Contains('safe to delete')) ('the note does not say why, or that it is safe to delete: ' + $r.Note)
     } finally { Stop-Process -Id $holder.Id -Force -ErrorAction SilentlyContinue; $holder.WaitForExit() }
     Assert-That (-not (Remove-OwnedFolder -Path $held -Expected $held).EmptyLeft) 'still left once the program has ended'
     Assert-That (-not (Test-Path $held)) 'not removed once the program has ended'
@@ -296,6 +346,84 @@ Test-Case 'arguments are quoted the way a program reads them' {
     Assert-Equal (ConvertTo-ProcessArgument '') '""'
     Assert-Equal (ConvertTo-ProcessArgument 'q"t') '"q\"t"'
     Assert-Equal (ConvertTo-ProcessArgument 'C:\a b\') '"C:\a b\\"'
+}
+
+Start-Group 'Is the computer voice installed?'
+$pinned = [regex]::Match([IO.File]::ReadAllText((Join-Path $root 'bridge\tts\setup.sh')), '(?m)^COMMIT=([0-9a-f]{40})').Groups[1].Value
+$standinWsl = Join-Path $standinBin 'wsl.exe'
+function Invoke-WithProbe([string]$Mode, [scriptblock]$Body) {
+    $env:CW_WSL_PROBE = $Mode
+    try { & $Body } finally { Remove-Item Env:CW_WSL_PROBE -ErrorAction SilentlyContinue }
+}
+Test-Case 'git refusing on the error output with a non-zero exit code means "not installed", and nothing stops' {
+    $ErrorActionPreference = 'Stop'
+    Invoke-WithProbe 'dubious' {
+        $i = Get-VoiceServerInstall -Distro 'cw-test-distro' -Wsl $standinWsl
+        Assert-That ($null -eq $i) ('gave an answer: ' + $i)
+        Assert-That (-not (Test-VoiceServerReady -Install $i -Commit $pinned)) 'called it installed'
+    }
+}
+Test-Case 'the pinned commit in a checkout the tontaube user owns is "installed", whatever is on the error output' {
+    Invoke-WithProbe ('answer:owner=tontaube commit=' + $pinned) {
+        $i = Get-VoiceServerInstall -Distro 'cw-test-distro' -Wsl $standinWsl
+        Assert-Equal $i.Owner 'tontaube'; Assert-Equal $i.Commit $pinned
+        Assert-That (Test-VoiceServerReady -Install $i -Commit $pinned) 'not called installed'
+    }
+}
+Test-Case 'another commit, or a checkout root owns (an older setup), is set up again' {
+    Invoke-WithProbe ('answer:owner=tontaube commit=' + ('0' * 40)) { Assert-That (-not (Test-VoiceServerReady -Install (Get-VoiceServerInstall -Distro 'd' -Wsl $standinWsl) -Commit $pinned)) 'another commit accepted' }
+    Invoke-WithProbe ('answer:owner=root commit=' + $pinned) {
+        $i = Get-VoiceServerInstall -Distro 'd' -Wsl $standinWsl
+        Assert-Equal $i.Owner 'root'
+        Assert-That (-not (Test-VoiceServerReady -Install $i -Commit $pinned)) 'a checkout root owns was accepted'
+    }
+    Invoke-WithProbe 'empty' { Assert-That ($null -eq (Get-VoiceServerInstall -Distro 'd' -Wsl $standinWsl)) 'no answer was taken for one' }
+    Assert-That ($null -eq (Get-VoiceServerInstall -Distro 'd' -Wsl (Join-Path $tmp 'no-such-wsl.exe'))) 'a missing wsl.exe gave an answer'
+}
+Test-Case 'the question asks git as the checkout''s owner, keeps errors in bash, and is a valid bash script' {
+    Assert-That ($script:VoiceProbe.Contains('exec 2>/dev/null')) 'errors are not kept in bash'
+    Assert-That ($script:VoiceProbe -match 'runuser -u "\$owner" -- env "HOME=[^"]*" git -C "\$d" rev-parse HEAD') 'git does not run as the owner'
+    Assert-That (-not $script:VoiceProbe.Contains("`r")) 'a CR in the script'
+    if (Test-Path -LiteralPath $gitBash) {
+        $r = Invoke-WithInputForOutput -FilePath $gitBash -Arguments @('-n', '-s') -Text $script:VoiceProbe
+        Assert-Equal $r.Code 0 'bash -n refused it'
+    }
+}
+Test-Case 'install.ps1 -Tts: git''s refusal in the distro plans the step and goes on; the pinned commit is "already in place"' {
+    $st = Join-Path $tmp 'state-voice'
+    $a = @('-NodePath', $node.Path, '-Port', [string]$port, '-NoBrowser', '-WhatIf', '-Tts', '-DistroName', 'cw-test-distro', '-StateDir', $st)
+    Invoke-WithProbe 'dubious' {
+        $r = Invoke-Script -Script 'install.ps1' -Arguments $a -State $st
+        Assert-Equal $r.Code 0 $r.Text
+        Assert-That ($r.Text.Contains('Install the computer voice') -and $r.Text.Contains('exists and is used as it is')) $r.Text
+        Assert-That (-not $r.Text.Contains('NativeCommandError')) $r.Text
+    }
+    Invoke-WithProbe ('answer:owner=tontaube commit=' + $pinned) {
+        $r = Invoke-Script -Script 'install.ps1' -Arguments $a -State $st
+        Assert-Equal $r.Code 0 $r.Text
+        Assert-That ($r.Text.Contains('The computer voice is installed in the WSL distro "cw-test-distro"')) $r.Text
+        Assert-That (-not $r.Text.Contains('Install the computer voice')) $r.Text
+    }
+    Assert-That (-not (Test-Path $st)) 'created the folder'
+}
+Test-Case 'a program''s error output does not end a script that stops on errors (Invoke-Program)' {
+    $ErrorActionPreference = 'Stop'
+    $out = Invoke-Program -FilePath $node.Path -Arguments @('-e', 'console.log(''out''); console.error(''err''); process.exit(3)')
+    Assert-Equal ($out -join '|') 'out'
+    Assert-Equal $LASTEXITCODE 3
+    $both = Invoke-Program -FilePath $node.Path -Arguments @('-e', 'console.log(''out''); console.error(''err'')') -MergeErrors
+    Assert-That (($both -contains 'out') -and ($both -contains 'err')) ($both -join '|')
+    Assert-Equal $ErrorActionPreference 'Stop'
+}
+Test-Case 'no script redirects a program''s error output in PowerShell itself (2>$null, 2>&1, *>) outside Invoke-Program' {
+    foreach ($f in 'install.ps1', 'uninstall.ps1', 'doctor.ps1', 'scripts\common.ps1', 'bridge\start.ps1', 'bridge\pair.ps1') {
+        $n = 0
+        foreach ($line in [IO.File]::ReadAllLines((Join-Path $root $f))) {
+            $n++
+            if ($line -match '^\s*#') { continue }
+            if ($line -match '(2>\s*\$null|2>&1|\*>)' -and $line -notmatch '\$out = & \$FilePath @Arguments 2>') { throw ($f + ':' + $n + ': ' + $line.Trim()) }
+        }
+    }
 }
 
 Start-Group 'Access to the folder'
