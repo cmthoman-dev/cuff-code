@@ -39,7 +39,10 @@ set up: [README.md](README.md), [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md),
 
 - Bridge: `node --test bridge/` (every `*.test.js`; they run their own bridge on a throwaway port
   and state folder, never the real one). `node --check bridge/bridge.js` is what CI runs.
-- Installer scripts: `powershell -NoProfile -ExecutionPolicy Bypass -File scripts\test-scripts.ps1`.
+- Installer scripts: `powershell -NoProfile -ExecutionPolicy Bypass -File scripts\test-scripts.ps1` (CI: the
+  Installer workflow, on Windows). In the scripts, run a program whose error output is to be dropped or kept with
+  `Invoke-Program` (scripts\common.ps1), never `2>$null` or `2>&1`: under `$ErrorActionPreference = 'Stop'`
+  Windows PowerShell 5.1 ends the script on the program's first error line.
 - Apps: `.\gradlew.bat assembleRelease` (JDK 25 and the Android SDK; `./gradlew` elsewhere). Build
   release, not debug, for anything that goes on a device. Unit and screen tests:
   `.\gradlew.bat test`.

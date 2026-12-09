@@ -1,0 +1,44 @@
+name: Installer
+# The Windows installer, uninstaller and doctor script (install.ps1, uninstall.ps1, doctor.ps1, scripts\common.ps1)
+# and the scripts beside the bridge: scripts\test-scripts.ps1 in Windows PowerShell 5.1, the PowerShell the installer
+# is run with. Runs on a pull request, and on main and staging, when they change.
+# The suite works in throwaway folders under the runner's temporary folder, with a bridge of its own on a free port.
+# It needs no WSL (wsl.exe and claude.exe are stand-ins it builds), no administrator rights and no network; Git Bash,
+# which the runner image has, stands in for bash in WSL. It uses no secrets and the token below can only read the
+# repository.
+on:
+  push:
+    branches: [main, staging]
+    paths: &paths
+      - 'install.ps1'
+      - 'uninstall.ps1'
+      - 'doctor.ps1'
+      - 'scripts/**'
+      - 'bridge/tts/**'
+      - 'bridge/*.ps1'
+      - 'bridge/start.js'
+      - 'bridge/doctor.js'
+      - '.github/workflows/installer.yml'
+  pull_request:
+    paths: *paths
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  test-scripts:
+    runs-on: windows-latest
+    steps:
+      # Actions are pinned to a full commit SHA (the tag is in the comment); update both together.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 26
+      # The bash tests are skipped without Git Bash: here they must run.
+      - name: Git Bash is where the tests look for it
+        shell: powershell
+        run: if (-not (Test-Path -LiteralPath 'C:\Program Files\Git\bin\bash.exe')) { throw 'Git Bash is not at C:\Program Files\Git\bin\bash.exe' }
+      - name: scripts\test-scripts.ps1
+        shell: powershell
+        run: powershell -NoProfile -ExecutionPolicy Bypass -File scripts\test-scripts.ps1 -NodePath (Get-Command node).Source
