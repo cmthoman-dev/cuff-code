@@ -990,6 +990,23 @@ class GuideScreens {
         shot("chat-dim-paused", Screen.Home, chat, ready = "Next step", reading = READ_ALOUD, pause = true, dim = true)
         org.junit.Assert.assertEquals("Paused", Dimmed.plain?.status)
     }
+    /**
+     * A watch that lights its screen at a touch on the dimmed chat takes the rest of the touch away: the finger
+     * is only ever seen going down. The control still works, and the lit chat comes back with the playback
+     * controls open, to press again without a long press.
+     */
+    @Test fun aDimmedControlWorksAsTheFingerGoesDownAndTheLitChatShowsTheControls() {
+        shot("chat-dim-reading", Screen.Home, chat, ready = "Next step", reading = READ_ALOUD, dim = true)
+        val reader = Voice.current ?: error("no reader")
+        check(!reader.paused && !ReadingOverlay.open)
+        compose.onNode(androidx.compose.ui.test.hasContentDescription("Pause reading")).performTouchInput { down(center) }
+        until("the dimmed control did nothing as the finger went down") { org.robolectric.shadows.ShadowLooper.idleMainLooper(); reader.paused }
+        compose.onRoot().performTouchInput { cancel() }
+        // The screen lights: the chat is back, with the controls up and the reading still paused.
+        Showing.ambient = false
+        until("the lit chat came back without the playback controls") { org.robolectric.shadows.ShadowLooper.idleMainLooper(); overlayShown() && described("Resume reading") }
+        org.junit.Assert.assertTrue(reader.paused)
+    }
     @Test fun dimmedChatQuestion() {
         shot("chat-dim-question", Screen.Home, Screen.Chat(PROJECT, "s-ask", "Pick a map style"), ready = "Needs your answer", dim = true)
         org.junit.Assert.assertEquals("Needs your answer", Dimmed.plain?.status)

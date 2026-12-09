@@ -677,8 +677,11 @@ is off, full strength when it is on.
      gives way to it. Say the answer with Reply, or brighten the screen to tap an option.
   6. **Reading controls**, only while a reply is read aloud or paused (fourth and fifth pictures): previous,
      pause or resume, and next, as thin outlines just above Reply, each with a touch area 48 dp across. They
-     do what the playback controls of the lit chat do, still dimmed, and need no long press (nothing is
-     covered here); the title and status move up to make room.
+     do what the playback controls of the lit chat do and need no long press (nothing is covered here); the
+     title and status move up to make room. A control works the moment you touch it. Most watches light
+     the screen at a touch on the dimmed screen: the chat then comes back with the playback controls already
+     open, so you can press again (back another message, say) without a long press. They close by
+     themselves as ever.
 
   <img src="guide/annotated/chat-dim-reading.png" width="260" alt="A chat, dimmed in conversation mode, reading a reply aloud">
   <img src="guide/annotated/chat-dim-paused.png" width="260" alt="A chat, dimmed in conversation mode, with the reading paused">
