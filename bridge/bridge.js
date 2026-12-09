@@ -683,7 +683,7 @@ function ttsEnsure() {
       // The models it downloads are named by repository and commit (bridge/tts/models.json), not by tag.
       const run = cpuTools.wslCommand(ttsModels.startEnv({ port: TTS_PORT, engine, pins: TTS_MODELS }),
         as.uv + ' run --frozen tontaube serve' + (engine === 'flash' ? ' --model flash --device cpu' : ''), TTS_PIN.text, TTS_PIN.cpus.length);
-      const proc = spawn('wsl.exe', ['-d', TTS_DISTRO, '-u', as.user, '--', 'bash', '-lc', run], { windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] });
+      const proc = spawn('wsl.exe', ttsUser.wslArgs(TTS_DISTRO, as, run), { windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] });
       tts.proc = proc;
       try { fs.writeFileSync(TTS_PIN_FILE, TTS_PIN.text); } catch {}
       let tail = '';

@@ -672,8 +672,9 @@ audio travels: [ARCHITECTURE.md](ARCHITECTURE.md). Setting them up:
 **Who the computer voice runs as.** `bridge/tts/setup.sh` makes an unprivileged `tontaube` user in the
 distro and the server runs as it. The first time the bridge starts the voice server after it itself
 started, it asks the distro (one quick command, not while speech is being made) whether that user, the
-shared `/usr/local/bin/uv` and an install it owns are there; if so it starts the server with
-`-u tontaube`. A distro set up by an older version has none of that, so the server is started as root,
+shared `/usr/local/bin/uv` and an install it owns are there; if so it starts the server as that user
+(the user has no login shell, so the bridge enters the distro as root and `runuser -u tontaube` steps
+down to it). A distro set up by an older version has none of that, so the server is started as root,
 as before, and the log says once: re-run `bridge/tts/setup.sh` (`install.ps1 -Tts`). Re-running moves the
 downloaded models from root's cache to the user's (a rename, with a link left behind), so they are not
 downloaded again. If the distro cannot be asked, that start is as root and the next one asks again.
