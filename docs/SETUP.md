@@ -1221,7 +1221,11 @@ that release, you may run `--replace` so the file lists the new pair alone.
    candidate, and the plugin entry `cuff-code-pre` follows the `prerelease` branch, which the Release workflow moves
    to each candidate. Fix with more pull requests into `staging`, and cut another. Old pre-releases can be deleted
    from the releases page once the release is out.
-3. **Release: merge `staging` into `main`** with a pull request, as a **merge commit** (not squashed or rebased, so
+3. **Write the release's notes**, `docs/releases/2.2.0.md`, in a pull request into `staging`: what is new, and
+   first what someone must do before updating, if anything. Every release has them: they open the release's page
+   (and its candidates'), above the signing keys and GitHub's list of changes. The Release workflow refuses a
+   release whose version has none, and so does the release dry run on the staging-to-main pull request.
+4. **Release: merge `staging` into `main`** with a pull request, as a **merge commit** (not squashed or rebased, so
    that `main` contains `staging` and the next release starts from it). The Staging workflow then tags `main`
    `v2.2.0`, starts the Release workflow on the tag and moves `staging` up to `main`. A tag by hand still works
    (`git tag v2.2.0 && git push origin v2.2.0`): it must be `v` and the version in `VERSION`, on a commit of `main`,
@@ -1232,18 +1236,18 @@ that release, you may run `--replace` so the file lists the new pair alone.
    `hotfix` that raises `VERSION` and the plugin's version itself (a patch). Afterwards merge `main` into `staging`
    with a pull request, since `staging` can then no longer be moved up by itself.
 
-4. Open the run under **Actions → Release** and approve the `release` environment when it asks.
+5. Open the run under **Actions → Release** and approve the `release` environment when it asks.
    When it ends, the release is waiting under **Releases** as a draft, with the generated release notes and
    `SHA256SUMS.sig`; its notes start with the signing keys' fingerprints and the commands to check the files by hand.
    Read it, download one APK and [verify it](#verifying-a-download) if you like, then publish
    (`bridge.js --update` sees only published releases).
-5. Publishing starts the **Publish** workflow (`.github/workflows/publish.yml`), which moves the `release` branch to the
+6. Publishing starts the **Publish** workflow (`.github/workflows/publish.yml`), which moves the `release` branch to the
    tag (a fast-forward, never forced, only to a newer version on `main`). The plugin's marketplace takes the plugin from
    that branch, so this is the moment plugin users can update to it. The first publish makes the branch; until then,
    installing the plugin from the marketplace fails, so publish the first release soon after this is merged (or push
    `release` once by hand to a commit of `main` you trust). Protect the branch (Settings → Branches: no deletion, no force
    push) and let only the workflow and you push to it.
-6. If a run fails, the message names the reason (missing secret, wrong password, tag not on `main`, a version not newer
+7. If a run fails, the message names the reason (missing secret, wrong password, tag not on `main`, a version not newer
    than the last release, fingerprints not published,
    two different certificates, a debug certificate, no update signing keys or a placeholder public key file). Fix it and run the workflow again on the same tag:
    **Actions → Release → Run workflow**, choosing the tag (not a branch) under "Use workflow from". Delete

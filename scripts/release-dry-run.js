@@ -75,7 +75,10 @@ try {
   if (keys.verifyRelease(fs.readFileSync(path.join(spoiled, 'SHA256SUMS')), fs.readFileSync(path.join(spoiled, 'SHA256SUMS.sig'), 'utf8'), pubs, { pq: true }).ok) fail('The updater accepted a changed SHA256SUMS.');
   console.log('A changed SHA256SUMS is refused by both.');
   // The release notes' key section is made from a key file the same way.
-  execFileSync(process.execPath, [path.join(__dirname, 'release-notes.js'), '--keys', keyFile, '--tag', 'v' + fs.readFileSync(path.join(ROOT, 'VERSION'), 'utf8').trim()], { stdio: 'ignore' });
+  // On the pull request that is the release (into main), the version must have its notes (docs/releases).
+  const notes = [path.join(__dirname, 'release-notes.js'), '--keys', keyFile, '--tag', 'v' + fs.readFileSync(path.join(ROOT, 'VERSION'), 'utf8').trim()];
+  if (process.env.GITHUB_BASE_REF === 'main') notes.push('--require-notes');
+  try { execFileSync(process.execPath, notes, { stdio: ['ignore', 'ignore', 'pipe'], encoding: 'utf8' }); } catch (e) { fail(String(e.stderr || e.message).trim()); }
   console.log('Release dry run passed.');
 } finally {
   fs.rmSync(work, { recursive: true, force: true });
