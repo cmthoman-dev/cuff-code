@@ -1264,6 +1264,12 @@ fun DisplayScreen(settings: Settings, api: Api, go: (Screen) -> Unit) {
         note = try { api.voiceMatch().also { match = it }.let { if (!it.enrolled) "Off · tap to record your voice" else if (it.on) "On · only your voice" else "Off" } }
         catch (e: CancellationException) { throw e } catch (e: Exception) { "Not reachable" }
     }
+    var versions by remember { mutableStateOf(Versions()) }
+    var versionsAsked by remember { mutableStateOf(false) }
+    LaunchedEffect(Unit) {
+        try { versions = api.versions() } catch (e: CancellationException) { throw e } catch (e: Exception) { }
+        versionsAsked = true
+    }
     var voiceLabel by remember { mutableStateOf("Looking…") }
     var voiceHas by remember { mutableStateOf(false) }
     // What is set up on the computer (null: an older bridge, or not reachable: nothing is said then).
@@ -1530,6 +1536,10 @@ fun DisplayScreen(settings: Settings, api: Api, go: (Screen) -> Unit) {
         item { RowChip("Accounts", "Signed in on the computer, weekly usage") { go(Screen.Accounts) } }
         item { RowChip("Bridge setup", if (settings.viaPhone) "Through phone" else "Watch Wi-Fi / LTE") { go(Screen.Setup) } }
         item { Header("About") }
+        // The version of every part: this app's own, and the phone app's and the bridge's as the bridge says them.
+        item { RowChip("Watch app", AppVersion.of(context).ifEmpty { Versions.NOT_KNOWN }) {} }
+        item { RowChip("Phone app", if (versionsAsked) versions.phone.ifEmpty { Versions.NOT_KNOWN } else "Looking…") {} }
+        item { RowChip("Bridge", if (versionsAsked) versions.bridgeLine("Not reachable") else "Looking…") {} }
         item { RowChip("Licences", "Open-source libraries in this app") { go(Screen.Licences) } }
     }
 }

@@ -1082,8 +1082,17 @@ save it, or **Cancel**. The command carries the bridge's pairing link, as the se
 
 <img src="guide/annotated/settings-12.png" width="340" alt="Settings: about">
 
-1. **Licences**: the open-source libraries the watch app is built from, each with its licence, as
-   a plain scrolling list. The phone app has the same list.
+The version of each part of Cuff Code; the three work best at the same version.
+
+1. **Watch app**: this app's own version.
+2. **Phone app**: the phone app's, as it last said it to the bridge. *Not known yet* means the
+   bridge has not heard from it since it was updated.
+3. **Bridge**: the bridge's, which also says when it is a release candidate or runs from a git
+   checkout. *Not reachable* when the watch could not ask.
+
+The phone app lists the same under **Versions**, and the bridge's setup page too. Below them,
+**Licences**: the open-source libraries the watch app is built from, each with its licence, as
+a plain scrolling list. The phone app has the same list.
 
 ## Updating the pictures
 

@@ -156,6 +156,8 @@ class RelayService : WearableListenerService() {
             conn.connectTimeout = 8_000
             conn.readTimeout = 40_000 // a cloud send runs the claude CLI, which can take a while
             conn.setRequestProperty("Authorization", "Bearer ${request.getString("token")}")
+            // The watch app's version, passed on (the phone's own is on every request it makes: Bridge.open).
+            request.optString("watch").takeIf { AppVersion.wellFormed(it) }?.let { conn.setRequestProperty("X-Cuff-Watch", it) }
             if (request.has("body")) {
                 conn.doOutput = true
                 conn.setRequestProperty("Content-Type", "application/json")

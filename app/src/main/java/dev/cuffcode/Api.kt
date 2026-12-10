@@ -631,6 +631,7 @@ class Api(private val settings: Settings, private val context: Context) {
             conn.connectTimeout = 6_000
             conn.readTimeout = 40_000
             conn.setRequestProperty("Authorization", "Bearer ${settings.token}")
+            sayVersion(conn)
             conn.doOutput = true
             conn.setRequestProperty("Content-Type", "application/json")
             val body = JSONObject().put("focus", focus).put("rest", rest).put("every", 45).put("hold", hold).put("active", true)
@@ -924,6 +925,9 @@ class Api(private val settings: Settings, private val context: Context) {
 
     suspend fun workers(): Workers = workersOf(request("/api/settings", null))
 
+    /** The version of every part, as the bridge knows them (About, in Settings). */
+    suspend fun versions(): Versions = Versions.of(request("/api/settings", null))
+
     /** A chat's worker limits: in effect, and whether they are its own rather than the defaults. */
     suspend fun chatWorkers(project: String, session: String): Pair<Workers, Boolean> =
         request("/api/workers?project=${Paths.enc(project)}&session=${Paths.enc(session)}", null).let { workersOf(it) to it.optBoolean("own") }
@@ -1019,12 +1023,18 @@ class Api(private val settings: Settings, private val context: Context) {
 
     private fun onWifi(): Boolean = DictationRoute.onWifi(context)
 
+    /** This app's version, for the bridge to keep ([Versions]); the phone passes it on with what it relays. */
+    private fun sayVersion(conn: java.net.HttpURLConnection) {
+        AppVersion.of(context).takeIf { AppVersion.wellFormed(it) }?.let { conn.setRequestProperty("X-Cuff-Watch", it) }
+    }
+
     private fun direct(url: String, body: JSONObject?, connect: Int = 10_000): Pair<Int, String> {
         val conn = BridgeTls.open(url, settings.pin)
         try {
             conn.connectTimeout = connect
             conn.readTimeout = 20_000
             conn.setRequestProperty("Authorization", "Bearer ${settings.token}")
+            sayVersion(conn)
             if (body != null) {
                 conn.doOutput = true
                 conn.setRequestProperty("Content-Type", "application/json")
@@ -1039,7 +1049,7 @@ class Api(private val settings: Settings, private val context: Context) {
 
     /** Hands the request to RelayService in the phone app over the Wear Data Layer. */
     private fun viaPhone(url: String, body: JSONObject?): Pair<Int, String> {
-        val request = JSONObject().put("url", url).put("token", settings.token).put("pin", settings.pin)
+        val request = JSONObject().put("url", url).put("token", settings.token).put("pin", settings.pin).put("watch", AppVersion.of(context))
         if (body != null) request.put("body", body.toString())
         val reply = phone("/cuff-code/http", request.toString().toByteArray())
         if (reply.getInt("code") == 0) throw PhoneCantReach("Phone can't reach the bridge: ${reply.optString("error")}")

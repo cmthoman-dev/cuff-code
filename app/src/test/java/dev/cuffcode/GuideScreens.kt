@@ -1057,7 +1057,7 @@ class GuideScreens {
     @Test fun settings9() = shot("settings-9", Screen.Home, Screen.Display, ready = "Weekly usage ring", scroll = 40)
     @Test fun settings10() = shot("settings-10", Screen.Home, Screen.Display, ready = "Weekly usage ring", scroll = 44)
     @Test fun settings11() = shot("settings-11", Screen.Home, Screen.Display, ready = "Weekly usage ring", scroll = 46)
-    @Test fun settings12() = shot("settings-12", Screen.Home, Screen.Display, ready = "Weekly usage ring", scroll = 50)
+    @Test fun settings12() = shot("settings-12", Screen.Home, Screen.Display, ready = "Weekly usage ring", scroll = 52)
 
     /** The theme picker, and a chat in each colour scheme (the default first): the rings, bubbles, badge and buttons all follow it. */
     @Test fun themes() = shot("themes", Screen.Home, Screen.Display, Screen.Themes, ready = "Amber", scroll = 1)
@@ -1378,7 +1378,7 @@ class GuideScreens {
             "/api/voicematch" -> voiceMatch
             "/api/setup" -> obj("dictation" to dictationSetUp, "voice" to voiceSetUp)
             "/api/usage" -> obj("weekly" to 42, "at" to now, "context" to 46, "fable" to 12).also { if (fiveHour >= 0) it.put("fiveHour", fiveHour) }
-            "/api/settings" -> obj("workers" to obj("max" to 3, "model" to "sonnet", "effort" to "high"))
+            "/api/settings" -> obj("workers" to obj("max" to 3, "model" to "sonnet", "effort" to "high"), "version" to "2.2.0", "candidate" to "", "channel" to "release", "apps" to obj("watch" to "2.2.0", "phone" to "2.2.0"))
             else -> obj()
         }
     }
