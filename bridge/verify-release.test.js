@@ -87,6 +87,18 @@ test('the release notes name the keys and how to check by hand, at the release\'
   assert.ok(r.stdout.startsWith('## Checking this release'), 'a version with no notes of its own starts with the keys');
 });
 
+test('every release has notes of its own: a release without them is refused, a candidate of it is not', (t) => {
+  const { dir } = release(t);
+  const run = (tag) => spawnSync(process.execPath, [path.join(ROOT, 'scripts', 'release-notes.js'), '--tag', tag, '--require-notes', '--keys', path.join(dir, 'release-key.pub')], { encoding: 'utf8' });
+  const none = run('v9.9.9');
+  assert.strictEqual(none.status, 1);
+  assert.match(none.stderr, /No release notes for v9\.9\.9: write .*9\.9\.9\.md/);
+  assert.strictEqual(run('v9.9.9-rc.1').status, 0);
+  // The version on this branch has its notes.
+  const now = 'v' + fs.readFileSync(path.join(ROOT, 'VERSION'), 'utf8').trim();
+  assert.strictEqual(run(now).status, 0, now + ' has no docs/releases notes');
+});
+
 test('a version\'s own notes come first, for its release candidates too: 2.1.0 says to pair again', (t) => {
   const { dir } = release(t);
   for (const tag of ['v2.1.0', 'v2.1.0-rc.8']) {

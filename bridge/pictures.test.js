@@ -134,7 +134,7 @@ test('small copies are named by picture, version, size and the way they are draw
   const id = '0123456789abcdef';
   const now = Date.now();
   const day = 86_400_000;
-  assert.strictEqual(pics.thumbName(id, 1234, 360), `${id}-1234-360-r2.jpg`);
+  assert.strictEqual(pics.thumbName(id, 1234, 360), `${id}-1234-360-r3.jpg`);
   assert.strictEqual(pics.staleThumb(pics.thumbName(id, 1234, 360), now - day, now, 30 * day), false);
   assert.strictEqual(pics.staleThumb(pics.thumbName(id, 'b', 360), now - day, now, 30 * day), false);
   assert.strictEqual(pics.staleThumb(pics.thumbName(id, 1234, 360), now - 31 * day, now, 30 * day), true, 'old');

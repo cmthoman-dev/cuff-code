@@ -50,6 +50,12 @@
   </section>
 
   <section>
+    <h2>Versions</h2>
+    <p class="muted">The bridge, the watch app and the phone app work best at the same version. The apps say theirs each time they ask the bridge for something.</p>
+    <div id="versions" class="muted">Loading…</div>
+  </section>
+
+  <section>
     <h2>Accounts</h2>
     <p class="muted">Each claude.ai account the bridge is signed in to, one folder each. Projects, chats and usage use their own account's login, so there is nothing to switch.</p>
     <div id="accounts"></div>
@@ -132,6 +138,11 @@ function render() {
     ...(s.plainRefused && s.plainRefused.remoteAt ? [[false, 'Another machine (' + new Date(s.plainRefused.remoteAt).toLocaleString() + ') asked in plain http: an app from before https sends the token unencrypted with that request. Once the phone and watch apps are updated, change the token: delete the token file in the bridge\'s folder, restart the bridge, then pair again with the new code.']] : []),
     [true, 'Cuff Code ' + s.version + (s.candidate ? '-' + s.candidate + ', a release candidate' : '') + ' (the apps should be the same version) · Node.js ' + s.node],
   ].map(([ok, t]) => '<div class="' + (ok ? 'ok' : 'warn') + '">' + (ok ? '✓ ' : '! ') + esc(t) + '</div>').join('');
+
+  const appLine = (name, a) => '<div>' + name + ': ' + (a ? '<strong>' + esc(a.version) + '</strong> <span class="muted">(last heard from ' + esc(new Date(a.at).toLocaleString()) + ')</span>' : '<span class="muted">not heard from yet (it says its version from 2.2.0 on)</span>') + '</div>';
+  $('versions').innerHTML = '<div>Bridge: <strong>' + esc(s.version + (s.candidate ? '-' + s.candidate : '')) + '</strong> <span class="muted">('
+    + (s.candidate ? 'a release candidate, ' : '') + (s.channel === 'git' ? 'from a git checkout' : 'installed from a release') + ')</span></div>'
+    + appLine('Watch app', (s.apps || {}).watch) + appLine('Phone app', (s.apps || {}).phone);
 
   $('accounts').innerHTML = s.accounts.map((a) =>
     '<div class="acct"><div><strong>' + esc(a.name) + '</strong> <span class="muted">' + esc(a.email) + '</span><br>'

@@ -213,7 +213,11 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\uninstall.ps1 -WhatIf
 task that carry this project's exact names (and no other), and deletes your data only behind its own
 question (`-RemoveState` the bridge folder with the token, voiceprint and logs; `-RemoveSpeech` the
 speech environment and downloaded models; `-RemoveDistro` the WSL distro). It deletes only the exact
-folders it expects, never through a link, and leaves your Claude Code login alone. Other switches:
+folders it expects, never through a link, and leaves your Claude Code login alone. Each deletion is done
+on its own: one that fails (a file in use, say) is reported, the ones after it still run, and the script ends
+with exit code 1; run it again once that program is closed. A folder whose files were all deleted but which
+another program still has open is left empty, with a warning that says so: Windows does not let an open folder
+be removed, and it is safe to delete it later. Other switches:
 `-KeepFirewallRule` and `-KeepTask` leave those two alone, `-StateDir`, `-NodePath` and `-DistroName`
 name a different bridge folder, Node.js or WSL distro than the defaults. Then uninstall the
 two apps (Settings, then Apps, on the phone; `adb uninstall dev.cuffcode` or the watch's own Settings for the watch) and the plugin
@@ -920,10 +924,25 @@ restrictions are in [MODELS.md](MODELS.md).
    listed in `bridge\stt\models.json`, which also holds each file's SHA-256 for the doctor.
 
 3. **Voice match**, if you want it: on the watch, **Settings → Voice match**, and read the text on
-   screen aloud for about 15 seconds. The first time downloads the voice model (29 MB, from a
-   [sherpa-onnx release on GitHub](https://github.com/k2-fsa/sherpa-onnx/releases/tag/speaker-recongition-models),
-   into `bridge\stt\models`; its terms are in [MODELS.md](MODELS.md#voice-match-wespeaker-cam)); it is checked against a SHA-256 kept in `server.py` and not used if it
-   differs (delete the file to download it again). Your voiceprint is kept in `%USERPROFILE%\.cuffcode\voiceprint.npy`;
+   screen aloud for about 15 seconds. The first time downloads the voice model (29 MB, sherpa-onnx's ONNX
+   export of WeSpeaker's CAM++, from the publisher's
+   [Hugging Face repository](https://huggingface.co/csukuangfj/speaker-embedding-models) at the exact commit
+   named in `bridge\stt\models.json`, into `bridge\stt\models`, or `%LOCALAPPDATA%\cuff-code\stt\models` for a release install; its terms are in
+   [MODELS.md](MODELS.md#voice-match-wespeaker-cam)), while you read. It is checked against a SHA-256 kept in
+   `server.py` (and `bridge\stt\models.json`, with its size) and not used if it differs (delete the file to download it
+   again). If the download fails or is not that exact file, nothing is saved and the watch says *Voice match
+   isn't set up on your computer: its voice model is missing*. Where to see why, each time it happens:
+   - `stt.log`: one line starting `ERROR voice match:`, with what came (size and SHA-256) against what is
+     expected, the file it must be, and what to do;
+   - `bridge.log` (and the bridge's console): `ERROR voice match: the voice sample was not saved: ...`;
+   - the doctor (`doctor.ps1`, or `node bridge/start.js --doctor`): `FAIL speaker-model: speaker model missing:
+     Voice match cannot record a voice sample. The last try (...) was refused: ...`, with the expected size and
+     SHA-256 and where the file goes (from `wespeaker_en_voxceleb_CAM++.onnx.refused.json`, which the speech
+     server writes beside the model and removes once the expected file is in place).
+
+   A file that differs is never used. If the download can't be made (no route to Hugging Face, say), put a copy of
+   the expected file (same SHA-256) in that folder yourself, for example from another computer where Voice match works, and check
+   it with the doctor. Each sample is noted in `stt.log` too (its length, and *saved* or why not). Your voiceprint is kept in `%USERPROFILE%\.cuffcode\voiceprint.npy`;
    to record again from scratch, long-press Voice match on the watch. With Voice match on, a missing
    voiceprint does not switch the check off: dictation is refused ("record your voice again") until
    you record one or switch Voice match off.
@@ -960,8 +979,12 @@ imitate a person's voice without their authorisation. The *Flash* voice is Apach
 licence says, in more detail and with the link to its text, is in
 [MODELS.md](MODELS.md#computer-voice-tontaube): read it before you rely on this. Everything stays
 on your computer. The setup script runs as root in that distro, so what it fetches is pinned: the
-server to a commit (the release `v1.2.0`) and the uv installer to a version; both are at the top of
-`bridge/tts/setup.sh`.
+server to a commit (the release `v1.2.0`), and the uv installer to a version and the SHA-256 of its
+script (it is downloaded to a file and run only if that matches; otherwise setup stops and says so);
+both are at the top of `bridge/tts/setup.sh`. The voice models the server downloads on its first
+start come at the commits in `bridge/tts/models.json`, which the bridge passes when it starts the
+server (all but the *Flash* model, which the server fetches at a tag:
+[MODELS.md](MODELS.md#computer-voice-tontaube)).
 
 1. Create a distro named `tontaube` (pick any folder for it):
 
@@ -1002,8 +1025,9 @@ have the person's permission to use.
   notifications when asked. The watch then notifies you when Claude has answered a message you
   sent and the chat is no longer open. The watch app has four notification channels, each of which
   you can mute or change in Android's notification settings for the app: *Claude's replies*,
-  *Permission requests*, *Wake for conversation replies* and *Waiting for a conversation reply*. The phone app has
-  one more, *Voice messages* (the silent "Connected to the watch" notice while it relays a dictation).
+  *Permission requests*, *Wake for conversation replies* and *Conversation mode in progress*. The phone app has
+  one more, *Voice messages* (the silent notice while it relays a dictation, or keeps the watch's screen up to
+  date without notification access).
 - **Waking the screen for a reply read aloud:** in conversation mode with the screen fully off, the watch app
   shows a full-screen notification so the screen turns on. On Android 14 and later (Wear OS 5 and
   later) the app needs the **Full-screen notifications** permission for that, and you can turn it off
@@ -1197,7 +1221,11 @@ that release, you may run `--replace` so the file lists the new pair alone.
    candidate, and the plugin entry `cuff-code-pre` follows the `prerelease` branch, which the Release workflow moves
    to each candidate. Fix with more pull requests into `staging`, and cut another. Old pre-releases can be deleted
    from the releases page once the release is out.
-3. **Release: merge `staging` into `main`** with a pull request, as a **merge commit** (not squashed or rebased, so
+3. **Write the release's notes**, `docs/releases/2.2.0.md`, in a pull request into `staging`: what is new, and
+   first what someone must do before updating, if anything. Every release has them: they open the release's page
+   (and its candidates'), above the signing keys and GitHub's list of changes. The Release workflow refuses a
+   release whose version has none, and so does the release dry run on the staging-to-main pull request.
+4. **Release: merge `staging` into `main`** with a pull request, as a **merge commit** (not squashed or rebased, so
    that `main` contains `staging` and the next release starts from it). The Staging workflow then tags `main`
    `v2.2.0`, starts the Release workflow on the tag and moves `staging` up to `main`. A tag by hand still works
    (`git tag v2.2.0 && git push origin v2.2.0`): it must be `v` and the version in `VERSION`, on a commit of `main`,
@@ -1208,18 +1236,18 @@ that release, you may run `--replace` so the file lists the new pair alone.
    `hotfix` that raises `VERSION` and the plugin's version itself (a patch). Afterwards merge `main` into `staging`
    with a pull request, since `staging` can then no longer be moved up by itself.
 
-4. Open the run under **Actions → Release** and approve the `release` environment when it asks.
+5. Open the run under **Actions → Release** and approve the `release` environment when it asks.
    When it ends, the release is waiting under **Releases** as a draft, with the generated release notes and
    `SHA256SUMS.sig`; its notes start with the signing keys' fingerprints and the commands to check the files by hand.
    Read it, download one APK and [verify it](#verifying-a-download) if you like, then publish
    (`bridge.js --update` sees only published releases).
-5. Publishing starts the **Publish** workflow (`.github/workflows/publish.yml`), which moves the `release` branch to the
+6. Publishing starts the **Publish** workflow (`.github/workflows/publish.yml`), which moves the `release` branch to the
    tag (a fast-forward, never forced, only to a newer version on `main`). The plugin's marketplace takes the plugin from
    that branch, so this is the moment plugin users can update to it. The first publish makes the branch; until then,
    installing the plugin from the marketplace fails, so publish the first release soon after this is merged (or push
    `release` once by hand to a commit of `main` you trust). Protect the branch (Settings → Branches: no deletion, no force
    push) and let only the workflow and you push to it.
-6. If a run fails, the message names the reason (missing secret, wrong password, tag not on `main`, a version not newer
+7. If a run fails, the message names the reason (missing secret, wrong password, tag not on `main`, a version not newer
    than the last release, fingerprints not published,
    two different certificates, a debug certificate, no update signing keys or a placeholder public key file). Fix it and run the workflow again on the same tag:
    **Actions → Release → Run workflow**, choosing the tag (not a branch) under "Use workflow from". Delete

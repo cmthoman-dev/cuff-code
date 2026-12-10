@@ -43,10 +43,10 @@ object DirectSpeech {
      * that before any audio is sent), so a bridge that can't be reached, doesn't take the token or
      * has no speech server fails here, before any audio has gone, and the caller still has all of it.
      */
-    fun open(base: String, token: String, pin: String, pause: Double, connectMs: Int): Open {
+    fun open(base: String, token: String, pin: String, pause: Double, connectMs: Int, sample: Boolean = false): Open {
         // https only: plain http is refused before anything is opened.
         if (!BridgeTls.isHttps(base)) throw BridgeTls.NotPaired("The bridge is reached over https only: pair the watch again")
-        val u = URL("$base/api/transcribe?pause=$pause")
+        val u = URL(path(base, pause, sample))
         val port = if (u.port > 0) u.port else 443
         val raw = Socket()
         var sock: Socket = raw
@@ -80,6 +80,13 @@ object DirectSpeech {
             throw e
         }
     }
+
+    /**
+     * The upload's address. It says what the audio is: a voice sample for Voice match ("sample=1"), which the
+     * bridge only ever saves as a voiceprint, or a message ("sample=0"), which it never takes for a sample.
+     */
+    internal fun path(base: String, pause: Double, sample: Boolean): String =
+        "$base/api/transcribe?pause=$pause&sample=${if (sample) 1 else 0}"
 
     internal fun request(host: String, port: Int, file: String, token: String): String =
         "POST $file HTTP/1.1\r\nHost: $host:$port\r\nAuthorization: Bearer $token\r\n" +

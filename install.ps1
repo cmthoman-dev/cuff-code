@@ -91,7 +91,9 @@ if (-not $PSCommandPath) {
 if ($PSVersionTable.PSVersion.Major -ge 6 -and -not $IsWindows) {
     throw 'install.ps1 is for Windows. On macOS or Linux use ./install.sh.'
 }
-$root = $PSScriptRoot
+# The long name, as other programs report it (the speech server's command line): the script may have been started
+# through a short one (C:\PROGRA~1\...).
+$root = [IO.Path]::GetFullPath($PSScriptRoot).TrimEnd('\')
 if (-not (Test-Path -LiteralPath (Join-Path $root 'bridge\bridge.js'))) {
     throw ('bridge\bridge.js is not next to install.ps1 (' + $root + '). Run it from an installed release or the repository folder.')
 }
@@ -167,8 +169,8 @@ function Format-Pins([string[]]$Keys) { return (($Keys | ForEach-Object { $pins[
 Write-Section 'Checking this computer'
 $lacking = @(Find-Required)
 if ($node -and $node.Major -ge 18) { Write-Done ('Node.js ' + $node.Version) } elseif ($node) { Write-Note ('Node.js ' + $node.Version + ' is too old: 18 or later is needed.') } else { Write-Note 'Node.js: not found.' }
-if ($claude) { Write-Done ('Claude Code ' + (((& $claude.Source --version 2>$null) -join ' ').Trim() -replace '\s*\(Claude Code\)$', '')) } else { Write-Note 'Claude Code: not found.' }
-if ($git) { Write-Done ('Git ' + (((& $git.Source --version 2>$null) -join ' ').Trim() -replace '^git version\s*', '')) } else { Write-Note 'Git: not found.' }
+if ($claude) { Write-Done ('Claude Code ' + (((Invoke-Program -FilePath $claude.Source -Arguments @('--version')) -join ' ').Trim() -replace '\s*\(Claude Code\)$', '')) } else { Write-Note 'Claude Code: not found.' }
+if ($git) { Write-Done ('Git ' + (((Invoke-Program -FilePath $git.Source -Arguments @('--version')) -join ' ').Trim() -replace '^git version\s*', '')) } else { Write-Note 'Git: not found.' }
 
 # The two speech options: looked for always in a guided run (the question says when one is unavailable),
 # and required when the option was given.
@@ -184,7 +186,7 @@ if ($guided -or $Dictation) {
 $wslOk = $false
 if ($guided -or $Tts) {
     $wsl = Get-Command wsl.exe -ErrorAction SilentlyContinue | Select-Object -First 1
-    if ($wsl) { & $wsl.Source --status *> $null; $wslOk = ($LASTEXITCODE -eq 0) }
+    if ($wsl) { $null = Invoke-Program -FilePath $wsl.Source -Arguments @('--status'); $wslOk = ($LASTEXITCODE -eq 0) }
     if ($wslOk) { Write-Done 'WSL 2 (for the computer voice)' }
     elseif ($Tts) {
         Write-Host ''
@@ -393,8 +395,8 @@ if ($doTts) {
     $hasDistro = @(Get-WslDistros) -contains $DistroName
     $ready = $false
     if ($hasDistro) {
-        $head = (& wsl.exe -d $DistroName -u root -- bash -c 'if test -x /opt/tontaube/.venv/bin/python && id tontaube >/dev/null 2>&1; then git -C /opt/tontaube rev-parse HEAD; fi' 2>$null) -join ''
-        $ready = ($commit -and $head.Trim() -eq $commit)
+        # git runs as the checkout's owner, its errors stay in the distro, and no answer means "not installed".
+        $ready = Test-VoiceServerReady -Install (Get-VoiceServerInstall -Distro $DistroName) -Commit $commit
     }
     if ($ready) {
         [void]$already.Add('The computer voice is installed in the WSL distro "' + $DistroName + '"')
@@ -407,13 +409,10 @@ if ($doTts) {
                 & wsl.exe --install Ubuntu-24.04 --name $DistroName --location $location --no-launch
                 if ($LASTEXITCODE -ne 0) { throw 'WSL could not create the distro (see above).' }
             }
-            $script = ([IO.File]::ReadAllText($setupSh)).Replace("`r", '')
-            $old = $OutputEncoding
-            try {
-                $OutputEncoding = New-Object Text.UTF8Encoding $false
-                $script | & wsl.exe -d $DistroName -u root -- bash -s | ForEach-Object { Write-Host ('      ' + $_) }
-            } finally { $OutputEncoding = $old }
-            if ($LASTEXITCODE -ne 0) { throw 'The setup script in WSL failed (see above). It is safe to run setup again.' }
+            # Given to bash on its standard input byte for byte (Invoke-WithInput), not piped: PowerShell adds a CR LF to
+            # what it pipes, and bash would run that lone CR as one more command and fail after everything else worked.
+            $code = Invoke-WithInput -FilePath 'wsl.exe' -Arguments @('-d', $DistroName, '-u', 'root', '--', 'bash', '-s') -Text ([IO.File]::ReadAllText($setupSh))
+            if ($code -ne 0) { throw ('The setup script in WSL failed (exit code ' + $code + ', see above). It is safe to run setup again.') }
             'installed'
         }
     }
@@ -426,12 +425,12 @@ if ($doPlugin) {
         [void]$already.Add('The Claude Code plugin (' + $pluginHave + ') is installed')
     } else {
         Add-Step 'Add the Claude Code plugin' ($pluginName + ', from this project''s marketplace on GitHub. Sessions that are already open pick it up when they start again.') {
-            $listed = ((& $claude.Source plugin marketplace list 2>$null) -join "`n") -match '(?m)^\s*\W*\s*cuff-code\s*$'
+            $listed = ((Invoke-Program -FilePath $claude.Source -Arguments @('plugin', 'marketplace', 'list')) -join "`n") -match '(?m)^\s*\W*\s*cuff-code\s*$'
             if (-not $listed) {
-                $out = & $claude.Source plugin marketplace add cmthoman-dev/cuff-code 2>&1
+                $out = Invoke-Program -FilePath $claude.Source -Arguments @('plugin', 'marketplace', 'add', 'cmthoman-dev/cuff-code') -MergeErrors
                 if ($LASTEXITCODE -ne 0) { throw ('Claude Code could not add the marketplace: ' + (($out | Select-Object -Last 2) -join ' ')) }
             }
-            $out = & $claude.Source plugin install ($pluginName + '@cuff-code') 2>&1
+            $out = Invoke-Program -FilePath $claude.Source -Arguments @('plugin', 'install', ($pluginName + '@cuff-code')) -MergeErrors
             if ($LASTEXITCODE -ne 0) { throw ('Claude Code could not install the plugin: ' + (($out | Select-Object -Last 2) -join ' ')) }
             'installed (' + $pluginName + ')'
         }
@@ -534,7 +533,7 @@ $bridgeUp = Test-Port -Port $effectivePort
 $health = $null
 if ($bridgeUp) {
     Write-Section 'Checking the installation'
-    $health = Get-DoctorSummary -Lines @(& $node.Path $startJs --doctor --fast 2>&1)
+    $health = Get-DoctorSummary -Lines @(Invoke-Program -FilePath $node.Path -Arguments @($startJs, '--doctor', '--fast') -MergeErrors)
     foreach ($line in $health.Problems) { Write-Host ('  ' + $line) }
     Write-Host ('  Health check: ' + $health.Ok + ' passed, ' + $health.Warn + ' warning(s), ' + $health.Fail + ' failed.' + $(if ($health.Warn + $health.Fail -gt 0) { ' The full list: node "' + $startJs + '" --doctor' } else { '' }))
 }

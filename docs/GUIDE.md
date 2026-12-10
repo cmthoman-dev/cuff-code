@@ -21,6 +21,7 @@ scroll. A long press does something extra where this guide says so. In a chat, s
   - [Threads](#threads)
 - [Chats](#chats)
   - [Answering a question with taps](#answering-a-question-with-taps)
+  - [Answering a permission prompt in the chat](#answering-a-permission-prompt-in-the-chat)
   - [Model and effort](#model-and-effort)
   - [Tasks and background jobs](#tasks-and-background-jobs)
   - [Updates: switching chats](#updates-switching-chats)
@@ -65,7 +66,8 @@ scroll. A long press does something extra where this guide says so. In a chat, s
 <img src="guide/annotated/home-lower.png" width="340" alt="Home screen, further down">
 
 1. **Your sessions**: your Claude desktop and terminal sessions by title, with their helpers and
-   when they last changed. *Working…* means Claude is busy in it; *Paused* means it belongs to a
+   when they last changed. *Working…* means Claude is busy in it; *Waiting for permission* that it is
+   blocked on a permission prompt ([in the chat](#answering-a-permission-prompt-in-the-chat)); *Paused* means it belongs to a
    claude.ai account the Claude app isn't signed in to, so it can't answer until you switch the app
    to that account. Long-press one to archive it.
 2. **Another session**: open any of them to read and reply.
@@ -257,6 +259,53 @@ Code; see [the bridge](BRIDGE.md#answering-a-sessions-question-from-the-watch)),
 running since before the question was asked. Where it isn't, the question shows as text with *Answer
 at the computer or in the Claude app*, as a plan to approve always does. Typing your answer into Reply
 isn't offered while a question waits.
+
+#### Answering a permission prompt in the chat
+
+When Claude is about to do something it needs your permission for (run a command, edit a file), the
+[notification](#permission-requests) comes, and the prompt also shows in the chat it belongs to, under
+the last message, for as long as it waits. So a notification you dismissed or missed is not the end of
+it: open the chat.
+
+<img src="guide/annotated/chat-permission.png" width="340" alt="A chat waiting for permission">
+
+1. **Waiting for permission**, and the folder the chat works in. The chat shows this instead of
+   *Claude is working…*, and so do the lists ([below](#waiting-for-permission-in-the-lists)).
+2. **What it asks**: *Allow* and the tool, with the command or file name under it (a long command is
+   cut at 300 characters, and says so). When more prompts of the chat wait behind this one, it says how
+   many; the next shows once this one is answered.
+
+<img src="guide/annotated/chat-permission-lower.png" width="340" alt="The answers to a permission prompt">
+
+1. **Allow**: just this once.
+2. **The choices the prompt offers**, if any: *Always allow* a command like this one in this
+   project, *Allow this session*, or *Allow all edits* for this session. These are the "Yes, and don't
+   ask again" lines of the prompt at the computer, and do the same. The button shows all of what the
+   choice allows, over as many lines as it takes, and where it applies (*this project*, *everywhere*)
+   on the last line, never cut. (They need the *cuff-code* plugin
+   from this release; with an older one only Allow and Deny show.)
+3. **Deny**: Claude is told no ("Denied from the watch.").
+
+The answer is the same as the notification's: whichever you answer first, in the chat, on the
+notification or at the computer, counts, and the prompt leaves the other two. The chat says *Allowed ·
+Claude carries on* (or *Denied*) and goes back to *Claude is working…*. A tap that comes after the prompt
+was answered elsewhere says *Already answered*.
+
+<img src="guide/annotated/chat-dim-permission.png" width="340" alt="A dimmed chat waiting for permission">
+
+Dimmed in conversation mode:
+
+1. **Waiting for permission** is the chat's status line.
+2. **What it asks**, as on the card. Tap to light the screen and answer.
+
+##### Waiting for permission in the lists
+
+<img src="guide/annotated/home-permission.png" width="340" alt="A chat waiting for permission in the list">
+
+1. **Waiting for permission**: a chat blocked on a prompt says so in Your sessions, a project's
+   threads say so in *Threads*, and the project's row says *waiting for permission*. The
+   [tile](#tile) counts it among the chats that need you, and the [Updates](#updates-switching-chats)
+   page lists it first, as *Asks permission*.
 
 ### Model and effort
 
@@ -473,9 +522,12 @@ only says *A chat needs you*: the command stays hidden until you open the notifi
 
 1. **Allow** lets it go ahead; **Deny** refuses it ("Denied from the watch."). A short message on
    the watch confirms.
-2. The same prompt waits on the computer. Whichever you answer first counts, and when you answer
-   at the computer the notification leaves the watch.
-3. Left alone, nothing changes: the computer keeps asking, for up to 8 hours.
+2. The same prompt waits on the computer, and in its chat on the watch, where it can be answered too,
+   with the "don't ask again" choices the prompt offers as well
+   ([Answering a permission prompt in the chat](#answering-a-permission-prompt-in-the-chat)).
+   Whichever you answer first counts, and the notification leaves the watch however it was answered.
+3. Left alone, nothing changes: the computer keeps asking, for up to 8 hours, and the chat says
+   *Waiting for permission*.
 
 A question Claude asks with options is not a permission request: there is no Allow for it, as that
 would skip the question. It comes as a question notification, and you answer it
@@ -512,18 +564,77 @@ is off, full strength when it is on.
   A reply you open from a notification is read and treated the same way.
 - Long-press one of Claude's messages to hear the chat from there, including what Claude adds while
   it works; tap the chat to stop.
-- The screen stays dim through the whole conversation. With the watch's always-on display on, conversation
+- **Playback controls.** In conversation mode, while a reply is read aloud or paused, long-press the chat
+  to open the playback controls over it: previous, pause or resume, and next. Nothing shows until you do,
+  so the chat looks as ever while it reads. They close by themselves about four seconds after you opened
+  them or last pressed one, when the reading ends, or when you tap outside the buttons; that tap only
+  closes them (the reading goes on, and nothing under it opens). Reply stays at the bottom and works as
+  usual. While nothing is read, a long press hears the chat from there as above; outside conversation
+  mode it always does.
+
+  <img src="guide/annotated/chat-reading.png" width="250" alt="A chat reading a reply aloud, with the playback controls open"> <img src="guide/annotated/chat-reading-paused.png" width="250" alt="The same chat with the reading paused"> <img src="guide/annotated/project-reading.png" width="250" alt="A project's chat reading a reply aloud, with the playback controls open">
+
+  1. **Playback controls**, left to right, under the status (*Reading* or *Paused*):
+     - **Previous message**: starts the message being read again; near its start (its first three seconds
+       or so), or once the reading has ended, it goes back to the message before and reads that, and on
+       from there. The message before is the reply before it in the chat, also one you heard before you
+       opened the chat or before your last answer (up to ten back).
+     - **Pause** and **Resume** (the middle button, in the accent colour; second picture): resuming carries
+       on mid-message, from the start of the sentence it paused in, so no word is lost; in a long sentence
+       (a list read in one breath, say) from the part of it it had got to, not from its start. While paused the
+       dimmed status reads *Paused*, and the microphone doesn't open. A pause left for ten minutes ends the
+       reading.
+     - **Next message**: skips the rest of the message being read (one you have already read on screen,
+       say) and goes on to the next; on the last one the reading ends.
+
+  Previous and Next also resume a paused reading. A message here is one piece of reading: a reply, or the
+  new replies read together when several came at once.
+- **The dial changes the volume** while a reply is read aloud or paused (in conversation mode or not): turn
+  the crown or bezel clockwise for louder, anticlockwise for quieter, about one volume step per click. The
+  level shows for a moment as a thin arc along the right edge, beside the crown, and fades about a second
+  after the last change. It is the watch's media volume, so it sets the speaker or, with earbuds paired
+  to the watch, the earbuds. When nothing is being read the dial scrolls the chat as usual. On the dimmed
+  screen it doesn't change the volume: wake the screen first.
+
+  <img src="guide/annotated/chat-reading-volume.png" width="250" alt="The reading's volume at the right edge while the dial changes it">
+- **Earbuds and headset buttons** do the same without touching the watch, for any reading (in
+  conversation mode or not): reading aloud is a media session, like a music app's. Play/pause (a single tap on most earbuds) pauses or resumes, next and
+  previous (often a double or triple tap) skip between messages, and stop ends the reading. The watch's
+  media controls show it too, as *Claude* with the message's first words. When the reading ends the
+  buttons stay with Cuff Code for a minute, so Previous can still hear the last message again, then go back
+  to whatever played before. They do nothing while the microphone is open for your answer.
+- How long the screen stays lit is one setting for all of conversation mode, **Screen timeout**
+  ([Voice settings](#voice-settings)): reading a reply, waiting for one and dictating alike. It is **System default** to start
+  with: the system timeout, and everything below holds as written. Set to 15 or 30 seconds, 1 or 2
+  minutes, the app keeps the screen lit that long after you last touched the screen or turned the crown,
+  a reply started to be read or the microphone opened (each starts the count again), then lets it dim.
+  The system timeout still applies on top, so a choice shorter than it changes nothing. Longer
+  times cost battery.
+- **Roll your wrist over to dim the screen.** Turn the watch face down (the screen facing the ground,
+  past about 40 degrees from straight down) and hold it there for a moment (0.4 seconds): the screen
+  dims at once and the Screen timeout count ends; the conversation carries on dimmed as below. Raise
+  your wrist, touch the screen or turn the crown and it is back as usual. It works the same with any
+  Screen timeout, System default included, and only in conversation mode, in a chat or on the
+  dictation screen; the motion sensor is listened to only then, while the screen is lit. It doesn't
+  dim the dictation screen while sending by itself is paused (below).
+- The screen stays dim through the whole conversation (unless you chose a Screen timeout). With the watch's always-on display on, conversation
   mode never lights it: the reply is read,
   the microphone opens (with a short buzz so you know to answer without looking, only when it opens by
   itself, not when you tap Reply) and your answer is heard, all with the watch in its dimmed always-on
   state. While it waits for a reply, reads one or listens, the app shows a small status icon, which
-  keeps it from going back to the watch face. While dimmed, the dictation screen is plain: the status
+  keeps it from going back to the watch face. Its text says which (*Waiting for the reply*, *Reading the
+  reply*, *Reading paused* while you have paused it, *Listening for you* only while the microphone is open), and it goes as soon as that is over, or
+  when you leave the app (a reply still awaited keeps it, with reply notifications on). With the screen
+  awake and nothing going on there is none. The icon is a notification, so turning conversation mode on
+  asks to allow notifications if they are not allowed yet (Android 13 and later). It turns on either way, but
+  without notifications the watch may leave the chat when the screen dims, and it says so. If you say no, it
+  asks again the next time you turn conversation mode on, until Android stops showing the question. While dimmed, the dictation screen is plain: the status
   and the last words in grey on black, no buttons. When a pause is about to send your answer, the
   seconds left show at the top in a thin ring that runs out, and the status reads *Sending*; text waiting to be checked reads *Touch to send*. Touch the screen or turn the crown to wake it when
   you want to see more or use the buttons. Waking it while it listens also pauses sending by itself,
   so you have time to back up or fix a word; hold Send to resume, or tap it to send. While sending by
   itself is paused, the screen stays lit with its buttons showing, since nothing would send from a
-  dimmed screen; it dims again once you resume or send. Without the always-on display the screen goes fully dark while you wait,
+  dimmed screen, whatever the Screen timeout; it dims again once you resume or send. Without the always-on display the screen goes fully dark while you wait,
   and listening stops as it always has when the screen goes off; but when the reply arrives the
   watch lights the screen to read it. That is a notification, *Reading the reply* (channel *Wake
   for conversation replies*), that opens the chat in front; the reading and the microphone then carry on
@@ -535,7 +646,8 @@ is off, full strength when it is on.
   dim grey inside the edge. No list, reply text or animation. It is redrawn only when the state changes,
   and the time moves on with the watch's own once-a-minute update of its dimmed screen (no timer of
   the app's own), in the watch's 12- or 24-hour setting.
-  The status is *Listening* while the microphone is open, *Reading* while a reply is read,
+  The status is *Listening* while the microphone is open, *Reading* while a reply is read, *Paused*
+  while its reading is paused,
   *Sending*, *Claude is working* (*Thread is working* for a Remote Control thread) while the turn
   runs, *Waiting for Claude* after you have sent something, *Needs your answer* when it stopped on
   a question, *Loading* while the chat is still loading, the error's own words if something went
@@ -563,6 +675,16 @@ is off, full strength when it is on.
      line or list is cut with an ellipsis, and where several questions wait it shows the first and how
      many more (*+1 more*; a project's chat says *3 questions* above its first). The chat's title
      gives way to it. Say the answer with Reply, or brighten the screen to tap an option.
+  6. **Reading controls**, only while a reply is read aloud or paused (fourth and fifth pictures): previous,
+     pause or resume, and next, as thin outlines just above Reply, each with a touch area 48 dp across. They
+     do what the playback controls of the lit chat do and need no long press (nothing is covered here); the
+     title and status move up to make room. A control works the moment you touch it. Most watches light
+     the screen at a touch on the dimmed screen: the chat then comes back with the playback controls already
+     open, so you can press again (back another message, say) without a long press. They close by
+     themselves as ever.
+
+  <img src="guide/annotated/chat-dim-reading.png" width="260" alt="A chat, dimmed in conversation mode, reading a reply aloud">
+  <img src="guide/annotated/chat-dim-paused.png" width="260" alt="A chat, dimmed in conversation mode, with the reading paused">
 - Reading stops when you leave the app. Back in the chat, what came in meanwhile is read.
 - Each chat remembers what you've heard, even after the app or watch restarts. Open it again in
   conversation mode and the reading picks up from where it stopped, then the microphone opens. A chat you
@@ -672,6 +794,16 @@ After **Stop and edit**, or when the speech can't be finished cleanly:
 
 This screen has just Cancel and Send, side by side at the bottom.
 
+The recording is sent to the computer marked as a voice sample, so it is only ever saved as your
+voiceprint: it is never written down as text or sent as a message. If it isn't saved, the screen says
+why, with **Again** to record once more and **Close** to leave:
+
+- *Voice match isn't set up on your computer: its voice model is missing.* The model is downloaded the
+  first time, and only the exact file is used. **Install guide** (in place of Again) opens the setup guide
+  on your phone at the part that says what to do ([SETUP.md](SETUP.md#6-optional-dictation-on-your-computer)).
+- *Nothing was saved: your computer didn't answer in time.*
+- The speech server's reason, such as *Not enough speech*: read the whole passage aloud, then **Again**.
+
 ### Voice settings
 
 These are the **Dictation** and **Conversation mode** sections of [Settings](#settings).
@@ -710,6 +842,15 @@ The rows from **Pause before new sentence** to **Match strictness** are for dict
 
 Just below it, **Watch voice** lists the watch's voices by number; picking one reads a line in it.
 
+<img src="guide/annotated/settings-screen-timeout.png" width="340" alt="Screen timeout setting"> <img src="guide/annotated/choice-screen-timeout.png" width="340" alt="The answers of Screen timeout">
+
+Under it, **Screen timeout**: how long conversation mode keeps the screen lit after a touch, a turn of the
+crown, a reply starting to be read or the microphone opening, on every screen of the conversation
+(reading, waiting, dictating). **System default** to start with: the app holds nothing and the system
+timeout applies, as before. Or 15 seconds, 30 seconds, 1 minute or 2 minutes (the row reads, say, *Lit for
+30 seconds*); longer costs battery. Rolling your wrist over dims the screen at once whatever this is
+([Conversation mode](#conversation-mode)).
+
 #### Changing a setting
 
 <img src="guide/annotated/choice-dictation.png" width="340" alt="The answers of the Dictation setting"> <img src="guide/annotated/choice-send-after-a-pause.png" width="340" alt="The answers of Send after a pause">
@@ -718,8 +859,9 @@ No setting changes when you tap its row. The row names what is in use, and a tap
 every answer, some with a line saying what it does. Here, **Dictation** and **Send after a pause**:
 
 1. **The answer in use**, in the theme's colour with a tick. Tap it to keep it.
-2. **Another answer**. Tap it to change the setting; the watch goes back to where you were. A longer
-   list scrolls.
+2. **Another answer**. Tap it to change the setting: the tick moves to it and the screen stays, so
+   you can see what is now in use. Swipe back and Settings is where you left it, not at its top. A
+   longer list scrolls.
 
 For **Dictation**, **Computer** first asks your computer whether the speech server is installed
 (*Checking…*). If it is, the watch starts it there and then, so your first dictation doesn't wait, and
@@ -777,10 +919,9 @@ A row names what is in use; a tap opens its answers on a screen of their own
 <img src="guide/annotated/settings-2.png" width="340" alt="Settings: text width and ring updates">
 
 1. **Chat text width**: Wide, Medium, Narrow or Narrowest.
-2. **Ring updates**: how often the rings update while the app is open (every 1, 2, 5 or 15
-   minutes, or off).
-3. **Ring updates on use**: opening a screen or sending updates the rings, at most this often (every
-   15 or 30 seconds, or 1, 2 or 5 minutes, or off).
+2. **Ring updates**: how often the watch asks for the rings' figures by itself, every 5, 15, 30 or
+   60 minutes. While you chat, the replies bring the figures with them, so the rings follow along
+   and nothing more is asked; this setting is for the rest, such as a chat sitting idle.
 
 ### Theme
 
@@ -833,8 +974,8 @@ What a notification shows depends on who might see the watch. The commands, repl
 are kept off a locked or dimmed watch: it shows only *A chat replied* or *A chat needs you* until
 you open the notification. Android sorts them into four kinds under Cuff Code, each of which can
 be switched off in the watch's notification settings: *Claude's replies*, *Permission requests*
-(which vibrates), *Wake for conversation replies* ([Conversation mode](#conversation-mode)) and *Waiting for a conversation reply*, a
-quiet ongoing one that shows while conversation mode waits for a reply.
+(which vibrates), *Wake for conversation replies* ([Conversation mode](#conversation-mode)) and *Conversation mode in progress*, a
+quiet ongoing one that shows while conversation mode waits for a reply, reads one or listens.
 
 ### Chats and projects
 
@@ -941,8 +1082,17 @@ save it, or **Cancel**. The command carries the bridge's pairing link, as the se
 
 <img src="guide/annotated/settings-12.png" width="340" alt="Settings: about">
 
-1. **Licences**: the open-source libraries the watch app is built from, each with its licence, as
-   a plain scrolling list. The phone app has the same list.
+The version of each part of Cuff Code; the three work best at the same version.
+
+1. **Watch app**: this app's own version.
+2. **Phone app**: the phone app's, as it last said it to the bridge. *Not known yet* means the
+   bridge has not heard from it since it was updated.
+3. **Bridge**: the bridge's, which also says when it is a release candidate or runs from a git
+   checkout. *Not reachable* when the watch could not ask.
+
+The phone app lists the same under **Versions**, and the bridge's setup page too. Below them,
+**Licences**: the open-source libraries the watch app is built from, each with its licence, as
+a plain scrolling list. The phone app has the same list.
 
 ## Updating the pictures
 

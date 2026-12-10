@@ -9,6 +9,9 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipe
+import androidx.compose.ui.test.click
+import androidx.compose.ui.test.longClick
+import androidx.compose.ui.test.performRotaryScrollInput
 import androidx.test.core.app.ApplicationProvider
 import com.github.takahirom.roborazzi.captureRoboImage
 import javax.net.ssl.SSLServerSocket
@@ -48,7 +51,7 @@ class GuideScreens {
         }
         CuffThemes.current = CuffThemes.default
         Rings.passiveSec = 0
-        Rings.onUseSec = 0
+        SettingsPlace.top()
         Rings.weekly = 42
         Rings.textWidth = 1
         Rings.fiveHour = -1
@@ -94,7 +97,7 @@ class GuideScreens {
     }
 
     /** Shows [screens] (the last on top) and saves a picture once [ready] is on screen. */
-    private fun shot(name: String, vararg screens: Screen, ready: String, scroll: Int = 0, tap: String? = null, after: Int = 0, settle: Int = 0, nudge: Float = 0f, page: String? = null, pages: Int = 1, dim: Boolean = false, voice: Boolean = false) {
+    private fun shot(name: String, vararg screens: Screen, ready: String, scroll: Int = 0, tap: String? = null, after: Int = 0, settle: Int = 0, nudge: Float = 0f, page: String? = null, pages: Int = 1, dim: Boolean = false, voice: Boolean = false, reading: String? = null, pause: Boolean = false, overlay: Boolean = false) {
         val settings = Settings(context)
         val stack = mutableStateListOf(*screens)
         // The clock moves only when told: a chat that is working polls forever, and with the clock
@@ -144,6 +147,18 @@ class GuideScreens {
             swipes(after)
         }
         repeat(10) { step() }
+        // A reply being read aloud in conversation mode (it hangs at the pretend bridge, so it stays being read).
+        // [overlay]: a long press on the chat opens the playback overlay. [pause]: the reading is paused (by the
+        // overlay's button when it is open).
+        if (reading != null) {
+            val reader = startReading(reading)
+            if (overlay) openOverlay()
+            if (pause) {
+                if (overlay) compose.onNode(androidx.compose.ui.test.hasContentDescription("Pause reading")).performClick() else reader.togglePause()
+                until("the reading never paused") { org.robolectric.shadows.ShadowLooper.idleMainLooper(); reader.paused && (!overlay || described("Resume reading")) }
+            }
+            repeat(6) { org.robolectric.shadows.ShadowLooper.idleMainLooper(); step() }
+        }
         // The watch dimmed in conversation mode: the chat is drawn as plain words on black (see Dimmed).
         if (dim) {
             Voice.on = true
@@ -164,6 +179,9 @@ class GuideScreens {
     fun lightAgain() {
         Voice.on = false
         Showing.ambient = false
+        Voice.current?.pause()
+        speech.countDown()
+        ReadingVolume.hide()
     }
 
     /** A swipe from the right of the screen to its left (a page beside the current one comes in), or back with [back]. */
@@ -212,6 +230,34 @@ class GuideScreens {
     }
 
     private fun shows(text: String) = compose.onAllNodes(hasText(text, substring = true)).fetchSemanticsNodes().isNotEmpty()
+    private fun described(label: String) = compose.onAllNodes(androidx.compose.ui.test.hasContentDescription(label)).fetchSemanticsNodes().isNotEmpty()
+
+    /** Starts [text] being read aloud (in conversation mode unless [voice] is false); it hangs at the pretend bridge, so it stays being read. */
+    private fun startReading(text: String = READ_ALOUD, voice: Boolean = true): Reader {
+        speech = java.util.concurrent.CountDownLatch(1)
+        Voice.on = voice
+        Voice.computer = true
+        val reader = Voice.reader(context, Api(Settings(context), context))
+        reader.say(text)
+        until("the reading never started") { org.robolectric.shadows.ShadowLooper.idleMainLooper(); reader.reading }
+        repeat(3) { org.robolectric.shadows.ShadowLooper.idleMainLooper(); step() }
+        return reader
+    }
+
+    /** A long press in the middle of the screen. */
+    private fun longPressChat() {
+        compose.onRoot().performTouchInput { longClick(center) }
+        repeat(4) { org.robolectric.shadows.ShadowLooper.idleMainLooper(); step() }
+    }
+
+    private fun openOverlay() {
+        longPressChat()
+        until("the playback overlay never opened") { org.robolectric.shadows.ShadowLooper.idleMainLooper(); described("Pause reading") }
+    }
+
+    private fun idleSteps(n: Int) = repeat(n) { org.robolectric.shadows.ShadowLooper.idleMainLooper(); step() }
+
+    private fun overlayShown() = described("Pause reading") || described("Resume reading")
 
     /** Steps until [done], for up to ten seconds (the pretend bridge answers in real time). */
     private fun until(what: String, done: () -> Boolean) {
@@ -265,13 +311,16 @@ class GuideScreens {
     private fun tapButton(label: String) {
         val button = hasText(label) and androidx.compose.ui.test.hasClickAction()
         var tries = 0
+        val seen = mutableListOf<String>()
         while (true) {
-            check(tries++ < 24) { "$label never came to the middle of the screen" }
+            check(tries++ < 24) { "$label never came to the middle of the screen (where it was: $seen)" }
             val found = compose.onAllNodes(button).fetchSemanticsNodes()
-            if (found.isEmpty()) { swipes(1); continue }
-            val bounds = found.first().boundsInRoot
+            if (found.isEmpty()) { seen += "-"; swipes(1); continue }
+            // (Where it really is, not its bounds clipped to the screen: one just off the top has a clipped centre of 0.)
+            val node = found.first()
             val root = compose.onRoot().fetchSemanticsNode().boundsInRoot
-            val at = (bounds.center.y - root.top) / root.height
+            val at = (node.positionInRoot.y + node.size.height / 2f - root.top) / root.height
+            seen += "%.2f".format(at)
             if (at in 0.3f..0.7f) break
             swipes(if (at > 0.7f) 1 else -1)
         }
@@ -287,6 +336,73 @@ class GuideScreens {
         until("it did not say where to answer") { shows("Answer at the computer") }
         check(compose.onAllNodes(hasText("Roomy") and androidx.compose.ui.test.hasClickAction()).fetchSemanticsNodes().isEmpty()) { "there were buttons" }
         check(!shows("Send answer"))
+    }
+
+    /**
+     * A chat blocked on a permission prompt shows it under the last message, says it waits for permission, and
+     * answers it there: a choice the prompt offers goes to the bridge with its number, as the notification's answer
+     * does, and the buttons give way to what was answered.
+     */
+    @Test fun aPermissionPromptIsAnsweredInItsChat() {
+        posted.clear()
+        val stack = mutableStateListOf<Screen>(Screen.Home, Screen.Chat(PROJECT, "s-perm", "Run the trail tests"))
+        openChat(stack, ready = "Allow Bash?")
+        check(shows("Waiting for permission")) { "it did not say it waits for permission" }
+        check(!shows("Claude is working")) { "it said it was working" }
+        tapButton("Always allow")
+        until("the answer was not posted") { posted.any { it.first == "/api/permission/answer" } }
+        val sent = JSONObject(posted.single { it.first == "/api/permission/answer" }.second)
+        check(sent.getString("id") == "perm1" && sent.getBoolean("allow") && sent.getInt("option") == 0) { sent.toString() }
+        scrollTo("Allowed")
+        check(compose.onAllNodes(hasText("Deny") and androidx.compose.ui.test.hasClickAction()).fetchSemanticsNodes().isEmpty()) { "the buttons stayed after the answer" }
+    }
+
+    /**
+     * A lasting rule's button shows all of what it allows and, on the last line, where (here as long a rule as the
+     * bridge sends, 120 characters, cut there with "…"): nothing of it is hidden behind an ellipsis.
+     */
+    @Test fun aLongRuleShowsItsWholeTextAndScope() {
+        val stack = mutableStateListOf<Screen>(Screen.Home, Screen.Chat(PROJECT, "s-longrule", "Run the tile tests"))
+        openChat(stack, ready = "Allow Bash?")
+        scrollTo("this project")
+        val node = compose.onAllNodes(hasText("this project", substring = true), useUnmergedTree = true).fetchSemanticsNodes()
+            .first { androidx.compose.ui.semantics.SemanticsActions.GetTextLayoutResult in it.config }
+        val layouts = mutableListOf<androidx.compose.ui.text.TextLayoutResult>()
+        node.config[androidx.compose.ui.semantics.SemanticsActions.GetTextLayoutResult].action?.invoke(layouts)
+        val layout = layouts.single()
+        val text = layout.layoutInput.text.text
+        check(text.startsWith(LONG_RULE.substringBefore(" · "))) { text }
+        check((0 until layout.lineCount).none { layout.isLineEllipsized(it) } && !layout.hasVisualOverflow) {
+            "the detail was cut: ${layout.lineCount} lines of \"$text\""
+        }
+        check(layout.lineCount > 2) { "a 120-character rule on ${layout.lineCount} lines" }
+        val last = text.substring(layout.getLineStart(layout.lineCount - 1), layout.getLineEnd(layout.lineCount - 1)).trim()
+        check(last == "this project") { "the last line is \"$last\"" }
+    }
+
+    /** Deny from the chat: a plain no, with no choice named. */
+    @Test fun aPermissionPromptIsDeniedInItsChat() {
+        posted.clear()
+        val stack = mutableStateListOf<Screen>(Screen.Home, Screen.Chat(PROJECT, "s-perm", "Run the trail tests"))
+        openChat(stack, ready = "Allow Bash?")
+        tapButton("Deny")
+        until("the answer was not posted") { posted.any { it.first == "/api/permission/answer" } }
+        val sent = JSONObject(posted.single { it.first == "/api/permission/answer" }.second)
+        check(sent.getString("id") == "perm1" && !sent.getBoolean("allow") && !sent.has("option")) { sent.toString() }
+        scrollTo("Denied")
+    }
+
+    /** In the chat list a chat blocked on a prompt says so, not "Working". */
+    @Test fun aChatWaitingForPermissionSaysSoInTheList() {
+        homePermission = true
+        try {
+            val stack = mutableStateListOf<Screen>(Screen.Home)
+            openChat(stack, ready = "Trailhead")
+            // (Your sessions are further down the list: a lazy list draws only what is in view.)
+            scrollTo("Fix the sync test")
+            until("the list did not say it waits for permission") { shows("Waiting for permission") }
+            check(!compose.onAllNodes(hasText("Fix the sync test", substring = true) and hasText("Working", substring = true)).fetchSemanticsNodes().any()) { "it still said Working" }
+        } finally { homePermission = false }
     }
 
     /** Swipe right to left opens the page beside the chat. */
@@ -482,11 +598,10 @@ class GuideScreens {
             val stack = mutableStateListOf(Screen.Home, screen)
             compose.setContent { WatchApp(stack, api, settings) {} }
             until("the reply did not show") { org.robolectric.shadows.ShadowLooper.idleMainLooper(); shows(ready) }
-            val asked = Reader::class.java.getDeclaredField("unspoken").also { it.isAccessible = true }.get(reader) as List<*>
-            until("nothing was read") { org.robolectric.shadows.ShadowLooper.idleMainLooper(); asked.isNotEmpty() }
+            until("nothing was read") { org.robolectric.shadows.ShadowLooper.idleMainLooper(); reader.unread().isNotEmpty() }
             // (Long enough for the fresh copy, and for anything that would read it again.)
             repeat(60) { org.robolectric.shadows.ShadowLooper.idleMainLooper(); step() }
-            return asked.toList().map { item -> item!!.javaClass.getDeclaredField("text").also { it.isAccessible = true }.get(item) as String }
+            return reader.unread()
         } finally {
             reader.stop()
             speech.countDown()
@@ -583,6 +698,36 @@ class GuideScreens {
     @Test fun choiceAutoSend() = shot("choice-send-after-a-pause", Screen.Home, Screen.Display,
         Screen.Choice("Send after a pause", VOICE_AUTO_SENDS.map { (if (it > 0) "$it seconds" else "Off") to "" }, 0) { null }, ready = "5 seconds")
 
+    /** Conversation mode's Screen timeout: System default to start with, or 15 seconds to 2 minutes. */
+    @Test fun choiceScreenTimeout() = shot("choice-screen-timeout", Screen.Home, Screen.Display,
+        Screen.Choice("Screen timeout", SCREEN_TIMEOUTS.map { screenTimeoutLabel(it) to "" }, 0) { null }, ready = "15 seconds")
+
+    /**
+     * The Screen timeout row names the setting in use. A pick in its answers is kept and marked there, the answers
+     * stay up, and going back lands on Settings where it was left, not at its top.
+     */
+    @Test fun pickingAScreenTimeout() {
+        val settings = Settings(context)
+        check(settings.screenTimeout == 0) { "the default is ${settings.screenTimeout}" }
+        val stack = mutableStateListOf<Screen>(Screen.Home, Screen.Display)
+        compose.mainClock.autoAdvance = false
+        compose.setContent { WatchApp(stack, Api(settings, context), settings) {} }
+        until("Settings did not show") { shows("Weekly usage ring") }
+        // (Swipes, as the pictures do: the test library's scroll waits for an idle screen, and this one never is.)
+        swipes(25)
+        until("the row did not show") { shows("System default") }
+        compose.onNode(hasText("Screen timeout") and androidx.compose.ui.test.hasClickAction()).performClick()
+        until("its answers did not open") { stack.last() is Screen.Choice }
+        until("the answers did not show") { shows("15 seconds") && shows("30 seconds") }
+        compose.onNode(hasText("30 seconds") and androidx.compose.ui.test.hasClickAction()).performClick()
+        until("the pick did not take") { Settings(context).screenTimeout == 30 }
+        until("the pick is not marked") { shows("✓ In use") && shows("15 seconds") }
+        check(stack.last() is Screen.Choice) { "the answers closed by themselves" }
+        compose.runOnUiThread { stack.removeAt(stack.lastIndex) }
+        until("the row does not name it, where Settings was left") { shows("Lit for 30 seconds") }
+        check(!shows("Weekly usage ring")) { "Settings opened at its top again" }
+    }
+
     @Test fun notSetUpDictation() = shot("not-set-up-dictation", Screen.Home, Screen.NotSetUp(Missing.DICTATION), ready = "dictation speech server")
     @Test fun notSetUpVoice() = shot("not-set-up-voice", Screen.Home, Screen.NotSetUp(Missing.VOICE), ready = "computer voice server")
     @Test fun notSetUpVoiceMatch() = shot("not-set-up-voice-match", Screen.Home, Screen.NotSetUp(Missing.VOICE_MATCH), ready = "dictation speech server")
@@ -604,6 +749,20 @@ class GuideScreens {
     @Test fun chatVoiceOn() = shot("chat-voice-on", Screen.Home, chat, ready = "Next step", scroll = -12, voice = true)
     @Test fun chatTop() = shot("chat-top", Screen.Home, chat, ready = "Next step", scroll = -20)
     @Test fun needsAnswer() = shot("chat-question", Screen.Home, Screen.Chat(PROJECT, "s-ask", "Pick a map style"), ready = "Needs your answer")
+    /** A permission prompt in its chat: what it asks, then (scrolled) its answers. */
+    @Test fun chatPermission() = shot("chat-permission", Screen.Home, Screen.Chat(PROJECT, "s-perm", "Run the trail tests"), ready = "Allow Bash?", settle = 10)
+    @Test fun chatPermissionLower() = shot("chat-permission-lower", Screen.Home, Screen.Chat(PROJECT, "s-perm", "Run the trail tests"), ready = "Allow Bash?", settle = 10, scroll = 4)
+    /** A rule as long as the bridge sends one: the button grows to show all of it, and its scope. */
+    @Test fun chatPermissionLongRule() = shot("chat-permission-long-rule", Screen.Home, Screen.Chat(PROJECT, "s-longrule", "Run the tile tests"), ready = "Allow Bash?", settle = 10, scroll = 7)
+    @Test fun dimmedChatPermission() {
+        shot("chat-dim-permission", Screen.Home, Screen.Chat(PROJECT, "s-perm", "Run the trail tests"), ready = "Allow Bash?", settle = 10, dim = true)
+        org.junit.Assert.assertEquals("Waiting for permission", Dimmed.plain?.status)
+    }
+    /** The chat list with a chat blocked on a permission prompt. */
+    @Test fun homePermission() {
+        homePermission = true
+        try { shot("home-permission", Screen.Home, ready = "Trailhead", scroll = 7) } finally { homePermission = false }
+    }
     @Test fun planCards() = shot("chat-plan", Screen.Home, Screen.Chat(PROJECT, "s-plan", "Offline maps plan"), ready = "Plan", scroll = -6)
     @Test fun fileCard() = shot("chat-file", Screen.Home, Screen.Chat(PROJECT, "s-plan", "Offline maps plan"), ready = "Plan")
     @Test fun chatTasks() = shot("chat-tasks", Screen.Home, chat, ready = "Next step", page = "Update the guide", settle = 10)
@@ -613,7 +772,245 @@ class GuideScreens {
     @Test fun chatUpdatesLower() { seedSeen(); shot("chat-updates-lower", Screen.Home, chat, ready = "Next step", page = "Pick a map style", pages = 2, settle = 10, scroll = 8) }
     @Test fun projectUpdates() { seedSeen(); shot("project-updates", Screen.Home, project, ready = "release notes", page = "Pick a map style") }
     @Test fun working() = shot("chat-working", Screen.Home, Screen.Chat(PROJECT, "s-busy", "Fix the sync test"), ready = "working", scroll = -1, settle = 40, nudge = -0.12f)
-    @Test fun dimmedChat() = shot("chat-dim", Screen.Home, chat, ready = "Next step", dim = true)
+    /**
+     * Conversation mode turned on while Claude is working: the reply is awaited from then on, so the ongoing
+     * notice says so and keeps the chat in front when the screen dims (seen on the emulated watch: it waited
+     * for nothing, as the wait started only when the chat began working). No picture.
+     */
+    @Test fun conversationModeTurnedOnMidTurnAwaitsTheReply() {
+        val settings = Settings(context)
+        Voice.on = false
+        Showing.awaitingVoice = false
+        compose.mainClock.autoAdvance = false
+        answers = java.util.concurrent.CountDownLatch(1)
+        compose.setContent { WatchApp(mutableStateListOf(Screen.Home, Screen.Chat(PROJECT, "s-busy", "Fix the sync test")), Api(settings, context), settings) {} }
+        repeat(3) { step() }
+        letAnswersLand()
+        val until = System.currentTimeMillis() + 15_000
+        while (compose.onAllNodes(hasText("working", substring = true)).fetchSemanticsNodes().isEmpty()) {
+            check(System.currentTimeMillis() < until) { "the chat never showed it was working" }
+            step()
+        }
+        org.junit.Assert.assertFalse(Showing.awaitingVoice)
+        try {
+            Voice.on = true // (as the long press on Reply sets it; the write is announced, as a tap's is)
+            androidx.compose.runtime.snapshots.Snapshot.sendApplyNotifications()
+            repeat(5) { step() }
+            org.junit.Assert.assertTrue("no reply awaited after conversation mode was turned on", Showing.awaitingVoice)
+        } finally {
+            Voice.on = false
+            Waiting.stop(context)
+        }
+    }
+    @Test fun dimmedChat() {
+        shot("chat-dim", Screen.Home, chat, ready = "Next step", dim = true)
+        // The status once: a question's block (status and question) only shows for a question.
+        val said = compose.onAllNodes(hasText("Your turn")).fetchSemanticsNodes().size
+        check(said == 1) { "the status shows $said times" }
+    }
+    @Test fun chatReading() = shot("chat-reading", Screen.Home, chat, ready = "Next step", scroll = -12, reading = READ_ALOUD, overlay = true)
+    @Test fun chatReadingPaused() = shot("chat-reading-paused", Screen.Home, chat, ready = "Next step", scroll = -12, reading = READ_ALOUD, overlay = true, pause = true)
+    @Test fun projectReading() = shot("project-reading", Screen.Home, project, ready = "release notes", reading = READ_ALOUD, overlay = true)
+
+    /** Nothing of playback shows on the lit chat until a long press opens the overlay; its buttons drive the reader. */
+    @Test fun readingControlsWaitForALongPress() {
+        openChat(mutableStateListOf(Screen.Home, chat))
+        swipes(-12) // (a reply of Claude's in the middle, for the long press)
+        val reader = startReading()
+        idleSteps(10)
+        check(!overlayShown()) { "playback controls showed before a long press" }
+        openOverlay()
+        compose.onNode(androidx.compose.ui.test.hasContentDescription("Pause reading")).performClick()
+        until("the pause button didn't pause") { org.robolectric.shadows.ShadowLooper.idleMainLooper(); reader.paused && described("Resume reading") }
+        compose.onNode(androidx.compose.ui.test.hasContentDescription("Resume reading")).performClick()
+        until("the resume button didn't resume") { org.robolectric.shadows.ShadowLooper.idleMainLooper(); !reader.paused }
+        compose.onNode(androidx.compose.ui.test.hasContentDescription("Next message")).performClick()
+        until("the next button didn't skip") { org.robolectric.shadows.ShadowLooper.idleMainLooper(); !reader.reading }
+        idleSteps(3)
+        check(!overlayShown()) { "the overlay stayed after the reading ended" }
+    }
+
+    /**
+     * What the ongoing notice is told: a reply being read is "reading", paused it is "paused" (not reading), and a
+     * line the app says, such as "Conversation mode on", is neither.
+     */
+    @Test fun aPausedReplyIsPausedNotReading() {
+        speech = java.util.concurrent.CountDownLatch(1)
+        Voice.on = true
+        Voice.computer = true
+        val reader = Voice.reader(context, Api(Settings(context), context))
+        reader.say("Conversation mode on", reply = false)
+        until("the line never started") { org.robolectric.shadows.ShadowLooper.idleMainLooper(); reader.reading }
+        check(!reader.readingReply && !reader.pausedReply) { "a line the app says counted as a reply" }
+        reader.togglePause()
+        check(reader.paused && !reader.pausedReply) { "a paused line counted as a paused reply" }
+        reader.stop()
+        reader.say(READ_ALOUD)
+        until("the reply never started") { org.robolectric.shadows.ShadowLooper.idleMainLooper(); reader.reading && !reader.paused }
+        check(reader.readingReply && !reader.pausedReply) { "the reply isn't reading" }
+        reader.togglePause()
+        check(!reader.readingReply && reader.pausedReply) { "paused, it still counts as reading" }
+        reader.togglePause()
+        check(reader.readingReply && !reader.pausedReply) { "resumed, it isn't reading" }
+    }
+
+    /** The reading's volume at the right edge, a moment after the dial changed it. */
+    @Test fun chatReadingVolume() {
+        openChat(mutableStateListOf(Screen.Home, chat))
+        swipes(-12)
+        startReading()
+        ReadingVolume.show(9, 0, 15)
+        idleSteps(3) // (well inside the second it shows)
+        compose.onRoot().captureRoboImage("../docs/guide/screens/chat-reading-volume.png")
+    }
+
+    private val audio get() = context.getSystemService(android.media.AudioManager::class.java)
+    @OptIn(androidx.compose.ui.test.ExperimentalTestApi::class)
+    private fun turnDial(detents: Int) {
+        val px = android.view.ViewConfiguration.get(context).scaledVerticalScrollFactor * detents
+        compose.onRoot().performRotaryScrollInput { rotateToScrollVertically(px) }
+        idleSteps(2)
+    }
+
+    /** While a reply is read aloud the dial changes the reading's volume, clockwise louder, and shows it at the edge. */
+    @Test fun theDialChangesTheVolumeWhileReading() {
+        openChat(mutableStateListOf(Screen.Home, chat))
+        swipes(-12)
+        val stream = ReadingVolume.stream
+        audio.setStreamVolume(stream, 5, 0)
+        startReading()
+        turnDial(3)
+        check(audio.getStreamVolume(stream) == 8) { "louder by three: ${audio.getStreamVolume(stream)}" }
+        check(ReadingVolume.shown) { "the level didn't show" }
+        turnDial(-2)
+        check(audio.getStreamVolume(stream) == 6) { "quieter by two: ${audio.getStreamVolume(stream)}" }
+        compose.mainClock.advanceTimeBy(ReadingVolume.SHOWN_MS + 600)
+        idleSteps(2)
+        check(!ReadingVolume.shown) { "the level stayed" }
+    }
+
+    /**
+     * With nothing read aloud the dial leaves the volume alone and goes on to the chat, which scrolls as ever.
+     * (That it scrolls is checked on the emulated watch: the test library's dial doesn't scroll a list here.)
+     */
+    @Test fun theDialLeavesTheVolumeWhenNothingIsRead() {
+        openChat(mutableStateListOf(Screen.Home, chat))
+        val stream = ReadingVolume.stream
+        audio.setStreamVolume(stream, 5, 0)
+        turnDial(6)
+        idleSteps(4)
+        check(audio.getStreamVolume(stream) == 5) { "the volume changed: ${audio.getStreamVolume(stream)}" }
+        check(!ReadingVolume.shown) { "the level showed" }
+    }
+
+    /**
+     * Next starts the next message at once, though the reading it leaves is still waiting on the bridge (a request
+     * that can't be cut short: here it hangs for good). Found on the emulated watch, where it took up to 8 s.
+     */
+    @Test fun nextDoesNotWaitForTheBridgeToAnswer() {
+        speech = java.util.concurrent.CountDownLatch(1)
+        Voice.on = true
+        Voice.computer = true
+        val reader = Voice.reader(context, Api(Settings(context), context))
+        fun asked(text: String) = posted.any { (path, body) -> path == "/api/speech" && text in body }
+        val first = "The beds go in this week."
+        val second = "Then the paths, with wood chips."
+        reader.say(first)
+        reader.say(second)
+        val until = System.currentTimeMillis() + 10_000
+        while (!asked(first)) { check(System.currentTimeMillis() < until) { "the first reading never started" }; java.lang.Thread.sleep(20) }
+        org.robolectric.shadows.ShadowLooper.idleMainLooper()
+        reader.next()
+        val by = System.currentTimeMillis() + 3_000
+        while (!asked(second)) { check(System.currentTimeMillis() < by) { "next waited on the reading it left" }; java.lang.Thread.sleep(20) }
+        check(reader.reading && second == reader.unread().firstOrNull()) { "not reading the next one: ${reader.unread()}" }
+    }
+
+    /** It closes by itself a while after it opened or a button was last pressed; the reading goes on. */
+    @Test fun theOverlayClosesByItself() {
+        openChat(mutableStateListOf(Screen.Home, chat))
+        swipes(-12) // (a reply of Claude's in the middle, for the long press)
+        val reader = startReading()
+        openOverlay()
+        compose.mainClock.advanceTimeBy(ReadingOverlay.CLOSE_AFTER_MS - 1_000)
+        idleSteps(1)
+        check(overlayShown()) { "closed too soon" }
+        // A press starts the time again.
+        compose.onNode(androidx.compose.ui.test.hasContentDescription("Pause reading")).performClick()
+        until("the pause button didn't pause") { org.robolectric.shadows.ShadowLooper.idleMainLooper(); reader.paused }
+        compose.mainClock.advanceTimeBy(ReadingOverlay.CLOSE_AFTER_MS - 1_000)
+        idleSteps(1)
+        check(overlayShown()) { "a press didn't keep it open" }
+        compose.mainClock.advanceTimeBy(1_500)
+        idleSteps(2)
+        check(!overlayShown()) { "it never closed by itself" }
+        check(reader.reading && reader.paused) { "closing changed the reading" }
+    }
+
+    /** A tap outside its buttons closes it, and does nothing else: the reading goes on and the chat stays. */
+    @Test fun aTapOutsideClosesTheOverlayOnly() {
+        val stack = mutableStateListOf(Screen.Home, chat)
+        openChat(stack)
+        swipes(-12)
+        val reader = startReading()
+        openOverlay()
+        compose.onRoot().performTouchInput { click(Offset(width * 0.5f, height * 0.25f)) }
+        idleSteps(4)
+        check(!overlayShown()) { "the tap didn't close it" }
+        check(reader.reading && !reader.paused) { "the tap stopped or paused the reading" }
+        check(stack.size == 2 && stack.last() == chat) { "the tap opened something: $stack" }
+    }
+
+    /** Outside conversation mode a long press while reading hears the chat from there, as it always has: no overlay. */
+    @Test fun theOverlayIsOnlyForConversationMode() {
+        openChat(mutableStateListOf(Screen.Home, chat))
+        swipes(-12) // (a reply of Claude's in the middle, for the long press)
+        val reader = startReading(voice = false)
+        longPressChat()
+        idleSteps(6)
+        check(!overlayShown()) { "the overlay opened outside conversation mode" }
+        until("the long press didn't read from there") { org.robolectric.shadows.ShadowLooper.idleMainLooper(); reader.unread().isNotEmpty() && READ_ALOUD !in reader.unread() }
+    }
+
+    /** With nothing being read, a long press hears the chat from there, in conversation mode too. */
+    @Test fun aLongPressWithNothingReadHearsFromThere() {
+        openChat(mutableStateListOf(Screen.Home, chat))
+        swipes(-12) // (a reply of Claude's in the middle, for the long press)
+        speech = java.util.concurrent.CountDownLatch(1)
+        Voice.on = true
+        Voice.computer = true
+        val reader = Voice.reader(context, Api(Settings(context), context))
+        check(!reader.reading)
+        longPressChat()
+        until("the long press didn't read from there") { org.robolectric.shadows.ShadowLooper.idleMainLooper(); reader.unread().isNotEmpty() }
+        idleSteps(4)
+        check(!overlayShown()) { "the overlay opened with no long press while reading" }
+    }
+    @Test fun dimmedChatReading() {
+        shot("chat-dim-reading", Screen.Home, chat, ready = "Next step", reading = READ_ALOUD, dim = true)
+        org.junit.Assert.assertEquals("Reading", Dimmed.plain?.status)
+    }
+    @Test fun dimmedChatPaused() {
+        shot("chat-dim-paused", Screen.Home, chat, ready = "Next step", reading = READ_ALOUD, pause = true, dim = true)
+        org.junit.Assert.assertEquals("Paused", Dimmed.plain?.status)
+    }
+    /**
+     * A watch that lights its screen at a touch on the dimmed chat takes the rest of the touch away: the finger
+     * is only ever seen going down. The control still works, and the lit chat comes back with the playback
+     * controls open, to press again without a long press.
+     */
+    @Test fun aDimmedControlWorksAsTheFingerGoesDownAndTheLitChatShowsTheControls() {
+        shot("chat-dim-reading", Screen.Home, chat, ready = "Next step", reading = READ_ALOUD, dim = true)
+        val reader = Voice.current ?: error("no reader")
+        check(!reader.paused && !ReadingOverlay.open)
+        compose.onNode(androidx.compose.ui.test.hasContentDescription("Pause reading")).performTouchInput { down(center) }
+        until("the dimmed control did nothing as the finger went down") { org.robolectric.shadows.ShadowLooper.idleMainLooper(); reader.paused }
+        compose.onRoot().performTouchInput { cancel() }
+        // The screen lights: the chat is back, with the controls up and the reading still paused.
+        Showing.ambient = false
+        until("the lit chat came back without the playback controls") { org.robolectric.shadows.ShadowLooper.idleMainLooper(); overlayShown() && described("Resume reading") }
+        org.junit.Assert.assertTrue(reader.paused)
+    }
     @Test fun dimmedChatQuestion() {
         shot("chat-dim-question", Screen.Home, Screen.Chat(PROJECT, "s-ask", "Pick a map style"), ready = "Needs your answer", dim = true)
         org.junit.Assert.assertEquals("Needs your answer", Dimmed.plain?.status)
@@ -650,16 +1047,17 @@ class GuideScreens {
     @Test fun voices() = shot("voices", Screen.Home, Screen.Display, Screen.Voices, ready = "Natural", scroll = 1, nudge = 0.2f)
     @Test fun settings1() = shot("settings-1", Screen.Home, Screen.Display, ready = "Weekly usage ring", scroll = 3)
     @Test fun settings2() = shot("settings-2", Screen.Home, Screen.Display, ready = "Weekly usage ring", scroll = 7, nudge = 0.12f)
-    @Test fun settings3() = shot("settings-3", Screen.Home, Screen.Display, ready = "Weekly usage ring", scroll = 13)
-    @Test fun settings4() = shot("settings-4", Screen.Home, Screen.Display, ready = "Weekly usage ring", scroll = 18)
-    @Test fun settings5() = shot("settings-5", Screen.Home, Screen.Display, ready = "Weekly usage ring", scroll = 22)
-    @Test fun settings6() = shot("settings-6", Screen.Home, Screen.Display, ready = "Weekly usage ring", scroll = 27, nudge = 0.12f)
+    @Test fun settings3() = shot("settings-3", Screen.Home, Screen.Display, ready = "Weekly usage ring", scroll = 11, nudge = 0.105f)
+    @Test fun settings4() = shot("settings-4", Screen.Home, Screen.Display, ready = "Weekly usage ring", scroll = 16, nudge = 0.105f)
+    @Test fun settings5() = shot("settings-5", Screen.Home, Screen.Display, ready = "Weekly usage ring", scroll = 20, nudge = 0.105f)
+    @Test fun settingsScreenTimeout() = shot("settings-screen-timeout", Screen.Home, Screen.Display, ready = "Weekly usage ring", scroll = 25, nudge = 0.162f)
+    @Test fun settings6() = shot("settings-6", Screen.Home, Screen.Display, ready = "Weekly usage ring", scroll = 27, nudge = 0.127f)
     @Test fun settings7() = shot("settings-7", Screen.Home, Screen.Display, ready = "Weekly usage ring", scroll = 31)
     @Test fun settings8() = shot("settings-8", Screen.Home, Screen.Display, ready = "Weekly usage ring", scroll = 35)
     @Test fun settings9() = shot("settings-9", Screen.Home, Screen.Display, ready = "Weekly usage ring", scroll = 40)
     @Test fun settings10() = shot("settings-10", Screen.Home, Screen.Display, ready = "Weekly usage ring", scroll = 44)
     @Test fun settings11() = shot("settings-11", Screen.Home, Screen.Display, ready = "Weekly usage ring", scroll = 46)
-    @Test fun settings12() = shot("settings-12", Screen.Home, Screen.Display, ready = "Weekly usage ring", scroll = 50)
+    @Test fun settings12() = shot("settings-12", Screen.Home, Screen.Display, ready = "Weekly usage ring", scroll = 52)
 
     /** The theme picker, and a chat in each colour scheme (the default first): the rings, bubbles, badge and buttons all follow it. */
     @Test fun themes() = shot("themes", Screen.Home, Screen.Display, Screen.Themes, ready = "Amber", scroll = 1)
@@ -690,6 +1088,8 @@ class GuideScreens {
 
     companion object {
         const val PROJECT = "D--code-trailhead-app"
+        /** A reply being read aloud in the reading pictures. */
+        const val READ_ALOUD = "The offline map is done. Tiles are cached for a week, and sync runs at night."
         /** The pretend bridge: https with a key of its own, as the bridge has ([TestBridgeKey]). */
         lateinit var server: SSLServerSocket
         /** The pretend bridge answers once this is counted down (open unless a test closes it). */
@@ -753,9 +1153,17 @@ class GuideScreens {
         private fun obj(vararg pairs: Pair<String, Any?>) = JSONObject().apply { pairs.forEach { (k, v) -> put(k, v ?: JSONObject.NULL) } }
         private fun arr(vararg items: Any) = JSONArray().apply { items.forEach { put(it) } }
 
-        private fun item(id: String, title: String, minutes: Long, busy: Boolean = false, project: String = PROJECT, resolved: Boolean = false, status: String = "", helpers: Int = 0, cloud: String = "") =
+        private fun item(id: String, title: String, minutes: Long, busy: Boolean = false, project: String = PROJECT, resolved: Boolean = false, status: String = "", helpers: Int = 0, cloud: String = "", permission: Boolean = false) =
             obj("project" to project, "id" to id, "title" to title, "updated" to ago(minutes), "threads" to 0, "helpers" to helpers,
-                "busy" to busy, "asking" to false, "cloud" to cloud, "alt" to "", "resolved" to resolved, "status" to status, "paused" to "")
+                "busy" to busy, "asking" to false, "cloud" to cloud, "alt" to "", "resolved" to resolved, "status" to status, "paused" to "", "permission" to permission)
+
+        /** A rule as long as the bridge sends one (cut at 120 characters with "…"), then its scope, as the bridge joins them. */
+        val LONG_RULE = ("Bash(./gradlew :app:testDebugUnitTest --tests dev.trail.offline.TileCacheTest --tests dev.trail.offline.DownloadQueueTest:*)").let {
+            if (it.length > 120) it.take(119) + "…" else it
+        } + " · this project"
+
+        /** The home list's working chat is blocked on a permission prompt (the pictures and tests of that set this). */
+        @Volatile var homePermission = false
 
         /** A chat on the Updates page (the home list's "recent"). */
         private fun update(id: String, title: String, minutes: Long, needs: String = "", text: String = "", where: String = "", cloud: String = "", project: String = PROJECT, coordinator: Boolean = false) =
@@ -780,7 +1188,7 @@ class GuideScreens {
         private fun answer(path: String, query: String): JSONObject = when (path) {
             "/api/home" -> obj(
                 "sessions" to arr(
-                    item("s-busy", "Fix the sync test", 2, busy = true),
+                    item("s-busy", "Fix the sync test", 2, busy = true, permission = homePermission),
                     item("s-trail", "Trail map offline mode", 35, helpers = 2),
                     item("s-icons", "Swap the app icons for the new set", 190),
                 ),
@@ -860,6 +1268,25 @@ class GuideScreens {
                         obj("question" to "Which extras?", "header" to "Extras", "multiSelect" to true, "options" to arr(
                             obj("label" to "Map", "description" to "A small map"), obj("label" to "Photos", "description" to "The trail photos"))),
                     ),
+                ),
+            ) else if ("s-longrule" in query) obj(
+                "messages" to arr(
+                    obj("role" to "user", "label" to "", "time" to fixed(3), "text" to "Run the tile cache tests.", "cards" to arr()),
+                ),
+                "busy" to true, "error" to "", "cloud" to "", "context" to 9, "ask" to "", "model" to "Opus 5.5 · high",
+                "permission" to obj(
+                    "id" to "perm2", "time" to fixed(1), "tool" to "Bash", "text" to "./gradlew :app:testDebugUnitTest --tests dev.trail.offline.TileCacheTest", "where" to "trailhead-app", "more" to 0,
+                    "options" to arr(obj("label" to "Always allow", "detail" to LONG_RULE)),
+                ),
+            ) else if ("s-perm" in query) obj(
+                "messages" to arr(
+                    obj("role" to "user", "label" to "", "time" to fixed(3), "text" to "Run the trail tests and fix what fails.", "cards" to arr()),
+                    obj("role" to "assistant", "label" to "", "time" to fixed(2), "text" to "Running the tests first.", "cards" to arr()),
+                ),
+                "busy" to true, "error" to "", "cloud" to "", "context" to 14, "ask" to "", "model" to "Opus 5.5 · high",
+                "permission" to obj(
+                    "id" to "perm1", "time" to fixed(1), "tool" to "Bash", "text" to "npm test -- --runInBand", "where" to "trailhead-app", "more" to 0,
+                    "options" to arr(obj("label" to "Always allow", "detail" to "Bash(npm test:*) · this project")),
                 ),
             ) else if ("s-plan" in query) obj(
                 "messages" to arr(
@@ -951,7 +1378,7 @@ class GuideScreens {
             "/api/voicematch" -> voiceMatch
             "/api/setup" -> obj("dictation" to dictationSetUp, "voice" to voiceSetUp)
             "/api/usage" -> obj("weekly" to 42, "at" to now, "context" to 46, "fable" to 12).also { if (fiveHour >= 0) it.put("fiveHour", fiveHour) }
-            "/api/settings" -> obj("workers" to obj("max" to 3, "model" to "sonnet", "effort" to "high"))
+            "/api/settings" -> obj("workers" to obj("max" to 3, "model" to "sonnet", "effort" to "high"), "version" to "2.2.0", "candidate" to "", "channel" to "release", "apps" to obj("watch" to "2.2.0", "phone" to "2.2.0"))
             else -> obj()
         }
     }

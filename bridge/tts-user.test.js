@@ -3,7 +3,7 @@ const test = require('node:test');
 const assert = require('node:assert');
 const fs = require('node:fs');
 const path = require('node:path');
-const { parseDetect, startAs, createStartPicker, DETECT_SCRIPT, DETECT_MARK, SUGGESTION } = require('./tts-user.js');
+const { parseDetect, startAs, wslArgs, createStartPicker, DETECT_SCRIPT, DETECT_MARK, SUGGESTION } = require('./tts-user.js');
 
 test('the distro\'s answer is read; anything else is no answer', () => {
   assert.strictEqual(parseDetect(DETECT_MARK + ' yes\n'), true);
@@ -17,6 +17,16 @@ test('the user and the shared uv when the distro has them, root and the old uv p
   assert.deepStrictEqual(startAs(true), { user: 'tontaube', uv: '/usr/local/bin/uv', root: false });
   assert.deepStrictEqual(startAs(false), { user: 'root', uv: '/root/.local/bin/uv', root: true });
   assert.deepStrictEqual(startAs(null), { user: 'root', uv: '/root/.local/bin/uv', root: true });
+});
+
+test('the user has no login shell, so wsl enters as root and runuser steps down to it; root runs directly', () => {
+  assert.deepStrictEqual(wslArgs('tontaube', startAs(true), 'cd /x && serve'),
+    ['-d', 'tontaube', '-u', 'root', '--', 'runuser', '-u', 'tontaube', '--', 'env', 'HOME=/home/tontaube', 'bash', '-lc', 'cd /x && serve']);
+  assert.deepStrictEqual(wslArgs('tontaube', startAs(false), 'cd /x && serve'),
+    ['-d', 'tontaube', '-u', 'root', '--', 'bash', '-lc', 'cd /x && serve']);
+  // `wsl -u tontaube` would go through the nologin shell setup.sh gives the user, and be refused.
+  assert.match(fs.readFileSync(path.join(__dirname, 'tts', 'setup.sh'), 'utf8'), /--shell \/usr\/sbin\/nologin "\$APP_USER"/);
+  assert.notStrictEqual(wslArgs('tontaube', startAs(true), 'x')[3], 'tontaube');
 });
 
 test('the distro is asked once; later starts use the answer; the suggestion is logged once', async () => {
@@ -75,7 +85,7 @@ test('the detection script checks exactly what setup.sh leaves', () => {
 test('bridge.js asks before it starts the server and uses the answer for the user and the uv path', () => {
   const src = fs.readFileSync(path.join(__dirname, 'bridge.js'), 'utf8');
   assert.match(src, /const as = await ttsStartAs\(\)/);
-  assert.match(src, /\['-d', TTS_DISTRO, '-u', as\.user, '--', 'bash', '-lc', run\]/);
+  assert.match(src, /spawn\('wsl\.exe', ttsUser\.wslArgs\(TTS_DISTRO, as, run\)/);
   assert.match(src, /as\.uv \+ ' run --frozen tontaube serve'/);
   assert.ok(!src.includes("'/root/.local/bin/uv run"), 'no hard-coded root uv in the start command');
 });

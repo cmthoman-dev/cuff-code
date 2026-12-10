@@ -6,8 +6,10 @@
 //   node scripts/release-notes.js --tag v2.1.0 [--commit <sha>] [--keys bridge/release-key.pub] [--notes docs/releases]
 // The tag may be a release candidate's, v2.1.0-rc.1.
 //
-// What someone must know before updating to a version goes first: docs/releases/X.Y.Z.md, when there is one (a
-// release candidate gets its version's).
+// The version's own notes go first: docs/releases/X.Y.Z.md, what is new and what someone must know before
+// updating (a release candidate gets its version's). Every release has them: with --require-notes a release's tag
+// (not a candidate's) whose version has none is refused, which is how the Release workflow and the dry run of the
+// staging-to-main pull request run this.
 'use strict';
 const crypto = require('crypto');
 const fs = require('fs');
@@ -29,6 +31,10 @@ if (!list.length) { console.error(file + ' has no keys'); process.exit(1); }
 const raw = 'https://raw.githubusercontent.com/cmthoman-dev/cuff-code/' + commit;
 const own = path.join(path.resolve(arg('--notes', path.join(__dirname, '..', 'docs', 'releases'))), tag.replace(/^v/, '').replace(/-rc\.\d+$/, '') + '.md');
 if (fs.existsSync(own)) console.log(fs.readFileSync(own, 'utf8').replace(/\r\n/g, '\n').trimEnd() + '\n');
+else if (process.argv.includes('--require-notes') && !/-rc\.\d+$/.test(tag)) {
+  console.error('No release notes for ' + tag + ': write ' + path.relative(process.cwd(), own) + ' (what is new, and what to do before updating, if anything).');
+  process.exit(1);
+}
 
 console.log([
   '## Checking this release',

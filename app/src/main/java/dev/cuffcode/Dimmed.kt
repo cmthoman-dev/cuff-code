@@ -8,6 +8,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.foundation.layout.padding
@@ -111,7 +112,8 @@ object Dimmed {
 
 /**
  * The dimmed chat: black, a grey status line and, below it, a Reply button drawn as a thin grey
- * outline, well inside the edge for the burn-in shift. No reply text, lists or motion: brighten the
+ * outline, well inside the edge for the burn-in shift; while a reply is read aloud, its reading controls
+ * just above Reply (see [DimmedReadingControls]). No reply text, lists or motion: brighten the
  * screen (a touch or the crown) to read, and the full chat with its buttons is there. The same look as
  * the dictation screen's dimmed version.
  */
@@ -136,10 +138,15 @@ fun DimmedChat(plain: Dimmed.Plain) {
         // above the middle, the status about two thirds down and Reply at the bottom, each well inside the
         // round edge at its height.
         fun row(bias: Float) = BiasAlignment(0f, bias)
+        // A reply being read aloud (or paused): its controls go just above Reply, and the title and status move up for them.
+        val reader = Voice.current?.takeIf { it.reading && plain.said.isEmpty() }
         Text(time, fontSize = 15.sp, color = Color(0xFF8C8C8C), textAlign = TextAlign.Center, maxLines = 1, modifier = Modifier.align(row(-0.65f)))
         if (plain.title.isNotEmpty() && plain.said.isEmpty()) Text(plain.title, fontSize = 12.sp, color = Color(0xFF6E6E6E), textAlign = TextAlign.Center, maxLines = 1, overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.align(row(-0.2f)).padding(horizontal = 36.dp))
-        if (plain.said.isEmpty()) Text(plain.status, fontSize = 12.sp, color = Color(0xFF8C8C8C), textAlign = TextAlign.Center, maxLines = 2, modifier = Modifier.align(row(0.27f)).padding(horizontal = 36.dp))
+            modifier = Modifier.align(row(if (reader != null) -0.4f else -0.2f)).padding(horizontal = 36.dp))
+        // (Placed from Reply up, a touch target's height above it, so the two never overlap whatever the screen's size.)
+        if (reader != null) DimmedReadingControls(reader, Modifier.align(row(0.83f)).offset(y = (-48).dp))
+        if (plain.said.isEmpty()) Text(plain.status, fontSize = 12.sp, color = Color(0xFF8C8C8C), textAlign = TextAlign.Center, maxLines = if (reader != null) 1 else 2,
+            modifier = Modifier.align(row(if (reader != null) -0.15f else 0.27f)).padding(horizontal = 36.dp))
         else Column(Modifier.align(row(0.1f)).padding(horizontal = 30.dp), horizontalAlignment = Alignment.CenterHorizontally) {
             // A waiting question: the status (which says so), then the question and its options, in the same dim greys.
             Text(plain.status, fontSize = 12.sp, color = Color(0xFF8C8C8C), textAlign = TextAlign.Center, maxLines = 1)

@@ -32,6 +32,11 @@ const { askNote, coordinatorNote, foundAt } = require('./questions.js');
 const { createSetupGuard } = require('./setup-guard.js');
 const { withTelemetryOff } = require('./speech-env.js');
 const ttsUser = require('./tts-user.js');
+const { opusPieces, pieceFrames } = require('./opus-pieces.js');
+const { usageOfLine } = require('./rate-limit.js');
+const { SHELL_PS } = require('./shell-ps.js');
+const appVersions = require('./app-versions.js');
+const ttsModels = require('./tts-models.js');
 const { trustLike: trustLikeIn } = require('./trust.js');
 const { shellPath } = require('./shell-path.js');
 const { loginKey } = require('./login-key.js');
@@ -40,6 +45,7 @@ const tlsCert = require('./tls-cert.js');
 const pictureRules = require('./pictures.js');
 const { validEmail, noteText, noteId, cutSummary, installCrashGuard, inside } = require('./safe.js');
 const answerTools = require('./answers.js');
+const { permissionOptions } = require('./permissions.js');
 const { bridgeVersion, bridgeCandidate, isGitCheckout } = require('./version.js');
 const { speechHome, releaseRootOf } = require('./releases.js');
 
@@ -608,6 +614,10 @@ const TTS_PIN = cpuPin('CUFF_TTS_CPUS', wslCpuCount().count, 'the WSL VM');
 // which, so a changed setting starts it again.
 const TTS_PIN_FILE = path.join(STATE_DIR, 'tts-cpus');
 const ttsPinSaved = () => { try { return fs.readFileSync(TTS_PIN_FILE, 'utf8').trim(); } catch { return ''; } };
+// The voice models at pinned commits (bridge/tts/models.json, bridge/tts-models.js), read once here. Without the
+// file the server is started as before, at its default versions (tags), and the log says so.
+let TTS_MODELS = null;
+try { TTS_MODELS = ttsModels.load(); } catch (e) { console.log(`[${new Date().toISOString()}] voice models not pinned: ${e.message}`); }
 const tts = { state: 'off', used: 0, error: '', proc: null, engine: '', slowUntil: 0 }; // off | starting | ready
 // The natural voice needs the GPU. When that is busy (a game, a build) the model can take many
 // minutes to load, so after TTS_LOAD_MAX the Flash voice is started on the CPU instead, and
@@ -674,9 +684,10 @@ function ttsEnsure() {
       // With CUFF_TTS_CPUS it runs under taskset in the VM, and its thread counts follow the list.
       const as = await ttsStartAs(); // the unprivileged user when the distro has been set up for it, else root
       if (tts.state !== 'starting') return; // stopped while the distro was being asked
-      const run = cpuTools.wslCommand('TTS_PORT=' + TTS_PORT + (engine === 'cpu' ? ' LITE_DEVICE=cpu' : ''),
+      // The models it downloads are named by repository and commit (bridge/tts/models.json), not by tag.
+      const run = cpuTools.wslCommand(ttsModels.startEnv({ port: TTS_PORT, engine, pins: TTS_MODELS }),
         as.uv + ' run --frozen tontaube serve' + (engine === 'flash' ? ' --model flash --device cpu' : ''), TTS_PIN.text, TTS_PIN.cpus.length);
-      const proc = spawn('wsl.exe', ['-d', TTS_DISTRO, '-u', as.user, '--', 'bash', '-lc', run], { windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] });
+      const proc = spawn('wsl.exe', ttsUser.wslArgs(TTS_DISTRO, as, run), { windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] });
       tts.proc = proc;
       try { fs.writeFileSync(TTS_PIN_FILE, TTS_PIN.text); } catch {}
       let tail = '';
@@ -841,38 +852,7 @@ async function voiceSet(id, style, engine) {
   return voiceInfo();
 }
 
-// One piece from the server (a little-endian uint16 frame count, then each 20 ms frame as a uint16
-// length and its bytes) cut into pieces of at most ~24 KB, in the same layout: the server sends
-// many seconds at once, and the phone's link to the watch carries small messages.
-function opusPieces(b64) {
-  const buf = Buffer.from(b64, 'base64');
-  if (buf.length < 2) return [];
-  const count = buf.readUInt16LE(0);
-  const out = [];
-  let frames = [];
-  let size = 0;
-  const flush = () => {
-    if (!frames.length) return;
-    const head = Buffer.alloc(2);
-    head.writeUInt16LE(frames.length, 0);
-    out.push(Buffer.concat([head, ...frames]).toString('base64'));
-    frames = [];
-    size = 0;
-  };
-  let at = 2;
-  for (let i = 0; i < count && at + 2 <= buf.length; i++) {
-    const len = buf.readUInt16LE(at);
-    if (at + 2 + len > buf.length) break;
-    frames.push(buf.subarray(at, at + 2 + len));
-    size += 2 + len;
-    at += 2 + len;
-    if (size >= 24_000) flush();
-  }
-  flush();
-  return out;
-}
-
-const speeches = new Map(); // id -> { chunks: [base64 Opus pieces], done, error, wake: [], at }
+const speeches = new Map(); // id -> { chunks: [base64 Opus pieces], frames (20 ms each, so far), done, error, wake: [], at }
 
 // Starts reading [text] aloud: the pieces collect in a job the watch then reads from.
 async function speechStart(text) {
@@ -909,7 +889,7 @@ async function speechStart(text) {
     throw httpError(502, 'The voice server refused' + (res ? ' (' + res.statusCode + ')' : ''));
   }
   const id = crypto.randomBytes(8).toString('hex');
-  const job = { chunks: [], done: false, error: '', wake: [], at: Date.now(), res };
+  const job = { chunks: [], frames: 0, done: false, error: '', wake: [], at: Date.now(), res };
   speeches.set(id, job);
   const wake = () => { for (const w of job.wake.splice(0)) w(); };
   let buf = '';
@@ -925,7 +905,7 @@ async function speechStart(text) {
         if (!line.startsWith('data:')) continue;
         try {
           const e = JSON.parse(line.slice(5));
-          if (e.audio_b64) job.chunks.push(...opusPieces(e.audio_b64));
+          if (e.audio_b64) for (const piece of opusPieces(e.audio_b64)) { job.chunks.push(piece); job.frames += pieceFrames(piece); }
           if (e.done) job.done = true;
           if (e.error || e.detail) job.error = String(e.error || e.detail).slice(0, 200);
         } catch {}
@@ -961,7 +941,10 @@ async function speechRead(id, from) {
   let size = 0;
   for (let i = from; i < job.chunks.length && (!chunks.length || size + job.chunks[i].length <= 70_000); i++) { chunks.push(job.chunks[i]); size += job.chunks[i].length; }
   const next = from + chunks.length;
-  return { chunks, next, done: job.done && next >= job.chunks.length, error: job.error };
+  // [frames]: how long the whole reading is (20 ms each), as soon as the voice has made all of it, which is
+  // usually well before the watch has fetched it all: the watch then knows where in the text the sound is
+  // (to pause and resume in place). 0 until then, and for a reading that was cut off.
+  return { chunks, next, done: job.done && next >= job.chunks.length, error: job.error, frames: job.done && !job.error ? job.frames : 0 };
 }
 
 // --- Pictures ---
@@ -1214,90 +1197,6 @@ function clearOldThumbs() {
 }
 setImmediate(clearOldThumbs);
 
-// What the bridge's background shell runs (see shellAsk): it answers each line it is sent, either
-// who is at the computer (an empty line) or a small copy of a picture (thumb, source, target, size,
-// least short side; the paths as base64, so any letter in a file name survives the pipe), answered
-// with "ok" or "error <why>".
-const SHELL_PS = `
-Add-Type @'
-using System; using System.Runtime.InteropServices;
-public static class CwScreen {
-  [StructLayout(LayoutKind.Sequential)] public struct LII { public uint cbSize; public uint dwTime; }
-  [DllImport("user32.dll")] public static extern bool GetLastInputInfo(ref LII p);
-  [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
-  [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr h, out uint pid);
-}
-'@
-Add-Type -AssemblyName System.Drawing
-function Text64($t) { [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($t)) }
-$script:wic = $false
-# The picture in file $src as a GDI+ image, and its EXIF orientation (1 when it has none). What GDI+
-# can't open (WebP) goes through WIC, Windows' imaging component, which has the codecs Windows has.
-function Open-Picture($src) {
-  $bytes = [IO.File]::ReadAllBytes($src)
-  try {
-    $i = [System.Drawing.Image]::FromStream((New-Object IO.MemoryStream(, $bytes)), $true, $true)
-    $o = 1
-    if ($i.PropertyIdList -contains 0x0112) { $o = [int][BitConverter]::ToUInt16($i.GetPropertyItem(0x0112).Value, 0) }
-    return @($i, $o)
-  } catch {}
-  if (-not $script:wic) { Add-Type -AssemblyName PresentationCore, WindowsBase; $script:wic = $true }
-  $d = [System.Windows.Media.Imaging.BitmapDecoder]::Create((New-Object IO.MemoryStream(, $bytes)), [System.Windows.Media.Imaging.BitmapCreateOptions]::IgnoreColorProfile, [System.Windows.Media.Imaging.BitmapCacheOption]::OnLoad)
-  $f = $d.Frames[0]
-  $o = 1
-  foreach ($q in @('System.Photo.Orientation', '/ifd/{ushort=274}', '/app1/ifd/{ushort=274}')) {
-    try { $v = $f.Metadata.GetQuery($q); if ($v) { $o = [int]$v; break } } catch {}
-  }
-  $e = New-Object System.Windows.Media.Imaging.PngBitmapEncoder
-  $e.Frames.Add([System.Windows.Media.Imaging.BitmapFrame]::Create($f))
-  $png = New-Object IO.MemoryStream
-  $e.Save($png); $png.Position = 0
-  return @([System.Drawing.Image]::FromStream($png), $o)
-}
-function Thumb($src, $out, $px, $min) {
-  $p = Open-Picture $src; $i = $p[0]; $o = $p[1]
-  try {
-    # Turned the way the camera says is up.
-    $turn = @{ 2 = 'RotateNoneFlipX'; 3 = 'Rotate180FlipNone'; 4 = 'Rotate180FlipX'; 5 = 'Rotate90FlipX'; 6 = 'Rotate90FlipNone'; 7 = 'Rotate270FlipX'; 8 = 'Rotate270FlipNone' }[$o]
-    if ($turn) { $i.RotateFlip([System.Drawing.RotateFlipType]$turn) }
-    $W = [double]$i.Width; $H = [double]$i.Height
-    # 1.0, not 1: with an integer first, PowerShell picks Math.Min(int, int) and the scale rounds to 0 (a 1x1 picture).
-    $s = [Math]::Min(1.0, $px / [Math]::Max($W, $H))
-    # A long thin picture keeps a short side of $min pixels at least; its long side is then cut to $px, about its middle.
-    if ([Math]::Min($W, $H) * $s -lt $min) { $s = $min / [Math]::Min($W, $H) }
-    $cw = [Math]::Min($W, $px / $s); $ch = [Math]::Min($H, $px / $s)
-    $w = [Math]::Max(1, [int][Math]::Round($cw * $s)); $h = [Math]::Max(1, [int][Math]::Round($ch * $s))
-    $b = New-Object System.Drawing.Bitmap($w, $h, [System.Drawing.Imaging.PixelFormat]::Format24bppRgb)
-    $g = [System.Drawing.Graphics]::FromImage($b)
-    $ia = New-Object System.Drawing.Imaging.ImageAttributes
-    try {
-      # White under what is see-through: a dark drawing on a clear background stays readable.
-      $g.Clear([System.Drawing.Color]::White)
-      $g.InterpolationMode = 'HighQualityBicubic'; $g.PixelOffsetMode = 'HighQuality'; $g.CompositingQuality = 'HighQuality'
-      # The edges are blended with the picture's own pixels, not with the black beyond them.
-      $ia.SetWrapMode([System.Drawing.Drawing2D.WrapMode]::TileFlipXY)
-      $g.DrawImage($i, (New-Object System.Drawing.Rectangle(0, 0, $w, $h)), [single](($W - $cw) / 2), [single](($H - $ch) / 2), [single]$cw, [single]$ch, [System.Drawing.GraphicsUnit]::Pixel, $ia)
-      $jpeg = [System.Drawing.Imaging.ImageCodecInfo]::GetImageEncoders() | Where-Object { $_.MimeType -eq 'image/jpeg' }
-      $q = New-Object System.Drawing.Imaging.EncoderParameters(1)
-      $q.Param[0] = New-Object System.Drawing.Imaging.EncoderParameter([System.Drawing.Imaging.Encoder]::Quality, [long]85)
-      $b.Save($out, $jpeg, $q)
-    } finally { $ia.Dispose(); $g.Dispose(); $b.Dispose() }
-  } finally { $i.Dispose() }
-}
-while ($null -ne ($line = [Console]::In.ReadLine())) {
-  $a = $line.Split([char]9)
-  if ($a[0] -eq 'thumb') {
-    try { Thumb (Text64 $a[1]) (Text64 $a[2]) ([double]$a[3]) ([double]$a[4]); $r = 'ok' } catch { $r = 'error ' + ($_.Exception.Message -replace '\\s+', ' ') }
-  } else {
-    $l = New-Object CwScreen+LII; $l.cbSize = 8; [void][CwScreen]::GetLastInputInfo([ref]$l)
-    $idle = [uint32]([Environment]::TickCount -band 0xFFFFFFFF) - $l.dwTime
-    $fgPid = 0; [void][CwScreen]::GetWindowThreadProcessId([CwScreen]::GetForegroundWindow(), [ref]$fgPid)
-    $name = ''; try { $name = (Get-Process -Id $fgPid).ProcessName } catch {}
-    $r = "$idle|$name"
-  }
-  [Console]::Out.WriteLine($r); [Console]::Out.Flush()
-}
-`;
 // The bridge's one background shell: a single hidden PowerShell, started the first time it is
 // needed and kept open, that answers a line for each line it is sent. Everything the bridge needs
 // PowerShell for goes through it (who is at the computer, checked every minute while a phone
@@ -2217,6 +2116,8 @@ function sessionItem(r, idx, thread) {
     busy: isBusy(r),
     // Stopped mid-turn on a question for you.
     asking: !!asking(r.file, r.mtime),
+    // Blocked on a permission prompt (its turn is still open, so it is busy too).
+    permission: permissionWaits(r.id),
     cloud: r.cloud || '',
     // The name the thread gave itself, which the coordinator's chat uses for it.
     alt: thread ? oneLine(threadScan(r).renamed || '').slice(0, 80) : '',
@@ -2239,7 +2140,7 @@ function cliSessions(known) {
       if (known.has(s.id) || s.stat.mtimeMs < since) continue;
       const meta = sessionMeta(s.file, s.stat);
       if (meta.empty || !meta.cwd || !fs.existsSync(meta.cwd)) continue;
-      out.push({ project, id: s.id, title: meta.title, updated: Math.round(s.stat.mtimeMs), threads: 0, helpers: 0, busy: running.has(s.id) || Date.now() - s.stat.mtimeMs < 20_000, cloud: '' });
+      out.push({ project, id: s.id, title: meta.title, updated: Math.round(s.stat.mtimeMs), threads: 0, helpers: 0, busy: running.has(s.id) || Date.now() - s.stat.mtimeMs < 20_000, permission: permissionWaits(s.id), cloud: '' });
     }
   }
   return out;
@@ -2258,6 +2159,8 @@ function projectSummary(p) {
     busy: real.some(isBusy),
     // A thread stopped on a question, or the coordinator has question cards waiting on you.
     asking: p.threads.some((r) => !!asking(r.file, r.mtime)) || waitingCards(p.id).length > 0,
+    // One of its threads is blocked on a permission prompt.
+    permission: p.threads.some((r) => permissionWaits(r.id)),
     // On another claude.ai account than the CLI's: the watch can read it but not message it.
     otherAccount: !!cliOrg && !p.threads.some((r) => accountOf(r.org)),
     account: accounts.length > 1 ? ((accountOf(p.threads[0].org) || {}).name || '') : '',
@@ -2956,22 +2859,25 @@ function permissionAsk(body, req) {
   const where = body.cwd ? path.basename(String(body.cwd)).slice(0, 80) : '';
   // The chat's project, as the watch names it: the folder its transcript is in.
   const project = body.transcript_path ? path.basename(path.dirname(String(body.transcript_path))).slice(0, 200) : '';
-  const p = { id, time: Date.now(), tool: String(body.tool_name || 'Tool').slice(0, 80), summary: permissionSummary(body.tool_input), where, session: String(body.session_id || '').slice(0, 80), project };
+  // The "don't ask again" choices the prompt offers (permissions.js), offered only to a hook that can carry one
+  // back (hookVersion 3 or later): an older one would take the answer for a plain Allow.
+  const options = Number(body.hookVersion) >= 3 ? permissionOptions(body.permission_suggestions) : [];
+  const p = { id, time: Date.now(), tool: String(body.tool_name || 'Tool').slice(0, 80), summary: permissionSummary(body.tool_input), where, session: String(body.session_id || '').slice(0, 80), project, options };
   while (permissions.size >= MAX_PERMISSIONS) permissions.values().next().value.resolve('none');
   const wait = Math.min(Math.max(Number(body.wait) || 90, 10), 8 * 3600) * 1000;
   return new Promise((resolve) => {
     let timer;
-    const done = (answer) => {
+    // [suggestion]: with an allow, which of the hook's permission_suggestions goes with it (its place there).
+    const done = (answer, suggestion) => {
       if (!permissions.has(id)) return;
       permissions.delete(id);
       clearTimeout(timer);
-      resolve({ answer });
-      // Answered at the computer, or gave up: take the notification off the watch.
-      if (answer === 'none') {
-        push.items.push({ kind: 'permission', done: true, seq: ++push.seq, id, time: Date.now(), session: p.session, project: '', title: '', text: '' });
-        if (push.items.length > 40) push.items = push.items.slice(-40);
-        for (const wake of [...push.waiters]) wake();
-      }
+      resolve(Number.isInteger(suggestion) ? { answer, suggestion } : { answer });
+      // However it ended (answered at the computer, in the chat on the watch, on the notification, or it
+      // gave up): the notification comes off the watch. The chat shows it gone at its next look.
+      push.items.push({ kind: 'permission', done: true, seq: ++push.seq, id, time: Date.now(), session: p.session, project: '', title: '', text: '' });
+      if (push.items.length > 40) push.items = push.items.slice(-40);
+      for (const wake of [...push.waiters]) wake();
     };
     p.resolve = done;
     timer = setTimeout(() => done('none'), wait);
@@ -2985,15 +2891,49 @@ function permissionAsk(body, req) {
   });
 }
 
+// A prompt as the watch is shown it: the choices besides Allow and Deny without their place in the hook's list.
+const permissionView = ({ resolve, options, ...p }) => ({ ...p, options: options.map(({ label, detail }) => ({ label, detail })) });
+
 function permissionList() {
-  return { items: [...permissions.values()].map(({ resolve, ...p }) => p) };
+  return { items: [...permissions.values()].map(permissionView) };
 }
 
+// Whether a permission prompt of [session] is waiting: its chat then reads "Waiting for permission".
+function permissionWaits(session) {
+  if (!session) return false;
+  for (const p of permissions.values()) if (p.session === session) return true;
+  return false;
+}
+
+// The permission prompt [session] is blocked on, for its chat to show and answer: the oldest still waiting
+// (Claude Code asks them one after another), with how many more wait behind it; null when none. Read from
+// what the bridge holds, nothing on disk: a chat's look at it costs no time.
+function sessionPermission(session) {
+  let first = null;
+  let count = 0;
+  for (const p of permissions.values()) {
+    if (p.session !== session) continue;
+    count++;
+    if (!first) first = p;
+  }
+  if (!first) return null;
+  const { id, time, tool, summary, where, options } = permissionView(first);
+  return { id, time, tool, text: summary, where, options, more: count - 1 };
+}
+
+// `option`: with "allow": true, which of the prompt's choices besides plain Allow (its place in `options`).
 function permissionAnswer(body) {
   const p = permissions.get(String(body.id || ''));
   if (!p) throw httpError(404, 'Already answered, or it timed out');
   // Only a real true allows: "false", "no", 0 and the rest of what a truthy test lets through mean deny.
-  p.resolve(body.allow === true ? 'allow' : 'deny');
+  const allow = body.allow === true;
+  let suggestion;
+  if (allow && body.option !== undefined && body.option !== null) {
+    const o = Number.isInteger(body.option) ? p.options[body.option] : undefined;
+    if (!o) throw httpError(400, 'No such choice');
+    suggestion = o.n;
+  }
+  p.resolve(allow ? 'allow' : 'deny', suggestion);
   return { ok: true };
 }
 
@@ -3283,18 +3223,8 @@ async function usageRefresh(acct = defaultAccount()) {
     const { out } = await runClaude(['-p', 'Reply with just: ok', '--model', 'haiku', '--no-session-persistence', '--output-format', 'stream-json', '--verbose'], 60_000, acct);
     for (const line of out.split('\n')) {
       if (line.includes('"modelUsage"')) { try { learnWindows(JSON.parse(line).modelUsage); } catch {} }
-      if (!line.includes('rate_limit_event')) continue;
-      let info;
-      try { info = JSON.parse(line).rate_limit_info; } catch { continue; }
-      if (!info) continue;
-      const week = (info.unifiedWindows && info.unifiedWindows.seven_day) || (info.rateLimitType === 'seven_day' ? info : null);
-      if (!week || typeof week.utilization !== 'number') continue;
-      const five = info.unifiedWindows && info.unifiedWindows.five_hour;
-      const hasFive = five && typeof five.utilization === 'number';
-      usageSave(acct, {
-        weekly: Math.max(0, Math.min(100, Math.round(week.utilization * 100))), resets: (week.resetsAt || 0) * 1000, at: Date.now(),
-        fiveHour: hasFive ? Math.max(0, Math.min(100, Math.round(five.utilization * 100))) : -1, fiveResets: hasFive ? (five.resetsAt || 0) * 1000 : 0,
-      });
+      const u = usageOfLine(line);
+      if (u) usageSave(acct, u);
     }
   } finally {
     st.busy = false;
@@ -3337,6 +3267,18 @@ function usageNow(acct = defaultAccount()) {
   const best = usageBest(acct);
   if (Date.now() - Math.max(best ? best.at : 0, usageState(acct).tried) > 10 * 60_000) usageRefresh(acct).catch(() => {});
   return best;
+}
+
+// The figures as the watch is given them, of `best` (usageBest) for `acct`.
+function usageFigures(acct, best) {
+  return {
+    account: acct.org || '',
+    weekly: best ? best.weekly : -1, at: best ? best.at : 0,
+    // -1 where the plan has no five-hour window; past its reset, the window starts again at 0.
+    fiveHour: !best || typeof best.fiveHour !== 'number' || best.fiveHour < 0 ? -1 : best.fiveResets && Date.now() > best.fiveResets ? 0 : best.fiveHour,
+    // The Fable models' own weekly figure: -1 where the plan reports none; past its reset, 0.
+    fable: !best || typeof best.fable !== 'number' || best.fable < 0 ? -1 : best.fableResets && Date.now() > best.fableResets ? 0 : best.fable,
+  };
 }
 
 // For the watch app's rings: a figure no older than maxMs, reading a new one first if need be
@@ -3862,6 +3804,15 @@ function runRead(run) {
 
 function runLine(run, text) {
   if (run.turn && !run.adopted) armTurnTimer(run); // still at work: the quiet limit starts over
+  // The plan's usage, which the CLI reports with the chat's own model requests: the rings follow the
+  // chat without a request of their own. (What only the account's own reading has is kept: Fable's figure.)
+  const u = usageOfLine(text);
+  if (u) {
+    const acct = sessionAccount(run.project, run.id);
+    const had = usageState(acct).usage || {};
+    usageSave(acct, { ...u, fable: typeof had.fable === 'number' ? had.fable : -1, fableResets: had.fableResets || 0 });
+    return;
+  }
   if (text.includes('"subtype":"session_state_changed"')) {
     let state = '';
     try { state = JSON.parse(text).state || ''; } catch {}
@@ -4666,7 +4617,16 @@ function checkIds(project, session) {
 // compare that version with their own and say so when they differ, in words that fit the channel.
 // Constants, so they add nothing to the time of a request.
 function settingsReply() {
-  return { ...bridgeSettings, version: BRIDGE_VERSION, candidate: BRIDGE_CANDIDATE, channel: BRIDGE_CHANNEL };
+  return { ...bridgeSettings, version: BRIDGE_VERSION, candidate: BRIDGE_CANDIDATE, channel: BRIDGE_CHANNEL, apps: appVersions.versions(appsSeen) };
+}
+
+// The watch and phone apps' versions, as they last said them with a request (see app-versions.js): kept in
+// apps.json, written only when one changes, so a request waits for nothing.
+const APPS_FILE = path.join(STATE_DIR, 'apps.json');
+let appsSeen = {};
+try { appsSeen = appVersions.load(fs.readFileSync(APPS_FILE, 'utf8')); } catch {}
+function noteApps(headers) {
+  if (appVersions.note(appsSeen, headers)) fs.writeFile(APPS_FILE, JSON.stringify(appsSeen) + '\n', () => {});
 }
 
 async function route(req) {
@@ -4686,15 +4646,7 @@ async function route(req) {
     // The ring is of the account the chat belongs to (the usual one where that is not known); with no chat, the app's.
     const acct = session ? sessionAccount(project, session) : accountOf(q.get('account')) || appAccount() || defaultAccount();
     const best = await usageFresh(max * 1000, acct);
-    return {
-      account: acct.org || '',
-      weekly: best ? best.weekly : -1, at: best ? best.at : 0,
-      // -1 where the plan has no five-hour window; past its reset, the window starts again at 0.
-      fiveHour: !best || typeof best.fiveHour !== 'number' || best.fiveHour < 0 ? -1 : best.fiveResets && Date.now() > best.fiveResets ? 0 : best.fiveHour,
-      // The Fable models' own weekly figure: -1 where the plan reports none; past its reset, 0.
-      fable: !best || typeof best.fable !== 'number' || best.fable < 0 ? -1 : best.fableResets && Date.now() > best.fableResets ? 0 : best.fable,
-      context: session ? contextOf(transcriptFile(project, session)) : -1,
-    };
+    return { ...usageFigures(acct, best), context: session ? contextOf(transcriptFile(project, session)) : -1 };
   }
   if (key === 'GET /api/project') {
     // The chat is read directly when that works (free, about a second); else through the relay.
@@ -4771,12 +4723,21 @@ async function route(req) {
       ask: sessionAsk(project, session),
       model: modelLine(project, session),
     };
+    // The rings' figures as the bridge has them (nothing is read for this): with a chat at work they are
+    // the ones its own model requests reported, so the watch need not ask for them.
+    const acct = sessionAccount(project, session);
+    const figures = usageFigures(acct, usageBest(acct));
+    delete figures.at; // when they were read is not news: the chat would count as changed
+    reply.usage = figures;
     // A question dialog the watch can show as buttons (see answerQuestion); left out when there is none.
     try {
       const file = transcriptFile(project, session);
       const pending = pendingQuestion(session, file, fs.statSync(file).mtimeMs);
       if (pending) reply.pending = pending;
     } catch {}
+    // The permission prompt it is blocked on, answered with POST /api/permission/answer; left out when none.
+    const permission = sessionPermission(session);
+    if (permission) reply.permission = permission;
     return reply;
   }
   // The chat's task list and the background jobs it started, read from its transcript
@@ -5123,7 +5084,7 @@ async function setupState() {
   const ips = [];
   for (const list of Object.values(os.networkInterfaces())) for (const n of list || []) if (n.family === 'IPv4' && !n.internal) ips.push(n.address);
   return {
-    version: BRIDGE_VERSION, candidate: BRIDGE_CANDIDATE, host: HOST, port: PORT, ips, platform: process.platform, node: process.version,
+    version: BRIDGE_VERSION, candidate: BRIDGE_CANDIDATE, channel: BRIDGE_CHANNEL, apps: appsSeen, host: HOST, port: PORT, ips, platform: process.platform, node: process.version,
     tls: TLS ? { pin: TLS.pin, until: TLS.notAfter, groups: TLS_GROUPS, replaced: TLS_REPLACED } : null,
     tlsError: TLS_ERROR,
     plainRefused: plainRefused.at ? { at: plainRefused.at, from: plainRefused.from, what: plainRefused.what, remoteAt: plainRefused.remoteAt } : null,
@@ -5389,6 +5350,18 @@ async function sttEnsure() {
   return false;
 }
 
+/**
+ * Whether an upload to /api/transcribe is a voice sample (for the voiceprint) rather than a message.
+ * [marker]: its `sample` query value. A watch that knows it says so on every upload: "1" is a sample, "0"
+ * a message, whatever else was asked. An older watch says nothing: then it is a sample only right after
+ * POST /api/voicematch {record} ([armed]), as before.
+ */
+function sttIsSample(marker, armed) {
+  if (marker === '1') return true;
+  if (marker === '0') return false;
+  return !!armed;
+}
+
 /** Pipes one voice message through to the speech server and its answers back, both as they come. */
 async function sttStream(req, res) {
   for (let i = 0; i < 40 && !(await sttEnsure()) && Date.now() >= stt.foreignUntil; i++) await new Promise((r) => setTimeout(r, 500));
@@ -5399,13 +5372,24 @@ async function sttStream(req, res) {
   sock.setNoDelay(true);
   // First line: the settings for this message (seconds of quiet that end a sentence, voice match), or,
   // right after the watch asked to record your voice, that this is the sample for the voiceprint.
-  const pause = Math.min(Math.max(Number(new URL(req.url, 'http://x').searchParams.get('pause')) || 2, 0.5), 10);
-  const enrolling = Date.now() < voiceMatch.enrollUntil;
+  const params = new URL(req.url, 'http://x').searchParams;
+  const pause = Math.min(Math.max(Number(params.get('pause')) || 2, 0.5), 10);
+  const enrolling = sttIsSample(params.get('sample'), Date.now() < voiceMatch.enrollUntil);
   voiceMatch.enrollUntil = 0;
   sock.write(JSON.stringify({ ...(enrolling ? { enroll: true, file: VOICEPRINT_FILE } : { pause, match: voiceMatchInfo().on, level: voiceMatch.level }), ...sttSign() }) + '\n');
   if (enrolling) {
-    // Saved: voice match goes on, as that's what the sample was recorded for.
-    sock.on('data', (d) => { if (String(d).includes('"saved"')) { try { voiceMatchSet(true); } catch {} } });
+    // A sample's answer is "saved" or an error, never words. Saved: voice match goes on, as that's what the
+    // sample was recorded for. Not saved: said once in this log, so a refused speaker model is not missed.
+    let answer = '';
+    sock.on('data', (d) => {
+      if (answer.length < 4096) answer += String(d);
+      if (String(d).includes('"saved"')) { try { voiceMatchSet(true); } catch {} }
+    });
+    sock.on('end', () => {
+      let reply = null;
+      try { reply = JSON.parse(answer.split('\n')[0]); } catch {}
+      if (reply && reply.error) console.log(`[${new Date().toISOString()}] ERROR voice match: the voice sample was not saved: ${reply.error}`);
+    });
   }
   req.pipe(sock); // ends (half-closes) the socket when the audio ends
   sock.pipe(res);
@@ -5449,7 +5433,7 @@ function voiceMatchSet(on) {
 
 /**
  * POST /api/voicematch: {on} turns it on or off; {level} sets the strictness (one of VOICE_MATCH_LEVELS); {record: true} makes the next voice message (within
- * two minutes) the sample your voiceprint is made from. The sample comes the usual way, through the
+ * two minutes) the sample your voiceprint is made from, for an upload that doesn't say what it is (see sttIsSample). The sample comes the usual way, through the
  * phone, which only carries small requests otherwise.
  */
 function voiceMatchPost(body) {
@@ -5675,6 +5659,7 @@ const requestHandler = async (req, res) => {
       payload = { proof: crypto.createHmac('sha256', TOKEN).update('cuff-code-bridge:' + challenge).digest('hex') };
     } else {
     if (!authorized(req)) throw httpError(401, 'Bad token');
+    noteApps(req.headers);
     // CUFF_LOG=1 prints each request, to see what the watch asks for and how often.
     if (process.env.CUFF_LOG === '1') console.log(`[${new Date().toISOString()}] ${req.method} ${String(req.url).slice(0, 90)}`);
     // The watch or phone is in use (the held push request and the hook's asks are not that).

@@ -156,11 +156,11 @@ function Update-ProcessPath {
 function Find-Python312 {
     $py = Get-Command py -ErrorAction SilentlyContinue | Select-Object -First 1
     if ($py) {
-        $found = (& $py.Source -3.12 -c 'import sys; print(sys.executable)' 2>$null) -join ''
+        $found = (Invoke-Program -FilePath $py.Source -Arguments @('-3.12', '-c', 'import sys; print(sys.executable)')) -join ''
         if ($LASTEXITCODE -eq 0 -and $found -and (Test-Path -LiteralPath $found)) { return $found }
     }
     $pc = Get-Command python -ErrorAction SilentlyContinue | Select-Object -First 1
-    if ($pc -and (((& $pc.Source --version 2>$null) -join '') -match '^Python 3\.12\.')) { return $pc.Source }
+    if ($pc -and (((Invoke-Program -FilePath $pc.Source -Arguments @('--version')) -join '') -match '^Python 3\.12\.')) { return $pc.Source }
     return $null
 }
 
@@ -185,7 +185,7 @@ function Get-PluginName {
 # The Cuff Code plugin Claude Code has installed ("cuff-code@cuff-code", "cuff-code-pre@cuff-code"), or ''.
 function Get-InstalledPlugin {
     param([Parameter(Mandatory)][string]$Claude)
-    try { $list = (& $Claude plugin list 2>$null) -join [char]10 } catch { return '' }
+    try { $list = (Invoke-Program -FilePath $Claude -Arguments @('plugin', 'list')) -join [char]10 } catch { return '' }
     return (Find-InstalledPlugin -Listing $list)
 }
 function Find-InstalledPlugin {
@@ -322,10 +322,10 @@ function Set-OwnerOnlyAcl {
     param([Parameter(Mandatory)][string]$Path)
     # First back to what the parent gives (this drops entries someone added to the folder itself), then cut the tie to the
     # parent and grant only you and the system. Files made in the folder later follow the folder's access.
-    $out = & icacls.exe $Path /reset 2>&1
+    $out = Invoke-Program -FilePath 'icacls.exe' -Arguments @($Path, '/reset') -MergeErrors
     if ($LASTEXITCODE -ne 0) { throw ('icacls failed: ' + ($out -join ' ')) }
     $args1 = Get-OwnerOnlyAclArguments -Path $Path
-    $out = & icacls.exe @args1 2>&1
+    $out = Invoke-Program -FilePath 'icacls.exe' -Arguments $args1 -MergeErrors
     if ($LASTEXITCODE -ne 0) { & icacls.exe $Path /reset | Out-Null; throw ('icacls failed: ' + ($out -join ' ')) }
     try {
         if (Test-Path -LiteralPath $Path -PathType Container) {
@@ -487,20 +487,40 @@ function Test-SafeDeletePath {
 }
 
 # Deletes the folder [Path] after Test-SafeDeletePath said yes. Links inside are removed as links (what they
-# point to is never touched), then the rest. Returns what was removed as text lines.
+# point to is never touched), then the rest. Returns { Path; Said; EmptyLeft; Note }: Said, the links removed, as text lines;
+# EmptyLeft, $true when every file in it was deleted but the (now empty) folder itself could not be removed because
+# another program has it open, and Note says so in plain words. Throws when a file is left in it.
 function Remove-OwnedFolder {
     param([Parameter(Mandatory)][string]$Path, [Parameter(Mandatory)][string]$Expected, [string]$MustContain = '')
     $check = Test-SafeDeletePath -Path $Path -Expected $Expected -MustContain $MustContain
     if (-not $check.Ok) { throw ('Refusing to delete: ' + $check.Reason) }
-    if (-not (Test-Path -LiteralPath $Path)) { return @() }
-    $full = [IO.Path]::GetFullPath($Path).TrimEnd('\')
     $said = New-Object System.Collections.ArrayList
+    if (-not (Test-Path -LiteralPath $Path)) { return [pscustomobject]@{ Path = $Path; Said = @(); EmptyLeft = $false; Note = '' } }
+    $full = [IO.Path]::GetFullPath($Path).TrimEnd('\')
     foreach ($l in (Find-Links -Path $full)) {
         if ([IO.Directory]::Exists($l)) { [IO.Directory]::Delete($l) } else { [IO.File]::Delete($l) }
         [void]$said.Add('removed the link ' + $l + ' (what it points to was not touched)')
     }
-    Remove-Item -LiteralPath $full -Recurse -Force -Confirm:$false
-    return $said.ToArray()
+    try {
+        Remove-Item -LiteralPath $full -Recurse -Force -Confirm:$false -ErrorAction Stop
+    } catch {
+        $why = $_.Exception.Message
+        # Something may hold the folder only for a moment (a program that just ended, a virus scan): try a few times.
+        for ($i = 0; $i -lt 5 -and [IO.Directory]::Exists($full); $i++) {
+            if (@([IO.Directory]::GetFiles($full, '*', [IO.SearchOption]::AllDirectories)).Count -gt 0) { break }
+            Start-Sleep -Milliseconds 400
+            try { Remove-Item -LiteralPath $full -Recurse -Force -Confirm:$false -ErrorAction Stop } catch { $why = $_.Exception.Message }
+        }
+        if ([IO.Directory]::Exists($full)) {
+            $files = @([IO.Directory]::GetFiles($full, '*', [IO.SearchOption]::AllDirectories))
+            if ($files.Count -gt 0) {
+                throw ('Not everything in ' + $full + ' could be deleted: ' + $files.Count + ' file(s) are left in it (' + $why + '). Close what uses them and run this again.')
+            }
+            $note = ('Every file in it was deleted, but the empty folder ' + $full + ' is left: another program still has it open, so Windows does not let it be removed (' + $why + '). Nothing is in it any more; it is safe to delete it later, once that program has ended (after a restart at the latest).')
+            return [pscustomobject]@{ Path = $full; Said = $said.ToArray(); EmptyLeft = $true; Note = $note }
+        }
+    }
+    return [pscustomobject]@{ Path = $full; Said = $said.ToArray(); EmptyLeft = $false; Note = '' }
 }
 
 # ---- Python packages ---------------------------------------------------------------------------------------
@@ -522,7 +542,7 @@ function Test-PinnedPackages {
     $pins = Get-PinnedPackages -File $File
     if ($pins.Count -eq 0) { return $false }
     $code = "import sys, importlib.metadata as m`nfor n in sys.argv[1:]:`n    try: print(n + '==' + m.version(n))`n    except Exception: print(n + '==missing')"
-    $got = & $Python -I -c $code @($pins.Keys) 2>$null
+    $got = Invoke-Program -FilePath $Python -Arguments (@('-I', '-c', $code) + @($pins.Keys))
     if ($LASTEXITCODE -ne 0) { return $false }
     $have = @{}
     foreach ($l in $got) { if ($l -match '^(.+)==(.+)$') { $have[$Matches[1].ToLower().Replace('_', '-')] = $Matches[2] } }
@@ -579,13 +599,134 @@ function Get-WslDistros {
     $old = [Console]::OutputEncoding
     try {
         [Console]::OutputEncoding = [Text.Encoding]::Unicode
-        $out = & wsl.exe --list --quiet 2>$null
+        $out = Invoke-Program -FilePath 'wsl.exe' -Arguments @('--list', '--quiet')
         if ($LASTEXITCODE -ne 0) { return @() }
         return @($out | ForEach-Object { ([string]$_).Replace([string][char]0, '').Trim() } | Where-Object { $_ })
     } catch { return @() } finally { [Console]::OutputEncoding = $old }
 }
 
 function Test-DistroName { param([string]$Name) return ($Name -match '^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$') }
+
+# One argument as a Windows command line gives it to a program (quoted when it has a space or a quote in it).
+function ConvertTo-ProcessArgument {
+    param([string]$Value)
+    if ($Value -and $Value -notmatch '[\s"]') { return $Value }
+    $quoted = [regex]::Replace($Value, '(\\*)"', { param($m) $m.Groups[1].Value + $m.Groups[1].Value + '\"' })
+    $quoted = [regex]::Replace($quoted, '(\\+)$', { param($m) $m.Groups[1].Value + $m.Groups[1].Value })
+    return '"' + $quoted + '"'
+}
+
+# Starts [FilePath] with [Arguments] and gives it [Text] on its standard input, exactly: line ends LF only, UTF-8 without a
+# byte-order mark, and nothing after the text's last character. (A string piped to a program in PowerShell gets a CR LF
+# added at the end, which "bash -s" reads as one more command, "\r", that fails; and on a UTF-8 console Windows
+# PowerShell puts a byte-order mark in front.) [FilePath] is looked up on PATH the way PowerShell does. With
+# [Capture] its output and its error output are redirected for the caller to read; otherwise they go where this
+# script's output goes. Returns the started process.
+function Start-WithInput {
+    param([string]$FilePath, [string[]]$Arguments, [string]$Text, [bool]$Capture)
+    $found = Get-Command -Name $FilePath -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
+    if ($found) { $FilePath = $found.Source }
+    $bytes = (New-Object Text.UTF8Encoding $false).GetBytes($Text.Replace("`r", ''))
+    $psi = New-Object Diagnostics.ProcessStartInfo
+    $psi.FileName = $FilePath
+    $psi.Arguments = (@($Arguments | ForEach-Object { ConvertTo-ProcessArgument $_ }) -join ' ')
+    $psi.UseShellExecute = $false
+    $psi.RedirectStandardInput = $true
+    if ($Capture) { $psi.RedirectStandardOutput = $true; $psi.RedirectStandardError = $true }
+    # Windows PowerShell's .NET writes the console's input encoding's byte-order mark to the program's input as it starts
+    # it (on a UTF-8 console): for the start, that encoding is one without.
+    $oldIn = $null
+    try { if ([Console]::InputEncoding.GetPreamble().Length -gt 0) { $oldIn = [Console]::InputEncoding; [Console]::InputEncoding = New-Object Text.UTF8Encoding $false } } catch { $oldIn = $null }
+    try { $p = [Diagnostics.Process]::Start($psi) }
+    finally { if ($oldIn) { try { [Console]::InputEncoding = $oldIn } catch { } } }
+    try {
+        $in = $p.StandardInput.BaseStream
+        $in.Write($bytes, 0, $bytes.Length)
+        $in.Flush()
+    } catch [IO.IOException] {
+        # The program ended before it read all of it: its exit code says how it went.
+    } finally { try { $p.StandardInput.Close() } catch { } }
+    return $p
+}
+
+# Runs [FilePath] with [Text] on its standard input (see Start-WithInput); what it prints goes where this script's
+# output goes. Returns the program's exit code.
+function Invoke-WithInput {
+    param([Parameter(Mandatory)][string]$FilePath, [string[]]$Arguments = @(), [Parameter(Mandatory)][AllowEmptyString()][string]$Text)
+    $p = Start-WithInput -FilePath $FilePath -Arguments $Arguments -Text $Text -Capture $false
+    $p.WaitForExit()
+    return $p.ExitCode
+}
+
+# The same for a short script whose answer is wanted: { Code; Output }. Its error output is read and dropped, so
+# nothing it says there can end this script. [Text] must fit in the pipe (a few KB): it is written before the output
+# is read.
+function Invoke-WithInputForOutput {
+    param([Parameter(Mandatory)][string]$FilePath, [string[]]$Arguments = @(), [Parameter(Mandatory)][AllowEmptyString()][string]$Text)
+    $p = Start-WithInput -FilePath $FilePath -Arguments $Arguments -Text $Text -Capture $true
+    $errors = $p.StandardError.ReadToEndAsync()
+    $out = $p.StandardOutput.ReadToEnd()
+    $p.WaitForExit()
+    try { [void]$errors.Wait(5000) } catch { }
+    return [pscustomobject]@{ Code = $p.ExitCode; Output = $out }
+}
+
+# Runs a program and returns the lines it printed. Its error output is dropped, or with -MergeErrors kept as lines among
+# the output. Use this, not "2>$null" or "2>&1": under $ErrorActionPreference = 'Stop', Windows PowerShell 5.1 turns the
+# first line a program writes to its error output into an error that ends the script when that output is redirected.
+# $LASTEXITCODE is the program's exit code afterwards, as usual.
+function Invoke-Program {
+    param([Parameter(Mandatory)][string]$FilePath, [string[]]$Arguments = @(), [switch]$MergeErrors)
+    $ErrorActionPreference = 'Continue'
+    if ($MergeErrors) { $out = & $FilePath @Arguments 2>&1 }
+    else { $out = & $FilePath @Arguments 2>$null }
+    return @($out | ForEach-Object { [string]$_ })
+}
+
+# ---- the computer voice in WSL -------------------------------------------------------------------------------------
+
+# What install.ps1 asks the distro, as root, to see whether the voice server is installed. It prints the owner of
+# /opt/tontaube and the commit its checkout is at, or nothing when the install is not complete (no environment, no
+# tontaube user). git runs as the user that owns the checkout (tontaube once setup.sh has run; root for an install an
+# older setup.sh made): git refuses a checkout someone else owns ("dubious ownership"), and root should not run a
+# repository's settings that another user can change. Every error goes to /dev/null inside bash.
+$script:VoiceProbe = (@(
+    'exec 2>/dev/null'
+    'd=/opt/tontaube'
+    'test -x "$d/.venv/bin/python" || exit 0'
+    'id tontaube >/dev/null || exit 0'
+    'owner=$(stat -c %U "$d") || exit 0'
+    'home=$(getent passwd "$owner" | cut -d: -f6)'
+    'commit=$(runuser -u "$owner" -- env "HOME=${home:-/}" git -C "$d" rev-parse HEAD) || exit 0'
+    'echo "owner=$owner commit=$commit"'
+) -join "`n") + "`n"
+
+# Reads the probe's answer: { Owner; Commit }, or $null when it gave none.
+function Read-VoiceProbe {
+    param([string]$Output)
+    $m = [regex]::Match([string]$Output, '(?m)^owner=([a-z_][a-z0-9_-]*) commit=([0-9a-f]{40})\s*$')
+    if (-not $m.Success) { return $null }
+    return [pscustomobject]@{ Owner = $m.Groups[1].Value; Commit = $m.Groups[2].Value }
+}
+
+# Asks the WSL distro [Distro] (through [Wsl]: wsl.exe, or a stand-in in the tests) how the voice server is installed:
+# { Owner; Commit }, or $null when it is not (or the distro could not be asked). Nothing the distro writes to its error
+# output, and no exit code, ends this script.
+function Get-VoiceServerInstall {
+    param([Parameter(Mandatory)][string]$Distro, [string]$Wsl = 'wsl.exe')
+    try {
+        $r = Invoke-WithInputForOutput -FilePath $Wsl -Arguments @('-d', $Distro, '-u', 'root', '--', 'bash', '-s') -Text $script:VoiceProbe
+    } catch { return $null }
+    if ($r.Code -ne 0) { return $null }
+    return (Read-VoiceProbe -Output $r.Output)
+}
+
+# Whether that install is the one setup.sh leaves at [Commit]: the checkout at that commit, owned by the tontaube user.
+# One an older setup.sh made (owned by root) is not: setup.sh runs again and hands it to the user.
+function Test-VoiceServerReady {
+    param($Install, [string]$Commit)
+    return [bool]($Install -and $Commit -and $Install.Commit -eq $Commit -and $Install.Owner -eq 'tontaube')
+}
 
 # ---- the node program -----------------------------------------------------------------------------------------
 
@@ -599,10 +740,11 @@ function Find-Node {
     if ($onPath) { [void]$candidates.Add($onPath.Source) }
     foreach ($c in $candidates) {
         if ($c -and (Test-Path -LiteralPath $c -PathType Leaf)) {
-            $v = (& $c --version 2>$null) -join ''
+            $v = (Invoke-Program -FilePath $c -Arguments @('--version')) -join ''
             if ($v -match '^v(\d+)\.') {
-                $full = (Resolve-Path -LiteralPath $c).Path
-                $same = $onPath -and ($onPath.Source -ieq $full)
+                # Long names on both sides: one may be given in its short form (C:\PROGRA~1\nodejs\node.exe).
+                $full = [IO.Path]::GetFullPath((Resolve-Path -LiteralPath $c).Path)
+                $same = $onPath -and ([IO.Path]::GetFullPath($onPath.Source) -ieq $full)
                 return [pscustomobject]@{ Path = $full; Version = $v; Major = [int]$Matches[1]; OnPath = [bool]$same }
             }
         }

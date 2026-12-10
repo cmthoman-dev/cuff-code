@@ -19,7 +19,7 @@ licences: where it matters to you, read the linked text.
 | Whisper large-v3-turbo (`mobiuslabsgmbh/faster-whisper-large-v3-turbo`), **optional** | Dictation: speech to words, in place of distil-small.en | Hugging Face | Only if you set `CUFF_STT_MODEL` to `large-v3-turbo`, the first time dictation starts | MIT | About 1.6 GB; [see below](#optional-speech-to-text-whisper-large-v3-turbo) |
 | punct_cap_seg_en (`1-800-BAD-CODE/punct_cap_seg_en`) | Dictation: punctuation and capitals | Hugging Face | The first time dictation starts | Apache-2.0 | Trained on news text; may do worse on casual speech |
 | Silero VAD | Dictation: finds where speech is | Comes inside the faster-whisper package | Nothing to download | MIT | None |
-| `wespeaker_en_voxceleb_CAM++.onnx` | Voice match: your voiceprint | A GitHub release of sherpa-onnx | The first time Voice match is used | Follows the VoxCeleb dataset's licence, CC BY 4.0; the dataset is offered for research | A research-data origin: [read this section](#voice-match-wespeaker-cam) |
+| `wespeaker_en_voxceleb_CAM++.onnx` | Voice match: your voiceprint | Hugging Face (`csukuangfj/speaker-embedding-models`, sherpa-onnx's export) | The first time Voice match is used | Follows the VoxCeleb dataset's licence, CC BY 4.0; the dataset is offered for research | A research-data origin: [read this section](#voice-match-wespeaker-cam) |
 | TontaubeV1.1-int4 (default) or TontaubeV1.1 | Computer voice: the *Natural* model | Hugging Face, by the Tontaube server | The first time the voice server starts | Tontaube Community Model License 1.0 (not open source) | Commercial and service limits and a ban on imitating a person's voice: [read this section](#computer-voice-tontaube) |
 | TontaubeV1.1 Flash | Computer voice: the *Flash* model | Hugging Face, by the Tontaube server | The first time Flash is used | Apache-2.0 | Do not use it to impersonate people or mislead |
 
@@ -27,7 +27,8 @@ The models run on your computer and do not send your audio or text anywhere. The
 fetch them use the network to download them, and only then: the speech server loads the dictation
 models from the cache, without contacting Hugging Face, when every file of the pinned version is
 already there, and downloads only what is missing (the first start, or after a download was
-interrupted). The computer voice's server (Tontaube) manages its own downloads. More in [PRIVACY.md](PRIVACY.md#what-leaves-your-computer-and-your-phone).
+interrupted). The computer voice's server (Tontaube) downloads its models itself, at the commits
+the bridge gives it ([below](#computer-voice-tontaube)). More in [PRIVACY.md](PRIVACY.md#what-leaves-your-computer-and-your-phone).
 
 ## Speech to text: Whisper distil-small.en
 
@@ -57,7 +58,9 @@ Not used unless you ask for it: set `CUFF_STT_MODEL` to `large-v3-turbo` (or `tu
   Better than distil-small.en on hard audio, slower, and it needs more memory.
   [Model card](https://huggingface.co/mobiuslabsgmbh/faster-whisper-large-v3-turbo) (Hugging
   Face now serves it under the name `dropbox-dash/faster-whisper-large-v3-turbo`; the old name
-  forwards there); original
+  forwards there, to the same commit and files. `bridge\stt\models.json` keeps the old name, notes
+  the new one as `renamed_to`, because faster-whisper asks for the old name and an existing
+  install's cache folder is called by it); original
   [openai/whisper-large-v3-turbo](https://huggingface.co/openai/whisper-large-v3-turbo).
 - **Downloaded:** by faster-whisper, from Hugging Face, into the same cache, at the exact commit
   named in `bridge\stt\models.json`, the first time dictation starts with this model: about 1.6 GB.
@@ -69,9 +72,13 @@ Not used unless you ask for it: set `CUFF_STT_MODEL` to `large-v3-turbo` (or `tu
 
 - **What:** a small model that adds punctuation and capital letters to your words.
   [Model card](https://huggingface.co/1-800-BAD-CODE/punct_cap_seg_en), used through the
-  [punctuators](https://github.com/1-800-BAD-CODE/punctuators) package.
-- **Downloaded:** by punctuators, from Hugging Face, into the same cache, the first time the speech
-  server starts.
+  [punctuators](https://github.com/1-800-BAD-CODE/punctuators) package. Hugging Face now serves it
+  under the name `1-800-BAD-CODE/punctuation_fullstop_truecase_english`; the old name forwards
+  there, to the same commit and files. `bridge\stt\models.json` keeps the old name and notes the
+  new one as `renamed_to`: an existing install's cache folder is called by the old name, and the
+  speech server, the doctor check and `uninstall.ps1` look for that folder.
+- **Downloaded:** by the speech server, from Hugging Face, into the same cache, at the exact commit
+  named in `bridge\stt\models.json`, the first time the speech server starts.
 - **Licence:** Apache-2.0.
 - **Use restrictions:** none in the licence. The card says it was trained on news text from the WMT
   News Crawl and "may not perform well on conversational or informal data"; its training data was
@@ -95,13 +102,16 @@ Not used unless you ask for it: set `CUFF_STT_MODEL` to `large-v3-turbo` (or `tu
   model trained on VoxCeleb, in ONNX form, run through
   [sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx). WeSpeaker's CAM++ code is adapted from
   Alibaba's 3D-Speaker project (Apache-2.0).
-- **Downloaded:** by `bridge/stt/server.py`, the first time Voice match is used, from sherpa-onnx's
-  ["speaker-recongition-models" release](https://github.com/k2-fsa/sherpa-onnx/releases/tag/speaker-recongition-models)
-  on GitHub (the file is about 29 MB), into `bridge\stt\models\` (a release install:
-  `%LOCALAPPDATA%\cuff-code\stt\models\`, kept across updates). The server checks the file's
-  SHA-256 before it uses it, and refuses a file that differs. The release was made by the sherpa-onnx
-  project from WeSpeaker's model; this page has not checked that conversion beyond the file name and
-  the release notes.
+- **Downloaded:** by `bridge/stt/server.py`, the first time Voice match is used, from the sherpa-onnx
+  author's Hugging Face repository
+  [csukuangfj/speaker-embedding-models](https://huggingface.co/csukuangfj/speaker-embedding-models), at
+  the exact commit named in `bridge\stt\models.json` (the file is about 29 MB), into `bridge\stt\models\`
+  (a release install: `%LOCALAPPDATA%\cuff-code\stt\models\`, kept across updates). The server checks
+  the file's SHA-256 before it uses it, and refuses a file that differs. It used to come from
+  sherpa-onnx's ["speaker-recongition-models" release](https://github.com/k2-fsa/sherpa-onnx/releases/tag/speaker-recongition-models)
+  on GitHub, the same file; a release asset can be replaced (this one was, in December 2026), a commit
+  cannot. The ONNX file was made by the sherpa-onnx project from WeSpeaker's model; this page has not
+  checked that conversion beyond the file name, its SHA-256 and the release notes.
 - **Licence, in the publishers' words:** the sherpa-onnx release says "Each model has its own
   license. Please see the corresponding repository for the specific license of a given model."
   WeSpeaker's [pretrained models page](https://github.com/wenet-e2e/wespeaker/blob/master/docs/pretrained.md)
@@ -132,6 +142,15 @@ Hugging Face when it first starts. The weights have their own, different licence
 | --- | --- | --- |
 | TontaubeV1.1-int4, the 4-bit version the server uses by default, and TontaubeV1.1 | [TontaubeAI/TontaubeV1.1-int4](https://huggingface.co/TontaubeAI/TontaubeV1.1-int4), [TontaubeAI/TontaubeV1.1](https://huggingface.co/TontaubeAI/TontaubeV1.1) | Tontaube Community Model License 1.0 |
 | TontaubeV1.1 Flash | [TontaubeAI/TontaubeV1.1-Flash](https://huggingface.co/TontaubeAI/TontaubeV1.1-Flash) | Apache-2.0 |
+
+**Versions.** By default the server downloads the TontaubeV1.1 weights and the verbalizer at tags
+(`v1.1.1`, `v1.1.0`), and the owner of a repository can move a tag. So the bridge starts the server
+with the repository and the exact commit of each, from `bridge/tts/models.json`: the int4 model
+for the server's `lite` backend, the one the bridge starts (the full TontaubeV1.1 is listed for the
+`vllm` backend, which setup does not install). That file says how to move to a newer version. The
+models made by others below are pinned to commits in the server's code. The *Flash* weights cannot
+be pinned this way: the server names their repository and tag (`v1.1.0`) in its code and reads no
+setting for them, so they come at whatever that tag points to when Flash is first used.
 
 The server also loads models made by others (DualCodec, W2V-BERT 2.0, VibeVoice, and the Qwen3
 models the Tontaube weights are built on) and, when switched on, an optional verbalizer and speech

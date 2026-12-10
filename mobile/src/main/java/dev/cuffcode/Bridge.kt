@@ -72,7 +72,12 @@ object Bridge {
      * A connection to [url], held to the remembered pin; anything but the remembered bridge (no pin)
      * is refused ([BridgeTls.open]).
      */
-    fun open(context: Context, url: String): HttpURLConnection = BridgeTls.open(url, pinFor(context, url))
+    fun open(context: Context, url: String): HttpURLConnection = BridgeTls.open(url, pinFor(context, url)).also { sayVersion(context, it) }
+
+    /** This app's version, for the bridge to keep and list beside the watch app's and its own ([Versions]). */
+    fun sayVersion(context: Context, conn: HttpURLConnection) {
+        AppVersion.of(context).takeIf { AppVersion.wellFormed(it) }?.let { conn.setRequestProperty("X-Cuff-Phone", it) }
+    }
 
     /** Forgets what is kept in memory, so the next call reads the preferences again (for tests). */
     internal fun reload() = synchronized(lock) { known = null; knownPin = null }

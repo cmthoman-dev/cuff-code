@@ -211,7 +211,7 @@ object SyncLink {
         val want = front && !KeepAliveListener.connected
         if (want == keptAlive) return
         keptAlive = want
-        if (want) VoiceKeepAlive.begin(context) else VoiceKeepAlive.end(context)
+        VoiceKeepAlive.sync(context, want)
     }
 
     private fun post(context: Context, url: String, token: String, body: JSONObject, readMs: Int, held: Boolean): JSONObject {

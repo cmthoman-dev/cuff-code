@@ -42,13 +42,18 @@ when you record your voice for Voice match. The watch stops recording a message 
 (and a voice sample after 30 seconds), and the speech server ends a message that runs past twenty
 minutes of audio.
 
+**Wrist motion.** In conversation mode, while a chat or the dictation screen is lit, the watch app reads
+which way gravity points (the watch's gravity sensor, which needs no permission) to notice the wrist
+rolled over, the gesture that dims the screen. The readings are used as they come and then dropped: none
+is kept, and none leaves the watch.
+
 **Transcripts.** The speech server turns the audio into text and sends it back as you speak. The
 text appears on the watch for you to read and send. It is not kept by the project. Once you send it,
 it is a message to a Claude Code chat, and Claude Code keeps chats in its own folder
 (`~/.claude/projects`), as for any session you type. Two copies the project itself keeps:
 
 - `stt.log` records each dictation pass: its length, time, the number of words and, for Voice match,
-  a score. **It does not record what you said** unless you turn on `CUFF_STT_LOG_TEXT=1`
+  a score; and each voice sample for Voice match: its length, and whether it was saved or why not. **It does not record what you said** unless you turn on `CUFF_STT_LOG_TEXT=1`
   (off by default; on the setup page too). Then it holds the words and the text before them, for
   looking into a bad transcript. It is trimmed at 2 MB by moving it to `stt.log.old`, so delete both
   files when you are done.
@@ -94,8 +99,10 @@ unlocked. A permission notice goes away by itself after 8 hours, as the computer
 The bridge sends the watch at most the first 300 characters of a command or path, and says when it cut it.
 To wake the screen for a reply read aloud (conversation mode, screen fully off) the watch app asks to show
 full-screen notifications; Android 14 and later let you turn that off per app, and then the screen just
-stays dark. The phone app shows a silent, minimum-importance ongoing notification, "Connected to the watch",
-while it relays a dictation (it keeps Android from stopping the relay), and it restarts its link to the bridge after the phone reboots or the app is updated.
+stays dark. It asks to post notifications (Android 13 and later) when you turn on reply notifications, and
+when you turn on conversation mode, whose small status icon is a notification. The phone app shows a silent, minimum-importance ongoing notification while it relays a dictation
+("Relaying a voice message from the watch") and, without notification access, while the watch app is in
+front ("Keeping the watch's screen up to date"): it keeps Android from stopping the app meanwhile. It restarts its link to the bridge after the phone reboots or the app is updated.
 
 ## Where things are kept
 
@@ -115,6 +122,7 @@ The ones that matter for privacy:
 | `logins.json` | For each Claude login folder, which account it belongs to: the account's email address and organisation id, keyed by a hash of the login token (no tokens). |
 | `accounts/` | The sign-in of each extra claude.ai account you added on the setup page. Claude Code keeps its login there. |
 | `usage.json` | The last usage reading of each account. |
+| `apps.json` | The version numbers the watch app and the phone app last said they are, and when. |
 | `titles.json`, `archived.json`, `session-models.json`, `rc.json`, `moves.json`, `windows.json`, `settings.json`, `voice.json`, `tts-cpus`, `relay-renew.json` | Chat titles you gave, chats you archived, model choices, working folders and similar settings and bookkeeping. They hold names and paths, not message text. |
 | `thumbs/` | Small pictures of image files that a chat named. |
 | `bridge.log`, `bridge.err.log`, `bridge.pid` | Output and process number of the running bridge. |

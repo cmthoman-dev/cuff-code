@@ -131,7 +131,8 @@ class RelayService : WearableListenerService() {
                     val where = JSONObject(head.toString())
                     if (!Bridge.allows(this, where.getString("url"), Bridge.pinIn(where))) throw Exception("That is not the bridge this phone relays for")
                     var last = false
-                    BridgeSpeech.stream(this, where.getString("url"), where.getString("token"), where.optDouble("pause", 2.0), input) { line ->
+                    // Whether the watch says this is a voice sample (for Voice match) or a message; an older watch doesn't say.
+                    BridgeSpeech.stream(this, where.getString("url"), where.getString("token"), where.optDouble("pause", 2.0), input, BridgeSpeech.sampleOf(where)) { line ->
                         say(line)
                         if (!line.contains("\"partial\"")) last = true
                     }
@@ -155,6 +156,8 @@ class RelayService : WearableListenerService() {
             conn.connectTimeout = 8_000
             conn.readTimeout = 40_000 // a cloud send runs the claude CLI, which can take a while
             conn.setRequestProperty("Authorization", "Bearer ${request.getString("token")}")
+            // The watch app's version, passed on (the phone's own is on every request it makes: Bridge.open).
+            request.optString("watch").takeIf { AppVersion.wellFormed(it) }?.let { conn.setRequestProperty("X-Cuff-Watch", it) }
             if (request.has("body")) {
                 conn.doOutput = true
                 conn.setRequestProperty("Content-Type", "application/json")

@@ -1,6 +1,6 @@
 # The bridge
 
-`bridge/bridge.js` is a Node server in one file (plus the small `qr.js`, `tasks.js`, `chat-lines.js`, `decisions.js` and `answers.js` beside it) with no dependencies. It runs on the computer where
+`bridge/bridge.js` is a Node server in one file (plus the small `qr.js`, `tasks.js`, `chat-lines.js`, `decisions.js`, `answers.js` and `permissions.js` beside it) with no dependencies. It runs on the computer where
 Claude Code is installed and signed in, reads Claude Code's and the Claude desktop app's session
 files there, and runs the `claude` CLI for what the watch sends. How it fits with the watch, the
 phone and the speech servers: [ARCHITECTURE.md](ARCHITECTURE.md). Installing it:
@@ -274,6 +274,11 @@ under `/setup` needs the cookie, the page itself and `GET /setup/pairing` too. A
 runs on the computer, and so can't read that file, gets a 403. Typing `localhost:8477/setup` into the
 browser does not open the page; it says how to. After a restart (the Restart button too) the page
 has to be opened again, as the new bridge has a new key.
+
+**Versions** lists the version of every part: the bridge's own (and whether it is a release candidate or runs
+from a git checkout), and the watch app's and the phone app's as they last said them, with when that was. An app
+the bridge has not heard from since 2.2.0 reads *not heard from yet*. The watch lists the same under
+**Settings → About**, and the phone app under **Versions**.
 
 **Checks** shows, with a tick or a warning each: whether the Claude Code CLI is signed in (at least
 one account), whether the Claude desktop app's data was found (a warning here is only the app being
@@ -672,11 +677,20 @@ audio travels: [ARCHITECTURE.md](ARCHITECTURE.md). Setting them up:
 **Who the computer voice runs as.** `bridge/tts/setup.sh` makes an unprivileged `tontaube` user in the
 distro and the server runs as it. The first time the bridge starts the voice server after it itself
 started, it asks the distro (one quick command, not while speech is being made) whether that user, the
-shared `/usr/local/bin/uv` and an install it owns are there; if so it starts the server with
-`-u tontaube`. A distro set up by an older version has none of that, so the server is started as root,
+shared `/usr/local/bin/uv` and an install it owns are there; if so it starts the server as that user
+(the user has no login shell, so the bridge enters the distro as root and `runuser -u tontaube` steps
+down to it). A distro set up by an older version has none of that, so the server is started as root,
 as before, and the log says once: re-run `bridge/tts/setup.sh` (`install.ps1 -Tts`). Re-running moves the
 downloaded models from root's cache to the user's (a rename, with a link left behind), so they are not
 downloaded again. If the distro cannot be asked, that start is as root and the next one asks again.
+
+**Which model versions the computer voice downloads.** The bridge starts the voice server with
+`TTS_BACKEND=lite` and, for each model it downloads, the repository and the exact commit from
+`bridge/tts/models.json` (`TTS_MODEL_REPO_ID`/`TTS_MODEL_REVISION`, `VERBALIZATION_MODEL_REPO_ID`/
+`VERBALIZATION_MODEL_REVISION`), read once when the bridge starts. Without that file it starts the server
+as before, at the server's default versions (tags), and the log says so. Models already downloaded at the
+same version are used as they are: a tag and its commit share one folder in the cache. The *Flash* model is
+the exception: the server fetches it at a tag written in its code ([MODELS.md](MODELS.md#computer-voice-tontaube)).
 
 **Dictation's environment.** The bridge starts the dictation server with the telemetry switches of
 ONNX Runtime and Hugging Face Hub turned off, unless you set them yourself
@@ -687,7 +701,13 @@ channel) or, when the watch is on Wi-Fi and reaches the bridge itself, the watch
 ([ARCHITECTURE.md](ARCHITECTURE.md#dictation)). The request is the same from both: a chunked
 `POST /api/transcribe?pause=<seconds>` with `Authorization: Bearer <token>`, the body 16 kHz 16-bit
 mono PCM streamed as it is recorded; the reply is `200` with lines of JSON streamed back as the audio
-is read (the lines below, ending in `{"text"}` or `{"error"}`). The watch first asks
+is read (the lines below, ending in `{"text"}` or `{"error"}`). The upload says what it is with
+`&sample=1` (a voice sample for Voice match: it is only ever saved as the voiceprint, and answered
+`{"text": "saved", "seconds": n}` or `{"error"}`, never with words) or `&sample=0` (a message: never taken for a
+sample). The watch sets it on every upload, and the phone app passes it on. An upload without it (an older watch
+or phone app) is a sample only within two minutes of `POST /api/voicematch {"record": true}`, as before; the watch
+still sends that before each sample, for an older bridge, which ignores `sample` and goes by it alone. A sample that
+is not saved is written to the bridge's log as `ERROR voice match: the voice sample was not saved: <reason>`. The watch first asks
 `GET /api/transcribe/ready` (same token) to see the speech server is up. Voice match and everything
 else happen in the bridge's speech server, so the verdicts are the same on both routes. A watch off
 the bridge's network can't use the direct route and goes through the phone as before. Nothing about
@@ -795,10 +815,34 @@ To update the plugin, see [SETUP.md](SETUP.md#updating).
 When a session on the computer is about to ask for permission (to run a command, edit a file), the
 `PermissionRequest` hook asks the bridge, which sends the prompt to the watch through the phone.
 The watch shows a notification, "Allow <tool, folder>?", with the command or file name and **Allow**
-and **Deny** buttons ([Permission requests](GUIDE.md#permission-requests)).
+and **Deny** buttons ([Permission requests](GUIDE.md#permission-requests)). The prompt also shows in
+the chat it belongs to, where it can be answered too:
 
-- The prompt also shows on the computer. Whichever answers first wins; when it is answered at the
-  computer, the bridge has the watch take its notification down.
+- `GET /api/messages` of a chat blocked on a prompt carries `permission`: `{id, time, tool, text, where,
+  options, more}`, the oldest prompt of that session still waiting (`more`: how many wait behind it).
+  `options` are the choices the prompt offers besides Allow and Deny, `[{label, detail}]` (below). It is read
+  from what the bridge holds, not from disk, so it adds nothing to the chat's look; the watch's held
+  request for the chat (`/api/sync`) hears of a new prompt, and of one gone, at the next look (under a
+  second).
+- The chat's status: the home list's sessions, a project's threads and the project itself carry
+  `permission: true` while one of their prompts waits, and the watch says *Waiting for permission*
+  there instead of *Working* (the turn is still open, so `busy` stays true).
+- The choices the prompt offers: Claude Code gives the hook `permission_suggestions` (rules to add, a mode,
+  folders), the "Yes, and don't ask again" lines of its prompt. The bridge offers up to three of them,
+  each said plainly (`bridge/permissions.js`): a rule that allows (*Always allow* `Bash(npm test:*)` · this
+  project, or *Allow this session*), accepting edits for the session (*Allow all edits*), or folders to
+  allow. A rule that denies or asks, any other mode (bypassing permissions among them) and anything not
+  plainly shaped is not offered. A `detail` is what the choice allows, cut at 120 characters (ending
+  in "…"), then " · " and where it applies (this project, everywhere): the scope is added after the
+  cut, so it is always there, and the watch shows the whole detail with the scope on a line by itself.
+  They are offered only to a hook that says it can carry one back
+  (`hookVersion` 3, from this release); an older hook's prompts get Allow and Deny only. The answer
+  names a choice by its place in `options`; the hook then takes the suggestion at that place in **the hook's
+  input** (never one the bridge sends) and returns it to Claude Code as `updatedPermissions` with the allow,
+  so it is kept as if picked at the computer.
+- The prompt also shows on the computer. Whichever answers first wins. However it ends (answered at the
+  computer, in the chat, on the notification, or the hook gave up), the bridge has the watch take its
+  notification down, and the chat shows it gone at its next look.
 - The hook waits up to 8 hours. `CUFF_PERMISSION_WAIT` (seconds, in the environment the
   session runs in; the hook does not read `config.json` for it) changes that.
 - With no answer in time, or no bridge, the hook prints nothing and the prompt shows on the computer
@@ -813,8 +857,10 @@ and **Deny** buttons ([Permission requests](GUIDE.md#permission-requests)).
   ends with `[CUT: 1234 characters in all, only the first 300 are shown]`, so a long command can't
   pass for a short one: judge those at the computer.
 - `GET /api/permissions` lists the prompts still waiting; `POST /api/permission/answer` answers
-  one, and only `"allow": true` (a JSON true) allows; anything else denies. At most 50 prompts wait
-  at once: past that the oldest is let go and its prompt stays at the computer.
+  one, and only `"allow": true` (a JSON true) allows; anything else denies. With `"allow": true`,
+  `"option": n` (a whole number) picks the prompt's choice at place `n` of its `options`; one it does not
+  have is refused (400) and the prompt still waits. At most 50 prompts wait at once: past that the oldest
+  is let go and its prompt stays at the computer.
 - A question dialog (`AskUserQuestion`) reaches this hook too, but it is not a permission prompt: Allow
   would skip the question. It is never listed in `GET /api/permissions` and gets no Allow and Deny
   notification; it is told to the watch as a question instead ([below](#answering-a-sessions-question-from-the-watch)).
@@ -849,9 +895,10 @@ All under `%USERPROFILE%\.cuffcode\` (`~/.cuffcode/`):
 | `worker-hooks.json`, `workers/` | The hook that holds background workers to those limits in chats the bridge runs (`bridge/workers.js`; the cuff-code plugin runs the same script in every other session), and, in `workers/<session>.json`, the workers each chat was just allowed, one entry per Agent call (used with the chat's transcript to count what is running; alone only if the transcript can't be read), with a brief `workers/<session>.lock` while a hook updates it. A chat's own limits are kept in `session-models.json`. |
 | `voice.json` | The computer voice, speaking style and model picked on the watch. |
 | `voiceprint.npy`, `voicematch.json` | Your voiceprint for Voice match, and whether it is on and how strict. |
-| `stt.log`, `stt.log.old` | Each dictation pass (length, time, word count; the words themselves only with `CUFF_STT_LOG_TEXT=1`) and voice-match score. At 2 MB the log is moved to `stt.log.old` and a new one starts. |
+| `stt.log`, `stt.log.old` | Each dictation pass (length, time, word count; the words themselves only with `CUFF_STT_LOG_TEXT=1`) and voice-match score; each voice sample (its length, and saved or why not). At 2 MB the log is moved to `stt.log.old` and a new one starts. |
 | `setup-key`, `stt-secret` | The keys of this start of the bridge: to open the setup page, and for the speech server. Only you can read them; both are made again at each start. Treat them like `token`. |
 | `usage.json` | The last usage reading of each account: the week, the five-hour window and the Fable-only week, where its plan has them. |
+| `apps.json` | The version the watch app and the phone app last said they are, and when: what the setup page's **Versions** and the apps' own lists show. |
 | `logins.json` | Which account each login folder's token belongs to (keyed by a hash of the token; no tokens). The desktop app can swap `~/.claude`'s token on an account switch while `claude auth status` still names the old account, so the bridge asks the token itself. |
 | `cloud-sent.jsonl` | What the watch sent to coordinators and threads, for the project chat. A send goes one way only, a single queued message to the coordinator session; the chat read back from that session holds the same message with the bridge's header, so `chat-lines.js` strips the header (and drops the bridge's "The watch is asking" requests to the Watch relay thread) and the watch shows the message once. |
 | `thumbs/` | Small JPEGs of the pictures in chats ([Pictures](#pictures)), named by picture, the file's change time (`b` for a picture kept in a transcript), their size and the way they are drawn (`r2`). Copies named another way, or made more than 30 days ago, are deleted when the bridge starts. |
@@ -871,7 +918,7 @@ plugin's hook can tell the bridge from another program on the port before it sen
 | `POST /api/project/answer` | `{project, card, option}`: an option of one of those cards, sent to the coordinator as your words. 409 when the card no longer waits. |
 | `GET /api/tasks` | A session's task list and background jobs, read from its transcript ([above](#tasks-and-background-jobs)): `{tasks: [{text, state (0 waiting, 1 in progress, 2 done), owner, blocked}], jobs: [{kind (`agent` or `shell`), text, state (`running`, `done`, `failed`, `stopped`, `lost`), started, secs, running, and for an agent: agent, model, effort (each left out when not known)}], busy}`. Needs `project` and `session`. Empty for a session with no transcript. |
 | `GET /api/projects`, `/api/sessions` | Folders, and the sessions in one. |
-| `GET /api/messages` | A chat's messages, whether it is working, its model line and context use. With `agent=<id>`: a helper agent's own chat, read-only, with the model line it ran on. A chat stopped on a question dialog also has `ask` (the question as text) and, for one the watch can show as buttons, `pending` ([below](#answering-a-sessions-question-from-the-watch)). |
+| `GET /api/messages` | A chat's messages, whether it is working, its model line and context use. Also `usage`: the rings' figures as the bridge has them (`account`, `weekly`, `fiveHour`, `fable`, as `GET /api/usage` gives them; nothing is read for this). A chat the bridge runs reports them with its own model requests, so the watch's rings follow the chat without asking. With `agent=<id>`: a helper agent's own chat, read-only, with the model line it ran on. A chat stopped on a question dialog also has `ask` (the question as text) and, for one the watch can show as buttons, `pending` ([below](#answering-a-sessions-question-from-the-watch)). A chat blocked on a permission prompt has `permission` ([Permission prompts](#permission-prompts)). |
 | `POST /api/send` | A message to a session (a new one without `session`). |
 | `POST /api/cloud/send` | A message to a coordinator or a project thread. |
 | `POST /api/stop` | Stops the turn a session is in. |
@@ -880,11 +927,11 @@ plugin's hook can tell the bridge from another program on the port before it sen
 | `GET /api/wait` | Held until a session's turn has ended or stopped to ask you something, or a coordinator has replied or posted a question card (reply notifications). Says when the reply was written (`time`), so the watch shows it once. |
 | `GET /api/news` | What Claude has said or asked you in any chat since a given time (the phone's backup check). |
 | `GET /api/push` | Held until there is a new reply or [question](#questions-as-notifications) in any chat; the bridge checks every minute (`CUFF_PUSH_SEC`, 60) while a phone is listening. Replies in a desktop session you had focused in the Claude app within 30 seconds before the reply, or any time after it, are skipped (`CUFF_FOCUS_QUIET_SEC`, 30; 0 skips only those focused after the reply). While the Claude app is the foreground window and you've used the keyboard or mouse within 2 minutes (`CUFF_IDLE_SEC`, 120), nothing is pushed, and replies from that time count as seen. A chat whose turn is still going at a check is looked at again from the same point at the next one, so a reply written meanwhile is not lost. |
-| `POST /api/permission/ask`, `GET /api/permissions`, `POST /api/permission/answer` | Permission prompts: the plugin's hook asks, the watch answers ([Permission prompts](#permission-prompts)). |
+| `POST /api/permission/ask`, `GET /api/permissions`, `POST /api/permission/answer` | Permission prompts: the plugin's hook asks, the watch answers from the notification or the chat (`{id, allow, option}`) ([Permission prompts](#permission-prompts)). |
 | `POST /api/session/answer` | `{project, session, tool, answers}`: the answer to the question dialog a session waits on ([below](#answering-a-sessions-question-from-the-watch)). 409 when that question no longer waits or can only be answered at the computer; 400 when the answer does not fit it. |
 | `POST /api/relay/setup` | Asks a project's coordinator for a Watch relay thread ([SETUP.md](SETUP.md#5-optional-the-watch-relay-thread)). |
 | `GET`/`POST /api/workers` | A chat's own background worker limits, or (`null`) back to the defaults. |
-| `GET`/`POST /api/settings` | What the watch switches on the bridge: the Haiku relay fallback and the background worker limits (`settings.json`). The answer also has `version`, the bridge's version ([Versions and updating](#versions-and-updating)). |
+| `GET`/`POST /api/settings` | What the watch switches on the bridge: the Haiku relay fallback and the background worker limits (`settings.json`). The answer also has `version`, the bridge's version ([Versions and updating](#versions-and-updating)), and `apps`: the watch and phone apps' versions as they last said them (`watch`, `phone`; empty for one not heard from). The apps say theirs with each request, in the `X-Cuff-Watch` and `X-Cuff-Phone` headers (a request the phone relays for the watch carries both); only a well-formed version is kept. |
 | `GET`/`POST /api/model` | A session's model and effort. |
 | `GET /api/usage` | Weekly usage (of the chat's account) and a chat's context use, for the rings; also `fiveHour` and `fable` (the Fable models' own weekly limit), each -1 where the plan has none (or where the bridge could only read the weekly figure from a model turn). They come from one request to the usage endpoint with the CLI's own login. |
 | `GET /api/archived`, `POST /api/archive` | The watch's archive list. |

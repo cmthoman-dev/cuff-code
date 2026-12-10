@@ -48,7 +48,8 @@ class VoiceInfo(
     val state: String = "",
 )
 
-class SpeechPart(val chunks: List<String>, val next: Int, val done: Boolean, val error: String = "")
+/** [frames]: how long the whole reading is, in 20 ms frames, once the bridge knows (0 until then, and from an older bridge). */
+class SpeechPart(val chunks: List<String>, val next: Int, val done: Boolean, val error: String = "", val frames: Int = 0)
 
 /**
  * [image] is what to ask the bridge for when the item is a picture, empty otherwise; [v] is its version
@@ -95,7 +96,21 @@ data class Thread(
     val model: String = "",
     /** The question dialog it has stopped on, when the bridge sends it as something to tap (older ones don't). */
     val pending: PendingQuestion? = null,
+    /** The permission prompt it is blocked on, to answer here (see [PermissionPrompts]); null when none, or an older bridge. */
+    val permission: PermissionPrompt? = null,
+    /** The rings' figures as the bridge had them when it gave the chat (its context is in [context]); null from an older bridge. */
+    val usage: Usage? = null,
 )
+
+/**
+ * A permission prompt a chat is blocked on: [id] answers it (the same one its notification answers), "Allow
+ * [tool]?" with the command or file in [text] and the folder in [where]. [options] are the choices the
+ * prompt offers besides Allow and Deny ("Always allow …"), in the order the bridge numbers them; [more] says how many
+ * more prompts of the chat wait behind this one.
+ */
+data class PermissionPrompt(val id: String, val tool: String, val text: String, val where: String, val options: List<PermissionOption>, val more: Int = 0)
+
+data class PermissionOption(val label: String, val detail: String)
 
 /**
  * The question dialog (Claude's AskUserQuestion) a session has stopped on: [tool] names the call, so an
@@ -131,10 +146,12 @@ data class Item(
     val asking: Boolean = false,
     /** Why it can't answer now (the Claude app is on another account), or empty. */
     val paused: String = "",
+    /** Blocked on a permission prompt: "Waiting for permission" rather than working (it is [busy] too). */
+    val permission: Boolean = false,
 )
 
-/** A Claude Project with threads on this computer. Its coordinator runs in the cloud. */
-data class ClaudeProject(val id: String, val name: String, val threads: Int, val updated: Long, val busy: Boolean, val otherAccount: Boolean, val asking: Boolean = false, val account: String = "", val paused: String = "")
+/** A Claude Project with threads on this computer. Its coordinator runs in the cloud. [permission]: a thread of it waits on a permission prompt. */
+data class ClaudeProject(val id: String, val name: String, val threads: Int, val updated: Long, val busy: Boolean, val otherAccount: Boolean, val asking: Boolean = false, val account: String = "", val paused: String = "", val permission: Boolean = false)
 
 /** A claude.ai account the bridge is signed in to; [weekly] as in [Home], -1 when not known. */
 data class Account(val id: String, val name: String, val weekly: Int, val email: String = "", val resets: Long = 0, val inApp: Boolean = false, val fable: Int = -1,
@@ -224,6 +241,9 @@ class Settings(context: Context) {
      * Pairing: the bridge's https address, token and pin, together, from a parsed pairing link (only
      * [BridgeUrl.Link.parse] makes one, and it takes nothing but an https address, a token and a pin).
      */
+    /** Paired with exactly what [link] names already: there is nothing to ask or change. */
+    fun pairedWith(link: BridgeUrl.Link): Boolean = url == link.url && pin == link.pin && token == link.token
+
     fun pair(link: BridgeUrl.Link) {
         prefs.edit().putString("url", link.url).putString("pin", link.pin).apply()
         secrets.put("token", link.token)
@@ -241,6 +261,14 @@ class Settings(context: Context) {
     var voiceAutoSend: Int
         get() = prefs.getInt("voiceAutoSend", 0).let { if (it in VOICE_AUTO_SENDS) it else 0 }
         set(value) = prefs.edit().putInt("voiceAutoSend", value).apply()
+
+    /**
+     * Conversation mode: seconds the app keeps the screen lit after a touch, a turn of the crown or new activity
+     * (see [ScreenKeeper]); 0, the default, leaves it to the system timeout (see [SCREEN_TIMEOUTS]).
+     */
+    var screenTimeout: Int
+        get() = prefs.getInt("screenTimeout", 0).let { if (it in SCREEN_TIMEOUTS) it else 0 }
+        set(value) = prefs.edit().putInt("screenTimeout", value).apply()
 
     /** Conversation mode: replies are read aloud. */
     var speak: Boolean
@@ -284,6 +312,11 @@ class Settings(context: Context) {
         get() = prefs.getBoolean("relayFallback", false)
         set(value) = prefs.edit().putBoolean("relayFallback", value).apply()
 
+    /** Turning conversation mode on has asked for notifications before (see [NoticePermission]). */
+    var noticeAsked: Boolean
+        get() = prefs.getBoolean("noticeAsked", false)
+        set(value) = prefs.edit().putBoolean("noticeAsked", value).apply()
+
     /** A notification when Claude has answered a message you sent and the chat is no longer open. */
     var notify: Boolean
         get() = prefs.getBoolean("notify", false)
@@ -308,15 +341,13 @@ class Settings(context: Context) {
         get() = prefs.getInt("textWidth", 2).coerceIn(0, TEXT_WIDTHS.lastIndex)
         set(value) = prefs.edit().putInt("textWidth", value).apply()
 
-    /** How often the rings update by themselves while the app is open, in seconds; 0 is never. */
-    var ringPassive: Int
-        get() = prefs.getInt("ringPassive", 120)
-        set(value) = prefs.edit().putInt("ringPassive", value).apply()
-
-    /** The least time between ring updates set off by using the app, in seconds; 0 turns those off. */
-    var ringOnUse: Int
-        get() = prefs.getInt("ringOnUse", 30)
-        set(value) = prefs.edit().putInt("ringOnUse", value).apply()
+    /**
+     * How often the rings' figures are asked for by themselves, in seconds, one of [RING_UPDATES]. A chat's own
+     * replies bring them too, so this is for when nothing else does: a screen with no chat, or a chat sitting idle.
+     */
+    var ringUpdates: Int
+        get() = prefs.getInt("ringUpdates", RING_UPDATES[0]).let { if (it in RING_UPDATES) it else RING_UPDATES[0] }
+        set(value) = prefs.edit().putInt("ringUpdates", value).apply()
 
     /** The id of the colour scheme chosen in Settings (see [CuffThemes]); the default when none is saved or the one saved is not known. */
     var theme: String
@@ -330,9 +361,8 @@ class Settings(context: Context) {
     val pairedBeforeHttps get() = url.isNotEmpty() && !configured
 }
 
-/** Choices for the two ring update intervals, in seconds. */
-val PASSIVE_CHOICES = listOf(0, 60, 120, 300, 900)
-val ON_USE_CHOICES = listOf(0, 15, 30, 60, 120, 300)
+/** Choices for the ring update interval, in seconds: 5, 15, 30 and 60 minutes. */
+val RING_UPDATES = listOf(300, 900, 1800, 3600)
 
 /** What the rings show: weekly usage and a chat's context use, in percent; -1 when not known. */
 /** Percentages, -1 where not known; [fiveHour] is -1 on plans without a five-hour window. */
@@ -407,11 +437,26 @@ object Parse {
         o.getString("project"), o.getString("id"), o.getString("title"), o.getLong("updated"),
         o.optInt("threads"), o.optInt("helpers"), o.optBoolean("busy"), o.optString("cloud"),
         o.optString("alt"), o.optBoolean("resolved"), o.optString("status"), o.optBoolean("asking"), o.optString("paused"),
+        o.optBoolean("permission"),
     )
 
     private fun project(o: JSONObject) = ClaudeProject(
         o.getString("id"), o.getString("name"), o.optInt("threads"), o.optLong("updated"), o.optBoolean("busy"), o.optBoolean("otherAccount"), o.optBoolean("asking"), o.optString("account"), o.optString("paused"),
+        o.optBoolean("permission"),
     )
+
+    /** The permission prompt a chat is blocked on (null when none, or in a shape this app can't answer). */
+    fun permission(o: JSONObject?): PermissionPrompt? {
+        if (o == null) return null
+        val id = o.optString("id")
+        if (id.isEmpty()) return null
+        return PermissionPrompt(
+            id, o.optString("tool").ifEmpty { "this" }, o.optString("text"), o.optString("where"),
+            o.optJSONArray("options")?.objects().orEmpty().map { PermissionOption(it.optString("label"), it.optString("detail")) }
+                .takeWhile { it.label.isNotEmpty() },
+            o.optInt("more"),
+        )
+    }
 
     fun home(o: JSONObject): Home = readReply { homeOf(o) }
 
@@ -586,6 +631,7 @@ class Api(private val settings: Settings, private val context: Context) {
             conn.connectTimeout = 6_000
             conn.readTimeout = 40_000
             conn.setRequestProperty("Authorization", "Bearer ${settings.token}")
+            sayVersion(conn)
             conn.doOutput = true
             conn.setRequestProperty("Content-Type", "application/json")
             val body = JSONObject().put("focus", focus).put("rest", rest).put("every", 45).put("hold", hold).put("active", true)
@@ -657,8 +703,6 @@ class Api(private val settings: Settings, private val context: Context) {
      * first if it has to), and the context use of [session] when one is given.
      */
     suspend fun usage(project: String, session: String, maxAge: Int): Usage {
-        // While a screen shows the rings the bridge keeps their figures current: those are the ones.
-        if (Rings.passiveSec > 0 && Live.front) return usageLive(project, session, Rings.passiveSec)
         return usageOf(request(usagePath(project, session, maxAge), null))
     }
 
@@ -693,7 +737,7 @@ class Api(private val settings: Settings, private val context: Context) {
         val messages = List(a.length()) { a.getJSONObject(it) }.map {
             Message(it.getString("role") == "user", it.getString("text"), it.optString("label"), it.optLong("time"), Parse.cards(it.optJSONArray("cards")))
         }
-        Thread(messages, o.getBoolean("busy"), o.optString("error"), o.optString("cloud"), o.optInt("context", -1), o.optString("ask"), o.optString("model"), Parse.pending(o.optJSONObject("pending")))
+        Thread(messages, o.getBoolean("busy"), o.optString("error"), o.optString("cloud"), o.optInt("context", -1), o.optString("ask"), o.optString("model"), Parse.pending(o.optJSONObject("pending")), Parse.permission(o.optJSONObject("permission")), o.optJSONObject("usage")?.let(::usageOf))
     }
 
     /** A chat's task list and the background jobs it started (the chat's second page). */
@@ -784,7 +828,7 @@ class Api(private val settings: Settings, private val context: Context) {
     suspend fun speechRead(id: String, from: Int): SpeechPart {
         val o = request("/api/speech?id=${Paths.enc(id)}&from=$from", null)
         val a = o.optJSONArray("chunks")
-        return SpeechPart(if (a == null) emptyList() else List(a.length()) { a.getString(it) }, o.optInt("next", from), o.optBoolean("done"), o.optString("error"))
+        return SpeechPart(if (a == null) emptyList() else List(a.length()) { a.getString(it) }, o.optInt("next", from), o.optBoolean("done"), o.optString("error"), o.optInt("frames", 0))
     }
 
     suspend fun model(project: String, session: String): ModelInfo =
@@ -860,8 +904,15 @@ class Api(private val settings: Settings, private val context: Context) {
     /** Asks the project's coordinator to start a Watch relay thread; returns when it was asked. */
     suspend fun relaySetup(project: String): Long = request("/api/relay/setup", JSONObject().put("project", project)).optLong("at")
 
-    /** Answers a permission prompt a session on the computer is waiting on (see [PermissionNotice]). */
-    suspend fun answerPermission(id: String, allow: Boolean) { request("/api/permission/answer", JSONObject().put("id", id).put("allow", allow)) }
+    /**
+     * Answers a permission prompt a session on the computer is waiting on (from its notification, [PermissionNotice],
+     * or its chat). [option]: with [allow], which of the choices the prompt offers besides plain Allow ([PermissionPrompt.options]).
+     */
+    suspend fun answerPermission(id: String, allow: Boolean, option: Int? = null) {
+        val body = JSONObject().put("id", id).put("allow", allow)
+        if (allow && option != null) body.put("option", option)
+        request("/api/permission/answer", body)
+    }
 
     suspend fun relayFallback(on: Boolean) { request("/api/settings", JSONObject().put("relayFallback", on)) }
 
@@ -873,6 +924,9 @@ class Api(private val settings: Settings, private val context: Context) {
     } ?: Workers()
 
     suspend fun workers(): Workers = workersOf(request("/api/settings", null))
+
+    /** The version of every part, as the bridge knows them (About, in Settings). */
+    suspend fun versions(): Versions = Versions.of(request("/api/settings", null))
 
     /** A chat's worker limits: in effect, and whether they are its own rather than the defaults. */
     suspend fun chatWorkers(project: String, session: String): Pair<Workers, Boolean> =
@@ -969,12 +1023,18 @@ class Api(private val settings: Settings, private val context: Context) {
 
     private fun onWifi(): Boolean = DictationRoute.onWifi(context)
 
+    /** This app's version, for the bridge to keep ([Versions]); the phone passes it on with what it relays. */
+    private fun sayVersion(conn: java.net.HttpURLConnection) {
+        AppVersion.of(context).takeIf { AppVersion.wellFormed(it) }?.let { conn.setRequestProperty("X-Cuff-Watch", it) }
+    }
+
     private fun direct(url: String, body: JSONObject?, connect: Int = 10_000): Pair<Int, String> {
         val conn = BridgeTls.open(url, settings.pin)
         try {
             conn.connectTimeout = connect
             conn.readTimeout = 20_000
             conn.setRequestProperty("Authorization", "Bearer ${settings.token}")
+            sayVersion(conn)
             if (body != null) {
                 conn.doOutput = true
                 conn.setRequestProperty("Content-Type", "application/json")
@@ -989,7 +1049,7 @@ class Api(private val settings: Settings, private val context: Context) {
 
     /** Hands the request to RelayService in the phone app over the Wear Data Layer. */
     private fun viaPhone(url: String, body: JSONObject?): Pair<Int, String> {
-        val request = JSONObject().put("url", url).put("token", settings.token).put("pin", settings.pin)
+        val request = JSONObject().put("url", url).put("token", settings.token).put("pin", settings.pin).put("watch", AppVersion.of(context))
         if (body != null) request.put("body", body.toString())
         val reply = phone("/cuff-code/http", request.toString().toByteArray())
         if (reply.getInt("code") == 0) throw PhoneCantReach("Phone can't reach the bridge: ${reply.optString("error")}")
