@@ -94,7 +94,7 @@ CALLOUTS = {
     "theme-rose": [],
     "theme-mono": [],
     "theme-clay": [],
-    "settings-12": [(240, 345)],
+    "settings-12": [(240, 207), (240, 318), (240, 420)],
     "chat-question": [(240, 210), (240, 342), (240, 440)],
     "chat-permission": [(240, 192), (240, 270)],
     "chat-permission-lower": [(240, 110), (240, 230), (240, 350)],

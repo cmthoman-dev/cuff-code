@@ -275,6 +275,11 @@ runs on the computer, and so can't read that file, gets a 403. Typing `localhost
 browser does not open the page; it says how to. After a restart (the Restart button too) the page
 has to be opened again, as the new bridge has a new key.
 
+**Versions** lists the version of every part: the bridge's own (and whether it is a release candidate or runs
+from a git checkout), and the watch app's and the phone app's as they last said them, with when that was. An app
+the bridge has not heard from since 2.2.0 reads *not heard from yet*. The watch lists the same under
+**Settings → About**, and the phone app under **Versions**.
+
 **Checks** shows, with a tick or a warning each: whether the Claude Code CLI is signed in (at least
 one account), whether the Claude desktop app's data was found (a warning here is only the app being
 absent: its Projects and sessions then do not show), whether the bridge is reachable from the network
@@ -893,6 +898,7 @@ All under `%USERPROFILE%\.cuffcode\` (`~/.cuffcode/`):
 | `stt.log`, `stt.log.old` | Each dictation pass (length, time, word count; the words themselves only with `CUFF_STT_LOG_TEXT=1`) and voice-match score; each voice sample (its length, and saved or why not). At 2 MB the log is moved to `stt.log.old` and a new one starts. |
 | `setup-key`, `stt-secret` | The keys of this start of the bridge: to open the setup page, and for the speech server. Only you can read them; both are made again at each start. Treat them like `token`. |
 | `usage.json` | The last usage reading of each account: the week, the five-hour window and the Fable-only week, where its plan has them. |
+| `apps.json` | The version the watch app and the phone app last said they are, and when: what the setup page's **Versions** and the apps' own lists show. |
 | `logins.json` | Which account each login folder's token belongs to (keyed by a hash of the token; no tokens). The desktop app can swap `~/.claude`'s token on an account switch while `claude auth status` still names the old account, so the bridge asks the token itself. |
 | `cloud-sent.jsonl` | What the watch sent to coordinators and threads, for the project chat. A send goes one way only, a single queued message to the coordinator session; the chat read back from that session holds the same message with the bridge's header, so `chat-lines.js` strips the header (and drops the bridge's "The watch is asking" requests to the Watch relay thread) and the watch shows the message once. |
 | `thumbs/` | Small JPEGs of the pictures in chats ([Pictures](#pictures)), named by picture, the file's change time (`b` for a picture kept in a transcript), their size and the way they are drawn (`r2`). Copies named another way, or made more than 30 days ago, are deleted when the bridge starts. |
@@ -925,7 +931,7 @@ plugin's hook can tell the bridge from another program on the port before it sen
 | `POST /api/session/answer` | `{project, session, tool, answers}`: the answer to the question dialog a session waits on ([below](#answering-a-sessions-question-from-the-watch)). 409 when that question no longer waits or can only be answered at the computer; 400 when the answer does not fit it. |
 | `POST /api/relay/setup` | Asks a project's coordinator for a Watch relay thread ([SETUP.md](SETUP.md#5-optional-the-watch-relay-thread)). |
 | `GET`/`POST /api/workers` | A chat's own background worker limits, or (`null`) back to the defaults. |
-| `GET`/`POST /api/settings` | What the watch switches on the bridge: the Haiku relay fallback and the background worker limits (`settings.json`). The answer also has `version`, the bridge's version ([Versions and updating](#versions-and-updating)). |
+| `GET`/`POST /api/settings` | What the watch switches on the bridge: the Haiku relay fallback and the background worker limits (`settings.json`). The answer also has `version`, the bridge's version ([Versions and updating](#versions-and-updating)), and `apps`: the watch and phone apps' versions as they last said them (`watch`, `phone`; empty for one not heard from). The apps say theirs with each request, in the `X-Cuff-Watch` and `X-Cuff-Phone` headers (a request the phone relays for the watch carries both); only a well-formed version is kept. |
 | `GET`/`POST /api/model` | A session's model and effort. |
 | `GET /api/usage` | Weekly usage (of the chat's account) and a chat's context use, for the rings; also `fiveHour` and `fable` (the Fable models' own weekly limit), each -1 where the plan has none (or where the bridge could only read the weekly figure from a model turn). They come from one request to the usage endpoint with the CLI's own login. |
 | `GET /api/archived`, `POST /api/archive` | The watch's archive list. |

@@ -35,6 +35,7 @@ const ttsUser = require('./tts-user.js');
 const { opusPieces, pieceFrames } = require('./opus-pieces.js');
 const { usageOfLine } = require('./rate-limit.js');
 const { SHELL_PS } = require('./shell-ps.js');
+const appVersions = require('./app-versions.js');
 const ttsModels = require('./tts-models.js');
 const { trustLike: trustLikeIn } = require('./trust.js');
 const { shellPath } = require('./shell-path.js');
@@ -4616,7 +4617,16 @@ function checkIds(project, session) {
 // compare that version with their own and say so when they differ, in words that fit the channel.
 // Constants, so they add nothing to the time of a request.
 function settingsReply() {
-  return { ...bridgeSettings, version: BRIDGE_VERSION, candidate: BRIDGE_CANDIDATE, channel: BRIDGE_CHANNEL };
+  return { ...bridgeSettings, version: BRIDGE_VERSION, candidate: BRIDGE_CANDIDATE, channel: BRIDGE_CHANNEL, apps: appVersions.versions(appsSeen) };
+}
+
+// The watch and phone apps' versions, as they last said them with a request (see app-versions.js): kept in
+// apps.json, written only when one changes, so a request waits for nothing.
+const APPS_FILE = path.join(STATE_DIR, 'apps.json');
+let appsSeen = {};
+try { appsSeen = appVersions.load(fs.readFileSync(APPS_FILE, 'utf8')); } catch {}
+function noteApps(headers) {
+  if (appVersions.note(appsSeen, headers)) fs.writeFile(APPS_FILE, JSON.stringify(appsSeen) + '\n', () => {});
 }
 
 async function route(req) {
@@ -5074,7 +5084,7 @@ async function setupState() {
   const ips = [];
   for (const list of Object.values(os.networkInterfaces())) for (const n of list || []) if (n.family === 'IPv4' && !n.internal) ips.push(n.address);
   return {
-    version: BRIDGE_VERSION, candidate: BRIDGE_CANDIDATE, host: HOST, port: PORT, ips, platform: process.platform, node: process.version,
+    version: BRIDGE_VERSION, candidate: BRIDGE_CANDIDATE, channel: BRIDGE_CHANNEL, apps: appsSeen, host: HOST, port: PORT, ips, platform: process.platform, node: process.version,
     tls: TLS ? { pin: TLS.pin, until: TLS.notAfter, groups: TLS_GROUPS, replaced: TLS_REPLACED } : null,
     tlsError: TLS_ERROR,
     plainRefused: plainRefused.at ? { at: plainRefused.at, from: plainRefused.from, what: plainRefused.what, remoteAt: plainRefused.remoteAt } : null,
@@ -5649,6 +5659,7 @@ const requestHandler = async (req, res) => {
       payload = { proof: crypto.createHmac('sha256', TOKEN).update('cuff-code-bridge:' + challenge).digest('hex') };
     } else {
     if (!authorized(req)) throw httpError(401, 'Bad token');
+    noteApps(req.headers);
     // CUFF_LOG=1 prints each request, to see what the watch asks for and how often.
     if (process.env.CUFF_LOG === '1') console.log(`[${new Date().toISOString()}] ${req.method} ${String(req.url).slice(0, 90)}`);
     // The watch or phone is in use (the held push request and the hook's asks are not that).

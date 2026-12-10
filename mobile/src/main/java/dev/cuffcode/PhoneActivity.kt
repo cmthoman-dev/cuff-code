@@ -28,6 +28,7 @@ class PhoneActivity : Activity() {
     private lateinit var status: TextView
     private lateinit var button: Button
     private lateinit var pairStatus: TextView
+    private lateinit var versions: TextView
     private lateinit var paste: EditText
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -38,6 +39,7 @@ class PhoneActivity : Activity() {
             setOnClickListener { startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS)) }
         }
         pairStatus = TextView(this).apply { textSize = 16f }
+        versions = TextView(this).apply { textSize = 16f }
         paste = EditText(this).apply {
             hint = "cuffcode://pair?url=…"
             inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_URI
@@ -85,6 +87,9 @@ class PhoneActivity : Activity() {
             addView(TextView(this@PhoneActivity).apply { text = "\n"; textSize = 16f })
             addView(status)
             addView(button)
+            addView(TextView(this@PhoneActivity).apply { text = "\n"; textSize = 16f })
+            addView(TextView(this@PhoneActivity).apply { text = "Versions"; textSize = 20f })
+            addView(versions)
             addView(TextView(this@PhoneActivity).apply { text = "\n"; textSize = 16f })
             addView(Button(this@PhoneActivity).apply {
                 text = "Open-source licences"
@@ -204,6 +209,32 @@ class PhoneActivity : Activity() {
                 "Allow Notification access for Cuff Code to keep it running. No notification is read."
         }
         button.text = if (on) "Notification access settings" else "Allow notification access"
+        showVersions()
+    }
+
+    /** This app's version at once; the bridge's and the watch app's once the bridge has said them. */
+    private fun showVersions() {
+        val mine = AppVersion.of(this)
+        versions.text = VersionLines.of(mine, null)
+        val origin = Bridge.origin(this)
+        val token = Poll.token(this)
+        if (origin.isEmpty() || token.isEmpty()) { versions.text = VersionLines.of(mine, Versions()); return }
+        Thread {
+            val got = try {
+                val conn = Bridge.open(this, "$origin/api/settings")
+                try {
+                    conn.connectTimeout = 5_000
+                    conn.readTimeout = 8_000
+                    conn.setRequestProperty("Authorization", "Bearer $token")
+                    if (conn.responseCode == 200) Versions.of(org.json.JSONObject(conn.inputStream.use { it.readBytes().take(64 * 1024).toByteArray().toString(Charsets.UTF_8) })) else Versions()
+                } finally {
+                    conn.disconnect()
+                }
+            } catch (e: Exception) {
+                Versions()
+            }
+            runOnUiThread { versions.text = VersionLines.of(mine, got) }
+        }.start()
     }
 
 }

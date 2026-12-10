@@ -122,6 +122,7 @@ The ones that matter for privacy:
 | `logins.json` | For each Claude login folder, which account it belongs to: the account's email address and organisation id, keyed by a hash of the login token (no tokens). |
 | `accounts/` | The sign-in of each extra claude.ai account you added on the setup page. Claude Code keeps its login there. |
 | `usage.json` | The last usage reading of each account. |
+| `apps.json` | The version numbers the watch app and the phone app last said they are, and when. |
 | `titles.json`, `archived.json`, `session-models.json`, `rc.json`, `moves.json`, `windows.json`, `settings.json`, `voice.json`, `tts-cpus`, `relay-renew.json` | Chat titles you gave, chats you archived, model choices, working folders and similar settings and bookkeeping. They hold names and paths, not message text. |
 | `thumbs/` | Small pictures of image files that a chat named. |
 | `bridge.log`, `bridge.err.log`, `bridge.pid` | Output and process number of the running bridge. |
