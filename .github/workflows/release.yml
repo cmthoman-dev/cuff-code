@@ -334,7 +334,8 @@ jobs:
           fi
           # The notes start with the signing keys' ids and fingerprints and how to check the files by hand (with
           # verify-release.js fetched at this commit, or openssl); GitHub's list of changes follows.
-          node scripts/release-notes.js --tag "$TAG" --commit "$GITHUB_SHA" > "$RUNNER_TEMP/notes.md"
+          # A release (not a candidate) without notes of its own (docs/releases/X.Y.Z.md) is refused here.
+          node scripts/release-notes.js --tag "$TAG" --commit "$GITHUB_SHA" --require-notes > "$RUNNER_TEMP/notes.md"
           # A release is left as a draft for the maintainer to read and publish. A candidate is published at once, as a
           # pre-release: GitHub never calls a pre-release the latest, so nobody gets it who did not ask for pre-releases.
           kind=(--draft)

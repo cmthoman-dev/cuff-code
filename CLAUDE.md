@@ -32,6 +32,9 @@ set up: [README.md](README.md), [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md),
 - A release install lives in `%LOCALAPPDATA%\cuff-code` (`versions/X.Y.Z`, `current`, launchers, and `stt/` with
   the dictation setup, which every version shares: never put it inside a version folder). A git checkout is
   the developer setup; `bridge.js --update --switch-to-releases` moves one over.
+- `docs/releases/X.Y.Z.md`: a release's notes (what is new, and first what to do before updating, if anything).
+  Every release has them, written in a pull request into `staging` before the release; the Release workflow
+  refuses a release without.
 - `docs/`: user and maintainer documentation. `docs/guide/` holds the guide's pictures, drawn by tests.
 - `install.ps1`, `uninstall.ps1`, `doctor.ps1`, `scripts/`: Windows installer and checks.
 
