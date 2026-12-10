@@ -59,7 +59,7 @@ class DemoFrames {
             viaPhone = false
         }
         CuffThemes.current = CuffThemes.default
-        Rings.passiveSec = 0; Rings.onUseSec = 0; Rings.weekly = 42; Rings.textWidth = 1; Rings.fiveHour = fiveHour
+        Rings.passiveSec = 0; Rings.weekly = 42; Rings.textWidth = 1; Rings.fiveHour = fiveHour
         GuideScreens.fiveHour = fiveHour
         val stack = mutableStateListOf(*screens)
         compose.mainClock.autoAdvance = false

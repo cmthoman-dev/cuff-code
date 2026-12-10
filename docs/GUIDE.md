@@ -576,9 +576,12 @@ is off, full strength when it is on.
 
   1. **Playback controls**, left to right, under the status (*Reading* or *Paused*):
      - **Previous message**: starts the message being read again; near its start (its first three seconds
-       or so), or once the reading has ended, it goes back to the message before and reads that.
+       or so), or once the reading has ended, it goes back to the message before and reads that, and on
+       from there. The message before is the reply before it in the chat, also one you heard before you
+       opened the chat or before your last answer (up to ten back).
      - **Pause** and **Resume** (the middle button, in the accent colour; second picture): resuming carries
-       on mid-message, from the start of the sentence it paused in, so no word is lost. While paused the
+       on mid-message, from the start of the sentence it paused in, so no word is lost; in a long sentence
+       (a list read in one breath, say) from the part of it it had got to, not from its start. While paused the
        dimmed status reads *Paused*, and the microphone doesn't open. A pause left for ten minutes ends the
        reading.
      - **Next message**: skips the rest of the message being read (one you have already read on screen,
@@ -674,8 +677,11 @@ is off, full strength when it is on.
      gives way to it. Say the answer with Reply, or brighten the screen to tap an option.
   6. **Reading controls**, only while a reply is read aloud or paused (fourth and fifth pictures): previous,
      pause or resume, and next, as thin outlines just above Reply, each with a touch area 48 dp across. They
-     do what the playback controls of the lit chat do, still dimmed, and need no long press (nothing is
-     covered here); the title and status move up to make room.
+     do what the playback controls of the lit chat do and need no long press (nothing is covered here); the
+     title and status move up to make room. A control works the moment you touch it. Most watches light
+     the screen at a touch on the dimmed screen: the chat then comes back with the playback controls already
+     open, so you can press again (back another message, say) without a long press. They close by
+     themselves as ever.
 
   <img src="guide/annotated/chat-dim-reading.png" width="260" alt="A chat, dimmed in conversation mode, reading a reply aloud">
   <img src="guide/annotated/chat-dim-paused.png" width="260" alt="A chat, dimmed in conversation mode, with the reading paused">
@@ -853,8 +859,9 @@ No setting changes when you tap its row. The row names what is in use, and a tap
 every answer, some with a line saying what it does. Here, **Dictation** and **Send after a pause**:
 
 1. **The answer in use**, in the theme's colour with a tick. Tap it to keep it.
-2. **Another answer**. Tap it to change the setting; the watch goes back to where you were. A longer
-   list scrolls.
+2. **Another answer**. Tap it to change the setting: the tick moves to it and the screen stays, so
+   you can see what is now in use. Swipe back and Settings is where you left it, not at its top. A
+   longer list scrolls.
 
 For **Dictation**, **Computer** first asks your computer whether the speech server is installed
 (*Checking…*). If it is, the watch starts it there and then, so your first dictation doesn't wait, and
@@ -912,10 +919,9 @@ A row names what is in use; a tap opens its answers on a screen of their own
 <img src="guide/annotated/settings-2.png" width="340" alt="Settings: text width and ring updates">
 
 1. **Chat text width**: Wide, Medium, Narrow or Narrowest.
-2. **Ring updates**: how often the rings update while the app is open (every 1, 2, 5 or 15
-   minutes, or off).
-3. **Ring updates on use**: opening a screen or sending updates the rings, at most this often (every
-   15 or 30 seconds, or 1, 2 or 5 minutes, or off).
+2. **Ring updates**: how often the watch asks for the rings' figures by itself, every 5, 15, 30 or
+   60 minutes. While you chat, the replies bring the figures with them, so the rings follow along
+   and nothing more is asked; this setting is for the rest, such as a chat sitting idle.
 
 ### Theme
 

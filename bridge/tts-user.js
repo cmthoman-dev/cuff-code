@@ -33,7 +33,18 @@ function startAs(hasUser) {
   return hasUser === true ? { user: APP_USER, uv: USER_UV, root: false } : { user: 'root', uv: ROOT_UV, root: true };
 }
 
-const SUGGESTION = 'the voice server runs as root because this distro was set up by an older version: '
+/**
+ * wsl.exe's arguments to run [run] (one bash command line) in [distro] as [as] says. The user has no
+ * login shell (setup.sh: nologin), and `wsl -u <user>` goes through that shell, which refuses ("This
+ * account is currently not available"). So wsl enters as root and runuser steps down to the user, in
+ * its own home (the model cache is there), the way setup.sh itself runs things as that user.
+ */
+function wslArgs(distro, as, run) {
+  const sh = ['bash', '-lc', run];
+  return ['-d', distro, '-u', 'root', '--'].concat(as.root ? sh : ['runuser', '-u', as.user, '--', 'env', 'HOME=/home/' + as.user].concat(sh));
+}
+
+const SUGGESTION ='the voice server runs as root because this distro was set up by an older version: '
   + 're-run bridge/tts/setup.sh (install.ps1 -Tts) once to run it as an unprivileged user; the downloaded voice models are kept';
 
 /**
@@ -63,4 +74,4 @@ function createStartPicker({ detect, log }) {
   };
 }
 
-module.exports = { APP_USER, USER_UV, ROOT_UV, DETECT_SCRIPT, DETECT_MARK, SUGGESTION, parseDetect, startAs, createStartPicker };
+module.exports = { APP_USER, USER_UV, ROOT_UV, DETECT_SCRIPT, DETECT_MARK, SUGGESTION, parseDetect, startAs, wslArgs, createStartPicker };

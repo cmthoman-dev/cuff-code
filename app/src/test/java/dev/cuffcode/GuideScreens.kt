@@ -51,7 +51,7 @@ class GuideScreens {
         }
         CuffThemes.current = CuffThemes.default
         Rings.passiveSec = 0
-        Rings.onUseSec = 0
+        SettingsPlace.top()
         Rings.weekly = 42
         Rings.textWidth = 1
         Rings.fiveHour = -1
@@ -702,7 +702,10 @@ class GuideScreens {
     @Test fun choiceScreenTimeout() = shot("choice-screen-timeout", Screen.Home, Screen.Display,
         Screen.Choice("Screen timeout", SCREEN_TIMEOUTS.map { screenTimeoutLabel(it) to "" }, 0) { null }, ready = "15 seconds")
 
-    /** The Screen timeout row names the setting in use, and a pick in its answers is kept. */
+    /**
+     * The Screen timeout row names the setting in use. A pick in its answers is kept and marked there, the answers
+     * stay up, and going back lands on Settings where it was left, not at its top.
+     */
     @Test fun pickingAScreenTimeout() {
         val settings = Settings(context)
         check(settings.screenTimeout == 0) { "the default is ${settings.screenTimeout}" }
@@ -718,10 +721,11 @@ class GuideScreens {
         until("the answers did not show") { shows("15 seconds") && shows("30 seconds") }
         compose.onNode(hasText("30 seconds") and androidx.compose.ui.test.hasClickAction()).performClick()
         until("the pick did not take") { Settings(context).screenTimeout == 30 }
-        until("back on Settings") { stack.last() == Screen.Display }
-        until("Settings did not show again") { shows("Weekly usage ring") }
-        swipes(25) // (Settings opens at its top again)
-        until("the row does not name it") { shows("Lit for 30 seconds") }
+        until("the pick is not marked") { shows("✓ In use") && shows("15 seconds") }
+        check(stack.last() is Screen.Choice) { "the answers closed by themselves" }
+        compose.runOnUiThread { stack.removeAt(stack.lastIndex) }
+        until("the row does not name it, where Settings was left") { shows("Lit for 30 seconds") }
+        check(!shows("Weekly usage ring")) { "Settings opened at its top again" }
     }
 
     @Test fun notSetUpDictation() = shot("not-set-up-dictation", Screen.Home, Screen.NotSetUp(Missing.DICTATION), ready = "dictation speech server")
@@ -990,6 +994,23 @@ class GuideScreens {
         shot("chat-dim-paused", Screen.Home, chat, ready = "Next step", reading = READ_ALOUD, pause = true, dim = true)
         org.junit.Assert.assertEquals("Paused", Dimmed.plain?.status)
     }
+    /**
+     * A watch that lights its screen at a touch on the dimmed chat takes the rest of the touch away: the finger
+     * is only ever seen going down. The control still works, and the lit chat comes back with the playback
+     * controls open, to press again without a long press.
+     */
+    @Test fun aDimmedControlWorksAsTheFingerGoesDownAndTheLitChatShowsTheControls() {
+        shot("chat-dim-reading", Screen.Home, chat, ready = "Next step", reading = READ_ALOUD, dim = true)
+        val reader = Voice.current ?: error("no reader")
+        check(!reader.paused && !ReadingOverlay.open)
+        compose.onNode(androidx.compose.ui.test.hasContentDescription("Pause reading")).performTouchInput { down(center) }
+        until("the dimmed control did nothing as the finger went down") { org.robolectric.shadows.ShadowLooper.idleMainLooper(); reader.paused }
+        compose.onRoot().performTouchInput { cancel() }
+        // The screen lights: the chat is back, with the controls up and the reading still paused.
+        Showing.ambient = false
+        until("the lit chat came back without the playback controls") { org.robolectric.shadows.ShadowLooper.idleMainLooper(); overlayShown() && described("Resume reading") }
+        org.junit.Assert.assertTrue(reader.paused)
+    }
     @Test fun dimmedChatQuestion() {
         shot("chat-dim-question", Screen.Home, Screen.Chat(PROJECT, "s-ask", "Pick a map style"), ready = "Needs your answer", dim = true)
         org.junit.Assert.assertEquals("Needs your answer", Dimmed.plain?.status)
@@ -1026,17 +1047,17 @@ class GuideScreens {
     @Test fun voices() = shot("voices", Screen.Home, Screen.Display, Screen.Voices, ready = "Natural", scroll = 1, nudge = 0.2f)
     @Test fun settings1() = shot("settings-1", Screen.Home, Screen.Display, ready = "Weekly usage ring", scroll = 3)
     @Test fun settings2() = shot("settings-2", Screen.Home, Screen.Display, ready = "Weekly usage ring", scroll = 7, nudge = 0.12f)
-    @Test fun settings3() = shot("settings-3", Screen.Home, Screen.Display, ready = "Weekly usage ring", scroll = 13)
-    @Test fun settings4() = shot("settings-4", Screen.Home, Screen.Display, ready = "Weekly usage ring", scroll = 18)
-    @Test fun settings5() = shot("settings-5", Screen.Home, Screen.Display, ready = "Weekly usage ring", scroll = 22)
-    @Test fun settingsScreenTimeout() = shot("settings-screen-timeout", Screen.Home, Screen.Display, ready = "Weekly usage ring", scroll = 27, nudge = 0.12f)
-    @Test fun settings6() = shot("settings-6", Screen.Home, Screen.Display, ready = "Weekly usage ring", scroll = 28, nudge = 0.21f)
-    @Test fun settings7() = shot("settings-7", Screen.Home, Screen.Display, ready = "Weekly usage ring", scroll = 32, nudge = 0.15f)
-    @Test fun settings8() = shot("settings-8", Screen.Home, Screen.Display, ready = "Weekly usage ring", scroll = 36, nudge = 0.15f)
-    @Test fun settings9() = shot("settings-9", Screen.Home, Screen.Display, ready = "Weekly usage ring", scroll = 41, nudge = 0.15f)
-    @Test fun settings10() = shot("settings-10", Screen.Home, Screen.Display, ready = "Weekly usage ring", scroll = 45, nudge = 0.15f)
-    @Test fun settings11() = shot("settings-11", Screen.Home, Screen.Display, ready = "Weekly usage ring", scroll = 47, nudge = 0.15f)
-    @Test fun settings12() = shot("settings-12", Screen.Home, Screen.Display, ready = "Weekly usage ring", scroll = 51, nudge = 0.15f)
+    @Test fun settings3() = shot("settings-3", Screen.Home, Screen.Display, ready = "Weekly usage ring", scroll = 11, nudge = 0.105f)
+    @Test fun settings4() = shot("settings-4", Screen.Home, Screen.Display, ready = "Weekly usage ring", scroll = 16, nudge = 0.105f)
+    @Test fun settings5() = shot("settings-5", Screen.Home, Screen.Display, ready = "Weekly usage ring", scroll = 20, nudge = 0.105f)
+    @Test fun settingsScreenTimeout() = shot("settings-screen-timeout", Screen.Home, Screen.Display, ready = "Weekly usage ring", scroll = 25, nudge = 0.162f)
+    @Test fun settings6() = shot("settings-6", Screen.Home, Screen.Display, ready = "Weekly usage ring", scroll = 27, nudge = 0.127f)
+    @Test fun settings7() = shot("settings-7", Screen.Home, Screen.Display, ready = "Weekly usage ring", scroll = 31)
+    @Test fun settings8() = shot("settings-8", Screen.Home, Screen.Display, ready = "Weekly usage ring", scroll = 35)
+    @Test fun settings9() = shot("settings-9", Screen.Home, Screen.Display, ready = "Weekly usage ring", scroll = 40)
+    @Test fun settings10() = shot("settings-10", Screen.Home, Screen.Display, ready = "Weekly usage ring", scroll = 44)
+    @Test fun settings11() = shot("settings-11", Screen.Home, Screen.Display, ready = "Weekly usage ring", scroll = 46)
+    @Test fun settings12() = shot("settings-12", Screen.Home, Screen.Display, ready = "Weekly usage ring", scroll = 50)
 
     /** The theme picker, and a chat in each colour scheme (the default first): the rings, bubbles, badge and buttons all follow it. */
     @Test fun themes() = shot("themes", Screen.Home, Screen.Display, Screen.Themes, ready = "Amber", scroll = 1)

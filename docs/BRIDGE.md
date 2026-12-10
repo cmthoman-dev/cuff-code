@@ -672,8 +672,9 @@ audio travels: [ARCHITECTURE.md](ARCHITECTURE.md). Setting them up:
 **Who the computer voice runs as.** `bridge/tts/setup.sh` makes an unprivileged `tontaube` user in the
 distro and the server runs as it. The first time the bridge starts the voice server after it itself
 started, it asks the distro (one quick command, not while speech is being made) whether that user, the
-shared `/usr/local/bin/uv` and an install it owns are there; if so it starts the server with
-`-u tontaube`. A distro set up by an older version has none of that, so the server is started as root,
+shared `/usr/local/bin/uv` and an install it owns are there; if so it starts the server as that user
+(the user has no login shell, so the bridge enters the distro as root and `runuser -u tontaube` steps
+down to it). A distro set up by an older version has none of that, so the server is started as root,
 as before, and the log says once: re-run `bridge/tts/setup.sh` (`install.ps1 -Tts`). Re-running moves the
 downloaded models from root's cache to the user's (a rename, with a link left behind), so they are not
 downloaded again. If the distro cannot be asked, that start is as root and the next one asks again.
@@ -911,7 +912,7 @@ plugin's hook can tell the bridge from another program on the port before it sen
 | `POST /api/project/answer` | `{project, card, option}`: an option of one of those cards, sent to the coordinator as your words. 409 when the card no longer waits. |
 | `GET /api/tasks` | A session's task list and background jobs, read from its transcript ([above](#tasks-and-background-jobs)): `{tasks: [{text, state (0 waiting, 1 in progress, 2 done), owner, blocked}], jobs: [{kind (`agent` or `shell`), text, state (`running`, `done`, `failed`, `stopped`, `lost`), started, secs, running, and for an agent: agent, model, effort (each left out when not known)}], busy}`. Needs `project` and `session`. Empty for a session with no transcript. |
 | `GET /api/projects`, `/api/sessions` | Folders, and the sessions in one. |
-| `GET /api/messages` | A chat's messages, whether it is working, its model line and context use. With `agent=<id>`: a helper agent's own chat, read-only, with the model line it ran on. A chat stopped on a question dialog also has `ask` (the question as text) and, for one the watch can show as buttons, `pending` ([below](#answering-a-sessions-question-from-the-watch)). A chat blocked on a permission prompt has `permission` ([Permission prompts](#permission-prompts)). |
+| `GET /api/messages` | A chat's messages, whether it is working, its model line and context use. Also `usage`: the rings' figures as the bridge has them (`account`, `weekly`, `fiveHour`, `fable`, as `GET /api/usage` gives them; nothing is read for this). A chat the bridge runs reports them with its own model requests, so the watch's rings follow the chat without asking. With `agent=<id>`: a helper agent's own chat, read-only, with the model line it ran on. A chat stopped on a question dialog also has `ask` (the question as text) and, for one the watch can show as buttons, `pending` ([below](#answering-a-sessions-question-from-the-watch)). A chat blocked on a permission prompt has `permission` ([Permission prompts](#permission-prompts)). |
 | `POST /api/send` | A message to a session (a new one without `session`). |
 | `POST /api/cloud/send` | A message to a coordinator or a project thread. |
 | `POST /api/stop` | Stops the turn a session is in. |

@@ -4,6 +4,8 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -77,6 +79,13 @@ object ReadingOverlay {
 
     fun touch() { touched++ }
 
+    /**
+     * A control on the dimmed chat was pressed: the overlay opens under the dimmed screen, so that if the watch
+     * lights its screen at the touch (most do), the lit chat comes back with the controls already up, to press
+     * again (back another message, say) with no long press first. It closes by itself as ever.
+     */
+    fun pressedDimmed() { if (offered()) { open = true; touched++ } }
+
     fun close() { open = false }
 }
 
@@ -132,6 +141,11 @@ fun BoxScope.ReadingOverlayHost() {
 /**
  * The same controls on the dimmed chat (see [DimmedChat]): thin grey outlines on black, no fill, inside the edge
  * for the burn-in shift. Each touch target is 48 dp tall.
+ *
+ * A control acts as the finger goes down, not when it lifts: a watch that lights its screen at a touch on the
+ * dimmed screen takes the rest of that touch away (the app sees it cancelled, never lifted), and a control
+ * that waited for a whole tap did nothing but light the screen. The lit chat then shows the playback controls
+ * ([ReadingOverlay.pressedDimmed]).
  */
 @Composable
 fun DimmedReadingControls(reader: Reader, modifier: Modifier) {
@@ -140,9 +154,11 @@ fun DimmedReadingControls(reader: Reader, modifier: Modifier) {
         for (button in ReadingButton.entries) {
             Box(
                 Modifier.size(48.dp).pointerInput(button) {
-                    detectTapGestures {
-                        android.util.Log.d(Dimmed.TAG, "tap target=${button.name.lowercase()} ambient=${Showing.ambient}")
+                    awaitEachGesture {
+                        awaitFirstDown().consume()
+                        android.util.Log.d(Dimmed.TAG, "down target=${button.name.lowercase()} ambient=${Showing.ambient}")
                         press(reader, button)
+                        ReadingOverlay.pressedDimmed()
                     }
                 }.semantics { contentDescription = readingLabel(button, paused); role = Role.Button },
                 contentAlignment = Alignment.Center,

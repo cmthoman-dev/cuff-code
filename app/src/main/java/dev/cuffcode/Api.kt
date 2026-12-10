@@ -48,7 +48,8 @@ class VoiceInfo(
     val state: String = "",
 )
 
-class SpeechPart(val chunks: List<String>, val next: Int, val done: Boolean, val error: String = "")
+/** [frames]: how long the whole reading is, in 20 ms frames, once the bridge knows (0 until then, and from an older bridge). */
+class SpeechPart(val chunks: List<String>, val next: Int, val done: Boolean, val error: String = "", val frames: Int = 0)
 
 /**
  * [image] is what to ask the bridge for when the item is a picture, empty otherwise; [v] is its version
@@ -97,6 +98,8 @@ data class Thread(
     val pending: PendingQuestion? = null,
     /** The permission prompt it is blocked on, to answer here (see [PermissionPrompts]); null when none, or an older bridge. */
     val permission: PermissionPrompt? = null,
+    /** The rings' figures as the bridge had them when it gave the chat (its context is in [context]); null from an older bridge. */
+    val usage: Usage? = null,
 )
 
 /**
@@ -238,6 +241,9 @@ class Settings(context: Context) {
      * Pairing: the bridge's https address, token and pin, together, from a parsed pairing link (only
      * [BridgeUrl.Link.parse] makes one, and it takes nothing but an https address, a token and a pin).
      */
+    /** Paired with exactly what [link] names already: there is nothing to ask or change. */
+    fun pairedWith(link: BridgeUrl.Link): Boolean = url == link.url && pin == link.pin && token == link.token
+
     fun pair(link: BridgeUrl.Link) {
         prefs.edit().putString("url", link.url).putString("pin", link.pin).apply()
         secrets.put("token", link.token)
@@ -335,15 +341,13 @@ class Settings(context: Context) {
         get() = prefs.getInt("textWidth", 2).coerceIn(0, TEXT_WIDTHS.lastIndex)
         set(value) = prefs.edit().putInt("textWidth", value).apply()
 
-    /** How often the rings update by themselves while the app is open, in seconds; 0 is never. */
-    var ringPassive: Int
-        get() = prefs.getInt("ringPassive", 120)
-        set(value) = prefs.edit().putInt("ringPassive", value).apply()
-
-    /** The least time between ring updates set off by using the app, in seconds; 0 turns those off. */
-    var ringOnUse: Int
-        get() = prefs.getInt("ringOnUse", 30)
-        set(value) = prefs.edit().putInt("ringOnUse", value).apply()
+    /**
+     * How often the rings' figures are asked for by themselves, in seconds, one of [RING_UPDATES]. A chat's own
+     * replies bring them too, so this is for when nothing else does: a screen with no chat, or a chat sitting idle.
+     */
+    var ringUpdates: Int
+        get() = prefs.getInt("ringUpdates", RING_UPDATES[0]).let { if (it in RING_UPDATES) it else RING_UPDATES[0] }
+        set(value) = prefs.edit().putInt("ringUpdates", value).apply()
 
     /** The id of the colour scheme chosen in Settings (see [CuffThemes]); the default when none is saved or the one saved is not known. */
     var theme: String
@@ -357,9 +361,8 @@ class Settings(context: Context) {
     val pairedBeforeHttps get() = url.isNotEmpty() && !configured
 }
 
-/** Choices for the two ring update intervals, in seconds. */
-val PASSIVE_CHOICES = listOf(0, 60, 120, 300, 900)
-val ON_USE_CHOICES = listOf(0, 15, 30, 60, 120, 300)
+/** Choices for the ring update interval, in seconds: 5, 15, 30 and 60 minutes. */
+val RING_UPDATES = listOf(300, 900, 1800, 3600)
 
 /** What the rings show: weekly usage and a chat's context use, in percent; -1 when not known. */
 /** Percentages, -1 where not known; [fiveHour] is -1 on plans without a five-hour window. */
@@ -699,8 +702,6 @@ class Api(private val settings: Settings, private val context: Context) {
      * first if it has to), and the context use of [session] when one is given.
      */
     suspend fun usage(project: String, session: String, maxAge: Int): Usage {
-        // While a screen shows the rings the bridge keeps their figures current: those are the ones.
-        if (Rings.passiveSec > 0 && Live.front) return usageLive(project, session, Rings.passiveSec)
         return usageOf(request(usagePath(project, session, maxAge), null))
     }
 
@@ -735,7 +736,7 @@ class Api(private val settings: Settings, private val context: Context) {
         val messages = List(a.length()) { a.getJSONObject(it) }.map {
             Message(it.getString("role") == "user", it.getString("text"), it.optString("label"), it.optLong("time"), Parse.cards(it.optJSONArray("cards")))
         }
-        Thread(messages, o.getBoolean("busy"), o.optString("error"), o.optString("cloud"), o.optInt("context", -1), o.optString("ask"), o.optString("model"), Parse.pending(o.optJSONObject("pending")), Parse.permission(o.optJSONObject("permission")))
+        Thread(messages, o.getBoolean("busy"), o.optString("error"), o.optString("cloud"), o.optInt("context", -1), o.optString("ask"), o.optString("model"), Parse.pending(o.optJSONObject("pending")), Parse.permission(o.optJSONObject("permission")), o.optJSONObject("usage")?.let(::usageOf))
     }
 
     /** A chat's task list and the background jobs it started (the chat's second page). */
@@ -826,7 +827,7 @@ class Api(private val settings: Settings, private val context: Context) {
     suspend fun speechRead(id: String, from: Int): SpeechPart {
         val o = request("/api/speech?id=${Paths.enc(id)}&from=$from", null)
         val a = o.optJSONArray("chunks")
-        return SpeechPart(if (a == null) emptyList() else List(a.length()) { a.getString(it) }, o.optInt("next", from), o.optBoolean("done"), o.optString("error"))
+        return SpeechPart(if (a == null) emptyList() else List(a.length()) { a.getString(it) }, o.optInt("next", from), o.optBoolean("done"), o.optString("error"), o.optInt("frames", 0))
     }
 
     suspend fun model(project: String, session: String): ModelInfo =

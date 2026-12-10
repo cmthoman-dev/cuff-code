@@ -217,6 +217,12 @@ class Reader(private val api: Api, private val local: Speaker, private val app: 
     @Volatile private var player: OpusPlayer? = null
     /** Where the sound has got to in the message being read (a character of its text), for a pause or a skip to go by. */
     @Volatile private var heard: () -> Int = { 0 }
+    /**
+     * How fast the computer voice was found to speak, in characters a second: from the last reading whose whole
+     * length was known. Voices differ (Flash is slower than Natural), and until a reading's length is known the
+     * place in its text is worked out from this.
+     */
+    @Volatile private var pace = CHARS_PER_SECOND
     private var busy by mutableStateOf(false)
     private var held by mutableStateOf(false)
     private val media by lazy { ReadAloudSession(app, this) }
@@ -317,6 +323,14 @@ class Reader(private val api: Api, private val local: Speaker, private val app: 
         if (Voice.on && reply) Waiting.reading(app)
     }
 
+    /**
+     * The chat's replies from before this reading, oldest first, as they are read aloud: Previous goes back into
+     * them (see [Playlist.before]). The chat gives them when it opens and whenever it has stopped the reading.
+     */
+    fun before(texts: List<String>) {
+        synchronized(lock) { list.before(texts) }
+    }
+
     /** The texts asked for and not yet read to their end. */
     fun unread(): List<String> = synchronized(lock) { list.unread() }
 
@@ -361,7 +375,7 @@ class Reader(private val api: Api, private val local: Speaker, private val app: 
         // How long the whole reading is, once the bridge has sent all of it: then where the sound is in the
         // text is a plain share of it, not a guess from a speaking rate.
         val totalMs = java.util.concurrent.atomic.AtomicLong(0)
-        if (mine == epoch) heard = { from + heardChars(text.length, out.playedMs, totalMs.get()) }
+        if (mine == epoch) heard = { from + heardChars(text.length, out.playedMs, totalMs.get(), pace) }
         try {
             var piece = 0
             val patience = ReadPatience()
@@ -395,6 +409,9 @@ class Reader(private val api: Api, private val local: Speaker, private val app: 
                     false
                 }
                 if (!played) break
+                // The bridge says how long the whole reading is as soon as its voice has made it all, well before
+                // the last of it is fetched: from then on a pause knows where in the text the sound is.
+                if (part.frames > 0 && totalMs.compareAndSet(0, part.frames * 20L)) pace = paceOf(text.length, part.frames * 20L, pace)
                 piece = part.next
                 if (part.done) { whole = part.error.isEmpty(); if (whole) totalMs.set(out.fed * 20); break }
             }
@@ -484,11 +501,18 @@ class Reader(private val api: Api, private val local: Speaker, private val app: 
 /**
  * Where the sound has got to in a text of [length] characters read by the computer's voice, [playedMs] into it:
  * a share of the text by time once the whole reading's length ([totalMs]) is known; before that, from the voice's
- * usual speed, a little early (better a few words heard twice than missed).
+ * speed ([perSecond] characters a second), a little early (better a few words heard twice than missed).
  */
-fun heardChars(length: Int, playedMs: Long, totalMs: Long): Int =
+fun heardChars(length: Int, playedMs: Long, totalMs: Long, perSecond: Int = CHARS_PER_SECOND): Int =
     if (totalMs > 0) (length * minOf(playedMs, totalMs) / totalMs).toInt()
-    else ((playedMs * CHARS_PER_SECOND / 1000).toInt() - CHARS_PER_SECOND).coerceIn(0, length)
+    else ((playedMs * perSecond / 1000).toInt() - perSecond).coerceIn(0, length)
+
+/**
+ * The voice's speed, in characters a second, as a reading of [length] characters lasting [totalMs] shows it;
+ * [was] when the reading is too short to tell (under five seconds), and kept within what speech can be.
+ */
+fun paceOf(length: Int, totalMs: Long, was: Int): Int =
+    if (totalMs < 5_000) was else (length * 1000L / totalMs).toInt().coerceIn(6, 25)
 
 /** How long a paused reading waits to be resumed before it ends. */
 private const val PAUSE_KEEP_MS = 10 * 60_000L
