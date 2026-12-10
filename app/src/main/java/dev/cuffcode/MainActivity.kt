@@ -339,6 +339,10 @@ class MainActivity : ComponentActivity() {
             android.widget.Toast.makeText(this, "Not paired: that needs the bridge's pairing link, with its https address, token and pin (copy the command from its setup page again).", android.widget.Toast.LENGTH_LONG).show()
             return false
         }
+        // The link the watch is paired with already. The system keeps the intent the app was started with and gives
+        // it again each time it starts the app anew, so a pairing sent with adb would otherwise be asked about at
+        // every launch.
+        if (settings.pairedWith(link)) return false
         val ask = Screen.PairConfirm(link) {
             settings.pair(link)
             stack.clear()

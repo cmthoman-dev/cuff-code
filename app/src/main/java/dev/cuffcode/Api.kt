@@ -241,6 +241,9 @@ class Settings(context: Context) {
      * Pairing: the bridge's https address, token and pin, together, from a parsed pairing link (only
      * [BridgeUrl.Link.parse] makes one, and it takes nothing but an https address, a token and a pin).
      */
+    /** Paired with exactly what [link] names already: there is nothing to ask or change. */
+    fun pairedWith(link: BridgeUrl.Link): Boolean = url == link.url && pin == link.pin && token == link.token
+
     fun pair(link: BridgeUrl.Link) {
         prefs.edit().putString("url", link.url).putString("pin", link.pin).apply()
         secrets.put("token", link.token)
