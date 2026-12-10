@@ -859,8 +859,9 @@ No setting changes when you tap its row. The row names what is in use, and a tap
 every answer, some with a line saying what it does. Here, **Dictation** and **Send after a pause**:
 
 1. **The answer in use**, in the theme's colour with a tick. Tap it to keep it.
-2. **Another answer**. Tap it to change the setting; the watch goes back to where you were. A longer
-   list scrolls.
+2. **Another answer**. Tap it to change the setting: the tick moves to it and the screen stays, so
+   you can see what is now in use. Swipe back and Settings is where you left it, not at its top. A
+   longer list scrolls.
 
 For **Dictation**, **Computer** first asks your computer whether the speech server is installed
 (*Checking…*). If it is, the watch starts it there and then, so your first dictation doesn't wait, and
@@ -918,10 +919,9 @@ A row names what is in use; a tap opens its answers on a screen of their own
 <img src="guide/annotated/settings-2.png" width="340" alt="Settings: text width and ring updates">
 
 1. **Chat text width**: Wide, Medium, Narrow or Narrowest.
-2. **Ring updates**: how often the rings update while the app is open (every 1, 2, 5 or 15
-   minutes, or off).
-3. **Ring updates on use**: opening a screen or sending updates the rings, at most this often (every
-   15 or 30 seconds, or 1, 2 or 5 minutes, or off).
+2. **Ring updates**: how often the watch asks for the rings' figures by itself, every 5, 15, 30 or
+   60 minutes. While you chat, the replies bring the figures with them, so the rings follow along
+   and nothing more is asked; this setting is for the rest, such as a chat sitting idle.
 
 ### Theme
 

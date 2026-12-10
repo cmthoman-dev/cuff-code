@@ -264,8 +264,7 @@ class MainActivity : ComponentActivity() {
         Rings.showWeekly = settings.weeklyRing
         Rings.showContext = settings.contextRing
         Rings.textWidth = settings.textWidth
-        Rings.passiveSec = settings.ringPassive
-        Rings.onUseSec = settings.ringOnUse
+        Rings.passiveSec = settings.ringUpdates
 
         setContent { WatchApp(stack, api, settings) { finish() } }
     }
@@ -526,36 +525,11 @@ object Rings {
     var showContext by mutableStateOf(true)
     var textWidth by mutableIntStateOf(2)
 
-    /** Display options: how often the rings update by themselves, and at most how often on use (seconds, 0 off). */
-    var passiveSec by mutableIntStateOf(120)
-    var onUseSec by mutableIntStateOf(30)
-
-    /** Counts uses of the app that may set off an update: a screen opening, a chat sending or finishing. */
-    var uses by mutableIntStateOf(0)
-    fun used() { uses++ }
+    /** Display option: how often the rings' figures are asked for by themselves (seconds, 0 off). */
+    var passiveSec by mutableIntStateOf(300)
 
     /** When the rings' figures were last asked for. */
     @Volatile var updatedAt = 0L
-
-    /** Outlives the screen that asked: an update on its way is never cut short by the next trigger. */
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
-
-    /** Asks the bridge for the rings' figures, unless they were asked for within [interval] seconds. */
-    fun refresh(api: Api, ref: ChatRef, interval: Int) {
-        val now = System.currentTimeMillis()
-        // A chat that has not asked yet asks at once: its ring is of its own account.
-        val first = ref.session.isNotEmpty() && ref.asked != ref.session
-        if (!first && now - updatedAt < interval * 1000L) return
-        updatedAt = now
-        ref.asked = ref.session
-        scope.launch {
-            try {
-                took(ref, api.usage(ref.project, ref.session, maxOf(interval, 60)))
-            } catch (e: Exception) {
-                // The rings keep what they had.
-            }
-        }
-    }
 
     /** Shows figures the bridge gave for [ref]'s chat. */
     fun took(ref: ChatRef, u: Usage) {
@@ -583,8 +557,6 @@ class ChatRef {
     var readOnly = false
     /** The organization id of the account the chat belongs to, once the bridge has said; empty when not known. */
     val account = mutableStateOf("")
-    /** The session the rings' figures were last asked for. */
-    var asked = ""
     val context = mutableIntStateOf(-1)
 
     /** The weekly usage the outer ring shows: the chat's account's, else the default (the app's account). */
@@ -610,23 +582,14 @@ class ChatRef {
 val LocalChatRef = compositionLocalOf { ChatRef() }
 
 /**
- * Keeps the rings current for the screen that is showing. Passive: every [Rings.passiveSec]
- * while the app is in front. On use: when a screen opens, the app comes back to the front, or a
- * chat sends or finishes, but then no more often than every [Rings.onUseSec].
+ * Keeps the rings current for the screen that is showing, for when nothing else does: the figures are asked for
+ * every [Rings.passiveSec] while the app is in front. A chat's replies bring them by themselves (see
+ * [Thread.usage]) and the home list has them too, so using the app sets off no request of its own.
  */
 @Composable
 fun RingUpdates(api: Api, ref: ChatRef) {
     val owner = LocalContext.current as? LifecycleOwner
-    val onUse = Rings.onUseSec
     val passive = Rings.passiveSec
-    LaunchedEffect(Rings.uses, onUse, ref.session) {
-        if (onUse > 0) Rings.refresh(api, ref, onUse)
-    }
-    DisposableEffect(owner) {
-        val observer = LifecycleEventObserver { _, event -> if (event == Lifecycle.Event.ON_RESUME) Rings.used() }
-        owner?.lifecycle?.addObserver(observer)
-        onDispose { owner?.lifecycle?.removeObserver(observer) }
-    }
     LaunchedEffect(passive, ref.project, ref.session) {
         if (passive <= 0) return@LaunchedEffect
         val path = api.usagePath(ref.project, ref.session, passive)
@@ -710,7 +673,7 @@ fun Render(screen: Screen, api: Api, settings: Settings, homePager: PagerState, 
         Screen.Licences -> LicencesScreen()
         Screen.Voices -> VoicesScreen(api)
         is Screen.NotSetUp -> NotSetUpScreen(screen.what, back)
-        is Screen.Choice -> ChoiceScreen(screen, go, back)
+        is Screen.Choice -> ChoiceScreen(screen, go)
         is Screen.Archive -> ArchiveScreen(api, screen, back)
         Screen.Archived -> ArchivedScreen(api)
         Screen.Accounts -> AccountsScreen(api, go)
@@ -1087,7 +1050,7 @@ private fun HomeList(load: Load<Home>, go: (Screen) -> Unit) {
             item { RowChip("Quick chats", count(home.quick, "chat", "chats")) { go(Screen.Folder(home.quickId, "Quick chat")) } }
         }
         item { RowChip("Folders", "New thread in a repo") { go(Screen.Folders) } }
-        item { RowChip("Settings", "Display, voice, bridge") { go(Screen.Display) } }
+        item { RowChip("Settings", "Display, voice, bridge") { SettingsPlace.top(); go(Screen.Display) } }
     }
 }
 
@@ -1213,19 +1176,23 @@ object SpeechWarm {
     }
 }
 
-/** [choice]'s answers, one a row; the one in use stands out. A tap makes the change and goes back to Settings. */
+/**
+ * [choice]'s answers, one a row; the one in use stands out. A tap makes the change and marks the row tapped: the
+ * screen stays, and going back lands on Settings where it was left ([SettingsPlace]).
+ */
 @Composable
-fun ChoiceScreen(choice: Screen.Choice, go: (Screen) -> Unit, back: () -> Unit) {
+fun ChoiceScreen(choice: Screen.Choice, go: (Screen) -> Unit) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var busy by remember { mutableIntStateOf(-1) }
     var asked by remember { mutableIntStateOf(-1) }
+    var current by remember { mutableIntStateOf(choice.current) }
     val choose: (Int) -> Unit = { i ->
         if (busy < 0) {
             busy = i
             scope.launch {
                 val next = try { choice.pick(i) } finally { busy = -1 }
-                if (next != null) go(next) else back()
+                if (next != null) go(next) else current = i
             }
         }
     }
@@ -1238,8 +1205,8 @@ fun ChoiceScreen(choice: Screen.Choice, go: (Screen) -> Unit, back: () -> Unit) 
         item { Header(choice.title) }
         choice.options.forEachIndexed { i, (name, about) ->
             item {
-                val line = if (busy == i) choice.working else if (i == choice.current) "✓ " + about.ifEmpty { "In use" } else about.ifEmpty { null }
-                RowChip(name, line, primary = i == choice.current) {
+                val line = if (busy == i) choice.working else if (i == current) "✓ " + about.ifEmpty { "In use" } else about.ifEmpty { null }
+                RowChip(name, line, primary = i == current) {
                     val need = choice.permission(i)
                     if (need != null && context.checkSelfPermission(need) != android.content.pm.PackageManager.PERMISSION_GRANTED) { asked = i; ask.launch(need) } else choose(i)
                 }
@@ -1272,6 +1239,13 @@ fun NotSetUpScreen(what: Missing, back: () -> Unit) {
     }
 }
 
+/** Where Settings was scrolled to, kept while a screen opened from it is in front; Home opens it at its top. */
+object SettingsPlace {
+    var index = 1
+    var offset = 0
+    fun top() { index = 1; offset = 0 }
+}
+
 /** Settings. A row names what is in use; a tap opens its answers on a screen of their own ([Screen.Choice]). */
 @Composable
 fun DisplayScreen(settings: Settings, api: Api, go: (Screen) -> Unit) {
@@ -1302,7 +1276,11 @@ fun DisplayScreen(settings: Settings, api: Api, go: (Screen) -> Unit) {
             "Not reachable"
         }
     }
-    ListScreen {
+    val place = rememberScalingLazyListState(SettingsPlace.index, SettingsPlace.offset)
+    DisposableEffect(place) {
+        onDispose { SettingsPlace.index = place.centerItemIndex; SettingsPlace.offset = place.centerItemScrollOffset }
+    }
+    ScalingLazyColumn(modifier = Modifier.fillMaxSize(), state = place) {
         item { Header("Settings") }
         item { Header("Display") }
         item {
@@ -1337,19 +1315,12 @@ fun DisplayScreen(settings: Settings, api: Api, go: (Screen) -> Unit) {
             }
         }
         item {
-            RowChip("Ring updates", if (Rings.passiveSec > 0) "Every ${span(Rings.passiveSec)}" else "Off") {
-                go(Screen.Choice("Ring updates", PASSIVE_CHOICES.map { (if (it > 0) "Every ${span(it)}" else "Off") to "" }, PASSIVE_CHOICES.indexOf(Rings.passiveSec)) { i ->
-                    settings.ringPassive = PASSIVE_CHOICES[i]
-                    Rings.passiveSec = settings.ringPassive
-                    null
-                })
-            }
-        }
-        item {
-            RowChip("Ring updates on use", if (Rings.onUseSec > 0) "At most every ${span(Rings.onUseSec)}" else "Off") {
-                go(Screen.Choice("Ring updates on use", ON_USE_CHOICES.map { (if (it > 0) "Every ${span(it)}" else "Off") to "" }, ON_USE_CHOICES.indexOf(Rings.onUseSec)) { i ->
-                    settings.ringOnUse = ON_USE_CHOICES[i]
-                    Rings.onUseSec = settings.ringOnUse
+            // How often the figures are asked for when nothing brings them: a chat's replies and the home list do.
+            val every = settings.ringUpdates
+            RowChip("Ring updates", "Every ${span(every)}") {
+                go(Screen.Choice("Ring updates", RING_UPDATES.map { "Every ${span(it)}" to "" }, RING_UPDATES.indexOf(every)) { i ->
+                    settings.ringUpdates = RING_UPDATES[i]
+                    Rings.passiveSec = settings.ringUpdates
                     null
                 })
             }
@@ -1882,7 +1853,6 @@ fun ProjectScreen(api: Api, project: Screen.Project, go: (Screen) -> Unit) {
         scope.launch {
             try {
                 if (via != null) via() else api.cloudSend(project.id, null, text)
-                Rings.used()
                 sent = true
                 // A notification when the coordinator has answered and this chat isn't on screen.
                 api.notifyWhenDone(project.id, project.id, name)
@@ -2687,6 +2657,8 @@ fun ChatScreen(api: Api, chat: Screen.Chat, go: (Screen) -> Unit) {
                 permission = thread.permission
                 model = thread.model
                 ringRef.context.intValue = thread.context
+                // The rings follow the chat: its replies bring the figures, so nothing more is asked for them.
+                thread.usage?.let { Rings.took(ringRef, it) }
                 if (cloudId.isEmpty() && thread.cloud.isNotEmpty()) cloudId = thread.cloud
                 if (thread.busy) started = true
             } catch (e: CancellationException) {
@@ -2724,7 +2696,6 @@ fun ChatScreen(api: Api, chat: Screen.Chat, go: (Screen) -> Unit) {
                             if (Showing.awaitingVoice && sends == at && !busy) Waiting.stop(context)
                         }
                     }
-                    Rings.used() // a turn just finished: the figures have moved
                     TileService.getUpdater(context).requestUpdate(SessionsTileService::class.java)
                 }
                 // Nothing is expected: the chat is read again only when the bridge says it changed
