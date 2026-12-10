@@ -123,7 +123,7 @@ function cutShort(head, tail) {
 // Small copies the bridge makes are named <id>-<the file's change time, or "b" for a picture kept in a
 // transcript>-<size>-<how they are drawn>.jpg. A change to how they are drawn changes the last part, so
 // copies drawn the old way are not served again (and are cleared away when the bridge starts).
-const THUMB_RECIPE = 'r2';
+const THUMB_RECIPE = 'r3';
 const thumbName = (id, version, px) => `${id}-${version}-${px}-${THUMB_RECIPE}.jpg`;
 const THUMB_NAME = new RegExp(`^[0-9a-f]{16}-(\\d+|b)-\\d+-${THUMB_RECIPE}\\.jpg$`);
 /** Whether a file in the thumbnails folder should go: not named the current way, or older than [maxAgeMs]. */
