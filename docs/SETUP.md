@@ -48,7 +48,12 @@ Bluetooth from the watch to the phone; home Wi-Fi, or the phone's tunnel home, f
 
 For Windows. macOS and Linux: [below](#macos-and-linux).
 
-**What you need.** Node.js comes first, because the bridge and its updater run on it. For the rest, the Windows
+**Claude Code is required, and must be installed first.** Cuff Code works with the
+[Claude Code](https://claude.com/claude-code) you already have: it does not come with Cuff Code, and the installer does
+not install it. Install it, start it once and sign in (`claude auth login`) before anything below. Without it the
+installer stops.
+
+**What else you need.** Node.js comes first, because the bridge and its updater run on it. For the rest, the Windows
 installer checks, and when something is missing it **offers** to install it with the Windows Package Manager
 (`winget`): the exact version pinned in `scripts\prerequisites.json`, from winget's own catalogue, each download
 checked against the hash there. Nothing is installed unasked; say no, or have no `winget`, and it gives the
@@ -57,7 +62,6 @@ publisher's download page and stops. (`install.sh` installs nothing.)
 - [Node.js](https://nodejs.org/en/download) 18 or later (18 is the oldest the project's tests run on;
   it and 20 no longer get security fixes from the Node.js project, so a current long-term-support
   release is the better choice)
-- [Claude Code](https://claude.com/claude-code), signed in (`claude auth login`)
 - [git](https://git-scm.com/downloads) (on Windows, Git for Windows also gives the plugin's hooks the
   `sh` they run with)
 - Only for dictation: [Python 3.12](https://www.python.org/downloads/). Only for the computer voice:
@@ -99,6 +103,14 @@ and on to the release itself; a plain `--update` on a candidate waits for that r
 are `watch-app-vX.Y.Z-rc.N.apk` and `phone-app-vX.Y.Z-rc.N.apk` in the same pre-release, and its plugin is
 `cuff-code-pre` ([below](#2-start-the-bridge-with-claude)).
 
+**To choose the folder it goes in** (another drive, say), skip the `node ...` line above, and run the installer of the
+unpacked bundle instead of step 2: it asks where to put Cuff Code, installs this version there and carries on with
+step 2's questions. This also works when Node.js is not installed yet.
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File cuff-code-bridge-X.Y.Z\install.ps1
+```
+
 (`tar` comes with Windows 10 and later.) `--update` installs the newest release into the install folder and starts
 the bridge (on this computer only, `127.0.0.1`, until step 2 says otherwise; its folder, `%USERPROFILE%\.cuffcode`, is
 made private to your account as it is created). The install folder is
@@ -120,13 +132,19 @@ powershell -NoProfile -ExecutionPolicy Bypass -File "$env:LOCALAPPDATA\cuff-code
 (`-ExecutionPolicy Bypass` applies to that one run only; Windows' default setting may refuse to run a script file
 at all.) It works in three parts, and only the first needs you:
 
-1. **It checks this computer and asks its questions, all at once.** Node.js, Claude Code and git must be there.
-   If one is missing, the first question is whether to install it (the pinned version, with `winget`; you accept
-   its own licence by saying yes); no, and it gives the publisher's page and stops. After a new Claude Code,
-   sign in with `claude auth login`. Then:
-   - *Who may reach the bridge?* This computer only, or your home network. To pair a phone, pick the home
-     network: when this computer has exactly one home-network address (a private IPv4 on a network Windows calls
-     Private, with a default gateway) the installer recommends listening on that address only; the other choice is
+1. **It finds Claude Code, checks this computer and asks its questions, all at once.** It shows where it found Claude
+   Code, its own folder (login and settings) and, if you have it, the Claude desktop app's data. Confirm them, choose
+   other locations, or exit. If it does not find Claude Code, choose its location, install it and retry, or
+   exit: nothing has changed yet. Node.js and git must be there too. If one of those is missing, the first question is
+   whether to install it automatically (the pinned version, with `winget`); no, and it gives the publisher's page and
+   stops. Then:
+   - *Where should Cuff Code be installed?* Asked when the installer runs from an unpacked bundle and nothing is
+     installed yet. Later runs, updates and the plugin find the folder again (`CUFF_INSTALL_DIR` in `config.json`).
+     A folder that does not exist is created; one that does must be empty. It must be on a drive of this computer, and not one that needs administrator rights.
+     The same goes for the other folders below.
+   - *What access would you like to configure in Windows for the bridge?* None (you add it yourself later), or your
+     home network. To pair a phone, pick the home network: when this computer has exactly one home-network address (a private IPv4 on a network Windows calls
+     Private, with a default gateway) the installer offers that address alone, named with its network; the other choice is
      every network adapter. The network gets **https only**, with a certificate the bridge makes itself and whose
      key the pairing code pins ([step 1](#1-settings-for-your-home-network)); anyone there with the token could
      still use the bridge, so keep it private.
@@ -136,9 +154,18 @@ at all.) It works in three parts, and only the first needs you:
    - *Start the bridge when you sign in to Windows?* A logon task, for a bridge that is up whether or not Claude is.
    - *Set up dictation?* Asked when Python 3.12 is installed, or can be: without it the question says that yes
      also installs the pinned Python 3.12 ([step 6](#6-optional-dictation-on-your-computer)).
-   - *Set up the natural computer voice?* Asked when WSL 2 is installed (a Windows feature that needs an
+   - *Set up Tontaube, the natural computer voice?* Asked when WSL 2 is installed (a Windows feature that needs an
      administrator and a restart, so the installer does not install it); read [MODELS.md](MODELS.md) for its model
      licence first ([step 7](#7-optional-a-natural-voice-from-your-computer)).
+   - *Where should dictation and the computer voice be installed?* Asked when you chose one that is not set up yet:
+     they are the big ones. Enter puts them with Cuff Code. The speech models are not in that folder: dictation's are in
+     `%USERPROFILE%\.cache\huggingface` (`HF_HOME` moves them), the voice's inside its WSL distro.
+   - *Where should Node.js, git or Python be installed?* Asked when setup installs one of them; Enter leaves each in
+     its usual place. (Claude Code always goes in your profile.)
+
+   A folder the installer makes outside your profile is closed to the computer's other accounts: what is in it runs as
+   you. The bridge's own small folder, `%USERPROFILE%\.cuffcode`, stays where it is. Setup does not move what is already
+   installed.
 
    Enter takes the answer in capitals. What is already set up (a setting in `config.json`, an installed plugin, an
    existing task) is not asked about and not changed.
@@ -165,14 +192,44 @@ unattended runs:
 | --- | --- |
 | `-WhatIf` | Shows the plan (after the questions, or for the options given) and changes nothing. |
 | `-Yes` | Unattended: no questions at all. It never asks Windows for administrator rights; the firewall command is printed. |
-| `-InstallMissing` | Installs what is missing (Node.js, Claude Code, git; Python 3.12 with `-Dictation`) with `winget` at the pinned versions, without asking. By using it you accept each package's own licence. |
+| `-InstallMissing` | Installs what is missing (Node.js, git; Python 3.12 with `-Dictation`; never Claude Code) with `winget` at the pinned versions, without asking. By using it you accept each package's own licence. |
 | `-Lan` | The home network may reach the bridge: `CUFF_HOST` (if you have not set it) becomes `0.0.0.0`, every network adapter, and the firewall rule is added. For one address only, answer the question in a plain run, or set `CUFF_HOST` yourself. |
 | `-Plugin` | Adds the Claude Code plugin. |
 | `-StartAtSignIn` | Adds the logon task "Cuff Code bridge". |
 | `-Dictation` | Makes the speech server's Python environment (several GB; in `%LOCALAPPDATA%\cuff-code\stt` for a release install, shared by every version so an update keeps it, or in `bridge\stt` of a clone) from the pinned package list, from pypi.org only (no extra index, none of your pip settings, ready-built packages only; every hash is checked when the repository has a hash-locked list). The speech models download the first time you dictate, at the exact versions in `bridge\stt\models.json`. |
 | `-Tts` | Sets up the natural computer voice in its own WSL distro (several GB) by running `bridge\tts\setup.sh` in it. The server's files belong to an unprivileged user in the distro, not root. |
+| `-ClaudePath`, `-ClaudeConfigDir`, `-ClaudeDesktopDir` | Where Claude Code's program (`claude.exe`, or its folder), Claude Code's own folder and the Claude desktop app's data are. Without them they are found automatically; a place that is named and is not right stops setup. |
+| `-ConfigFile places.json` | The same, from a file ([below](#naming-the-places-in-a-file)). |
+| `-InstallDir D:\cuff-code`, `-DataDir D:\cuff-data`, `-ToolsDir D:\tools` | The folders for Cuff Code itself (from an unpacked bundle), for dictation and the computer voice, and for Node.js, git and Python when setup installs them. Without them: the usual places. |
 | `-Port 8480`, `-StateDir D:\somewhere`, `-NodePath C:\...\node.exe`, `-NoStart`, `-NoBrowser`, `-NoElevate` | The port (saved in `config.json` only if it has none), another folder for the bridge's files, a particular Node.js, "do not start it", "do not open the page", and "never ask for administrator rights". |
 | `-DistroName name`, `-WslLocation C:\somewhere` | With `-Tts`: the name of the WSL distro (default `tontaube`; letters, digits, `.`, `_` and `-`) and the folder it is made in (default `%LOCALAPPDATA%\cuff-code\wsl\<name>`). A distro of that name that already exists is used as it is. |
+
+#### Unattended installs, and naming the places in a file
+
+A run with options finds Claude by itself. If it does not find Claude Code, or Claude Code's own folder, it stops with
+exit code 1 and changes nothing. (The Claude desktop app is optional, so without it setup carries on.) Where they are
+somewhere unusual, name them with the options above or in a JSON file; every line is optional:
+
+<a id="naming-the-places-in-a-file"></a>
+
+```json
+{
+  "claudePath": "D:\\tools\\claude\\claude.exe",
+  "claudeConfigDir": "D:\\profiles\\claude",
+  "claudeDesktopDir": "D:\\profiles\\ClaudeApp",
+  "installDir": "D:\\cuff-code",
+  "dataDir": "D:\\cuff-data",
+  "toolsDir": "D:\\tools"
+}
+```
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File .\install.ps1 -Yes -ConfigFile C:\places.json
+```
+
+An option on the command line wins over the file. What differs from the usual places is saved in `config.json`, so the
+bridge uses it too (`CUFF_CLAUDE_BIN`, `CUFF_CLAUDE_CONFIG_DIR`, `CUFF_DESKTOP_DIR`:
+[settings](BRIDGE.md#settings)).
 
 A second run changes nothing that is already done, so run it again any time to add something you said no to. The
 commands below that say `node bridge\start.js` are, for this install, `node "$env:LOCALAPPDATA\cuff-code\start.js"`
