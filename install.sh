@@ -16,6 +16,8 @@
 #   --state-dir DIR             the bridge's folder for this run (default ~/.cuffcode)
 #   --no-start / --no-browser   do not start the bridge / do not open the setup page
 #
+# Claude Code is required and must be installed first: it does not come with Cuff Code.
+#
 # What it never does: install Node.js, Claude Code or git for you (it prints the publisher's page and
 # stops); use sudo (a firewall change is printed for you to run); change a setting or token you already have.
 set -euo pipefail
@@ -75,7 +77,7 @@ say ""; say "== Checking what you need"
 MISSING=""
 if command -v node >/dev/null 2>&1 && node_ok; then ok "Node.js $(node --version)"; else MISSING="$MISSING\n  Node.js 18 or later: https://nodejs.org/en/download"; fi
 CLAUDE_BIN="${CUFF_CLAUDE_BIN:-claude}"
-if command -v "$CLAUDE_BIN" >/dev/null 2>&1; then ok "Claude Code $("$CLAUDE_BIN" --version 2>/dev/null | head -n 1)"; else MISSING="$MISSING\n  Claude Code (then sign in with: claude auth login): https://claude.com/claude-code"; fi
+if command -v "$CLAUDE_BIN" >/dev/null 2>&1; then ok "Claude Code $("$CLAUDE_BIN" --version 2>/dev/null | head -n 1)"; else MISSING="$MISSING\n  Claude Code (required, and not part of Cuff Code: install it first, then sign in with: claude auth login): https://claude.com/claude-code"; fi
 if command -v git >/dev/null 2>&1; then ok "$(git --version)"; else MISSING="$MISSING\n  git: https://git-scm.com/downloads"; fi
 if [ -n "$MISSING" ]; then
   say ""; say "[!!]   Missing, and not installed for you. Get each from its publisher, then run this again:"

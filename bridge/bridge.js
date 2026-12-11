@@ -39,6 +39,7 @@ const appVersions = require('./app-versions.js');
 const ttsModels = require('./tts-models.js');
 const { trustLike: trustLikeIn } = require('./trust.js');
 const { shellPath } = require('./shell-path.js');
+const claudePaths = require('./claude-paths.js');
 const { loginKey } = require('./login-key.js');
 const listen = require('./listen.js');
 const tlsCert = require('./tls-cert.js');
@@ -71,7 +72,8 @@ for (const k of Object.keys(process.env)) {
 }
 
 // Settings can also be kept in ~/.cuffcode/config.json, e.g. {"CUFF_HOST": "0.0.0.0"}:
-// each CUFF_… key there is used unless the environment already sets it.
+// each CUFF_… key there is used unless the environment already sets it. (Not CUFF_INSTALL_DIR: releases.js reads that one
+// itself, and in the environment it would make a git checkout's --update install there.)
 // CUFF_STATE_DIR moves all of the bridge's own files (default ~/.cuffcode), e.g. to try a
 // second bridge without touching the first one's state.
 const STATE_DIR = process.env.CUFF_STATE_DIR || path.join(os.homedir(), '.cuffcode');
@@ -79,8 +81,9 @@ const STATE_DIR = process.env.CUFF_STATE_DIR || path.join(os.homedir(), '.cuffco
 try { require('./private-dir.js').makePrivateDir(STATE_DIR, { log: (m) => console.error(m) }); } catch {}
 try {
   const saved = JSON.parse(fs.readFileSync(path.join(STATE_DIR, 'config.json'), 'utf8').replace(/^﻿/, ''));
-  for (const [k, v] of Object.entries(saved)) if (/^CUFF_[A-Z_]+$/.test(k) && process.env[k] === undefined) process.env[k] = String(v);
+  for (const [k, v] of Object.entries(saved)) if (/^CUFF_[A-Z_]+$/.test(k) && k !== 'CUFF_INSTALL_DIR' && process.env[k] === undefined) process.env[k] = String(v);
 } catch {}
+claudePaths.applyConfigDir();
 
 const PORT = Number(process.env.CUFF_PORT || 8477);
 const HOST = process.env.CUFF_HOST || '127.0.0.1';
@@ -90,7 +93,7 @@ const MODEL = process.env.CUFF_MODEL || '';
 const TIMEOUT_MS = Number(process.env.CUFF_TIMEOUT_MS || 15 * 60 * 1000);
 const PROJECTS_DIR = path.join(process.env.CLAUDE_CONFIG_DIR || path.join(os.homedir(), '.claude'), 'projects');
 // The Claude desktop app's per-session metadata (titles, archive state, who spawned whom).
-const DESKTOP_DIR = process.env.CUFF_DESKTOP_DIR || defaultDesktopDir();
+const DESKTOP_DIR = process.env.CUFF_DESKTOP_DIR || claudePaths.findDesktopDir() || claudePaths.desktopCandidates()[0];
 const DESKTOP_SESSIONS = path.join(DESKTOP_DIR, 'claude-code-sessions');
 const QUICK_DIR = path.join(STATE_DIR, 'quick-chat');
 const WATCH_HINT =
@@ -155,12 +158,6 @@ try {
 } catch (e) {
   TLS_ERROR = e.code === 'KEY_UNREADABLE' ? 'No https: ' + e.message + '.' : `No https: could not make or read the key and certificate in ${STATE_DIR} (${e.message}). The phone and watch cannot reach the bridge until it can.`;
   console.error(`[${new Date().toISOString()}] ${TLS_ERROR}`);
-}
-
-function defaultDesktopDir() {
-  if (process.platform === 'win32') return path.join(process.env.APPDATA || path.join(os.homedir(), 'AppData', 'Roaming'), 'Claude');
-  if (process.platform === 'darwin') return path.join(os.homedir(), 'Library', 'Application Support', 'Claude');
-  return path.join(process.env.XDG_CONFIG_HOME || path.join(os.homedir(), '.config'), 'Claude');
 }
 
 function loadToken() {
@@ -3271,7 +3268,7 @@ function readSettings(file) {
 
 // The autoCompactWindow in force for a model in a folder: the folder's settings over your own.
 function compactWindow(model, cwd) {
-  const files = [path.join(os.homedir(), '.claude', 'settings.json')];
+  const files = [path.join(BASE_CONFIG, 'settings.json')];
   if (cwd) files.push(path.join(cwd, '.claude', 'settings.json'), path.join(cwd, '.claude', 'settings.local.json'));
   let cap = 0;
   for (const f of files) {
@@ -5153,6 +5150,7 @@ const SETUP_KEYS = [
   ['CUFF_RC_IDLE_HOURS', '24', 'Hours after which an idle background session is stopped (the next message starts it again). 0: never.'],
   ['CUFF_RELAY_RENEW', '', "1 lets the bridge ask a coordinator for a fresh Watch relay thread when the old one's context is full."],
   ['CUFF_RELAY_RENEW_AT', '500000', 'Tokens at which a Watch relay thread is renewed.'],
+  ['CUFF_CLAUDE_CONFIG_DIR', '', "Claude Code's own folder: login, settings, chats (empty: CLAUDE_CONFIG_DIR, or .claude in your profile)."],
   ['CUFF_DESKTOP_DIR', '', "The Claude desktop app's data folder (empty: found automatically)."],
   ['CUFF_TTS_DISTRO', 'tontaube', 'WSL distro holding the speech server.'],
   ['CUFF_TTS_BITRATE', '64k', "Opus bitrate of the computer's voice: 32k, 64k, 96k or 128k."],
