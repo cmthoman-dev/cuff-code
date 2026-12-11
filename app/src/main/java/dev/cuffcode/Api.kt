@@ -374,7 +374,7 @@ val TEXT_WIDTHS = listOf("Wide" to 10, "Medium" to 14, "Narrow" to 20, "Narrowes
 object Paths {
     const val HOME = "/api/home"
     const val PROJECTS = "/api/projects"
-    /** Chats archived from the watch. */
+    /** Chats archived from the watch or in the Claude app. */
     const val ARCHIVED = "/api/archived"
     /** The bridge's group for spawned threads whose Claude Project it can't tell. */
     const val OTHER_PROJECT = "other"

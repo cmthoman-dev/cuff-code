@@ -184,10 +184,38 @@ function loadToken() {
 const encodeCwd = (cwd) => cwd.replace(/[^A-Za-z0-9]/g, '-');
 const QUICK_ID = encodeCwd(QUICK_DIR);
 // Chats put away from the watch: left out of its lists until restored there. This is the watch's
-// own list; the Claude app's archive is not touched.
+// own list; the Claude app's archive is not touched. Chats archived in the Claude app are left out too (see [hidden]).
 const ARCHIVE_FILE = path.join(STATE_DIR, 'archived.json');
 let archived = {}; // session id -> { project, title, at }
 try { archived = JSON.parse(fs.readFileSync(ARCHIVE_FILE, 'utf8')) || {}; } catch {}
+// Chats the Claude app has archived that were brought back on the watch: session id -> when. One archived there
+// again later is put away again.
+const RESTORED_FILE = path.join(STATE_DIR, 'restored.json');
+let restored = {};
+try { restored = JSON.parse(fs.readFileSync(RESTORED_FILE, 'utf8')) || {}; } catch {}
+// The chats archived in the Claude app: session id -> its record. A chat two accounts have is archived only when both
+// have it so. Every list asks this for each of its chats, and the records are hundreds of files: kept for a moment.
+let appArchiveCache = { at: 0, map: new Map() };
+function appArchive() {
+  if (Date.now() - appArchiveCache.at < 2000) return appArchiveCache.map;
+  const map = new Map();
+  const open = new Set();
+  for (const r of desktopRecords()) {
+    if (!r.archived) { open.add(r.id); continue; }
+    const had = map.get(r.id);
+    if (!had || r.archivedAt > had.archivedAt) map.set(r.id, r);
+  }
+  for (const id of open) map.delete(id);
+  appArchiveCache = { at: Date.now(), map };
+  return map;
+}
+// Whether the Claude app's archive hides a chat: unless it was brought back on the watch since.
+function appArchived(id) {
+  const r = appArchive().get(id);
+  return !!r && r.archivedAt > (restored[id] || 0);
+}
+// A chat that is in the archive, the watch's or the Claude app's: in no list and no count but the archive's.
+const hidden = (id) => !!archived[id] || appArchived(id);
 
 function readChunk(file, start, len) {
   const fd = fs.openSync(file, 'r');
@@ -434,7 +462,7 @@ function listProjects() {
     if (!cwd || !fs.existsSync(cwd)) continue; // can't run claude there any more
     if (isWorktree(cwd)) continue; // a desktop session's worktree, listed with its session instead
     const name = path.resolve(cwd) === path.resolve(home) ? 'Home folder' : path.basename(cwd) || cwd;
-    out.push({ id, name, sessions: files.length, updated: files.length ? Math.round(files[0].stat.mtimeMs) : 0 });
+    out.push({ id, name, sessions: files.filter((s) => !hidden(s.id)).length, updated: files.length ? Math.round(files[0].stat.mtimeMs) : 0 });
   }
   out.sort((a, b) => b.updated - a.updated);
   return out;
@@ -442,7 +470,7 @@ function listProjects() {
 
 function listSessions(projectId) {
   return sessionFiles(projectId)
-    .filter((s) => !archived[s.id])
+    .filter((s) => !hidden(s.id))
     .slice(0, 40)
     .map((s) => ({ id: s.id, updated: Math.round(s.stat.mtimeMs), ...sessionMeta(s.file, s.stat) }))
     .filter((s) => !s.empty)
@@ -1871,6 +1899,7 @@ function desktopRecord(j) {
     model: String(j.model || ''),
     effort: String(j.effort || ''),
     archived: !!j.isArchived,
+    archivedAt: Number(j.archiveSetAtMs) || 1,
     // When you last had this session open in the Claude app.
     focused: j.lastFocusedAt || 0,
     // The repo folder a worktree session was started from.
@@ -2073,7 +2102,7 @@ function buildSessionIndex() {
   const recs = [];
   const ls = folderLister();
   for (const r of desktopRecords()) {
-    if (r.archived) continue;
+    if (r.archived && (appArchived(r.id) || !appArchive().has(r.id))) continue;
     const file = listedSessionFile(r.project, r.id, ls);
     if (!file) continue; // nothing to show without a transcript
     let st;
@@ -2320,9 +2349,20 @@ function projectSummary(p) {
   };
 }
 
-const archivedList = () => Object.entries(archived)
-  .map(([id, a]) => ({ project: a.project, id, title: a.title, updated: a.at }))
-  .sort((a, b) => b.updated - a.updated);
+// What is in the archive: the chats put away from the watch, and your own chats the Claude app has archived (a
+// project's threads and the sessions a chat started are in no list to begin with).
+function archivedList() {
+  const list = Object.entries(archived).map(([id, a]) => ({ project: a.project, id, title: a.title, updated: a.at }));
+  const ls = folderLister();
+  for (const [id, r] of appArchive()) {
+    if (archived[id] || !appArchived(id) || r.spawned || r.parentLocalId) continue;
+    const file = listedSessionFile(r.project, id, ls);
+    if (!file) continue;
+    try { if (threadProject(file, fs.statSync(file).size)) continue; } catch { continue; }
+    list.push({ project: r.project, id, title: r.title || 'Untitled', updated: r.archivedAt > 1 ? r.archivedAt : r.updated });
+  }
+  return list.sort((a, b) => b.updated - a.updated);
+}
 
 // Puts a chat away or brings it back. Only chats outside Claude Projects: a project's threads
 // belong to its coordinator.
@@ -2335,7 +2375,14 @@ function archiveSet(project, session, on) {
     try { title = sessionMeta(file, fs.statSync(file)).title; } catch { throw httpError(404, 'Unknown chat'); }
     const rec = idx.all.find((r) => r.id === session);
     archived[session] = { project, title: (rec && rec.title) || title || 'Untitled', at: Date.now() };
-  } else delete archived[session];
+  } else {
+    delete archived[session];
+    if (appArchive().has(session)) {
+      restored[session] = Date.now();
+      try { fs.writeFileSync(RESTORED_FILE, JSON.stringify(restored)); } catch {}
+    }
+  }
+  indexCache = { at: 0, idx: null }; // which chats are listed has changed
   try { fs.writeFileSync(ARCHIVE_FILE, JSON.stringify(archived)); } catch {}
   return { sessions: archivedList() };
 }
@@ -2344,12 +2391,12 @@ function listHome() {
   const idx = sessionIndex();
   const known = new Set(idx.all.map((r) => r.id));
   for (const r of desktopRecords()) known.add(r.id); // archived ones too
-  const sessions = idx.top.filter((r) => !archived[r.id]).slice(0, 40).map((r) => sessionItem(r, idx, false))
-    .concat(cliSessions(known).filter((s) => !archived[s.id]));
+  const sessions = idx.top.filter((r) => !hidden(r.id)).slice(0, 40).map((r) => sessionItem(r, idx, false))
+    .concat(cliSessions(known).filter((s) => !hidden(s.id)));
   sessions.sort((a, b) => b.updated - a.updated);
   const projects = [...idx.projects.values()].map(projectSummary)
     .sort((a, b) => (a.id === OTHER) - (b.id === OTHER) || b.updated - a.updated);
-  return { sessions: sessions.slice(0, 40), projects, recent: recentUpdates(idx, sessions), quick: sessionFiles(QUICK_ID).filter((s) => !archived[s.id]).length, quickId: QUICK_ID, usage: usageNow(appAccount() || defaultAccount()), accounts: accountList(),
+  return { sessions: sessions.slice(0, 40), projects, recent: recentUpdates(idx, sessions), quick: sessionFiles(QUICK_ID).filter((s) => !hidden(s.id)).length, quickId: QUICK_ID, usage: usageNow(appAccount() || defaultAccount()), accounts: accountList(),
     // Logins that are signed in to an account an earlier one already has: the watch says why it lists fewer.
     sameLogins: [...accountDupes].filter(([, v]) => !v.standby).map(([d, v]) => ({ name: path.basename(d), of: v.of })) };
 }
@@ -2863,9 +2910,9 @@ async function news(since) {
     let from = since;
     if (newsHold.has(c.id)) {
       from = Math.min(since, newsHold.get(c.id));
-      if (archived[c.id] || from < Date.now() - NEWS_HOLD_MAX) { newsHold.delete(c.id); from = since; }
+      if (hidden(c.id) || from < Date.now() - NEWS_HOLD_MAX) { newsHold.delete(c.id); from = since; }
     }
-    if (c.updated <= from || archived[c.id]) continue;
+    if (c.updated <= from || hidden(c.id)) continue;
     try {
       const file = transcriptFile(c.project, c.id);
       const st = fs.statSync(file);
