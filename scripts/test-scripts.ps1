@@ -65,6 +65,8 @@ $standinSource = @(
 ) -join "`r`n"
 Add-Type -TypeDefinition $standinSource -OutputAssembly (Join-Path $standinBin 'wsl.exe') -OutputType ConsoleApplication
 Copy-Item (Join-Path $standinBin 'wsl.exe') (Join-Path $standinBin 'claude.exe')
+# The folders of a Claude Code that has been signed in to, and of the desktop app.
+New-Item -ItemType Directory (Join-Path $tmp 'claude\projects'), (Join-Path $tmp 'desktop') -Force | Out-Null
 
 # A child PowerShell with the throwaway environment (never the real folder or port), the stand-ins first on PATH.
 function Invoke-Script {
@@ -659,8 +661,6 @@ Test-Case 'the pinned prerequisites: exact ids and versions, and only those go o
     Assert-Equal ((Get-Prerequisites -Root $bad).Keys -join ',') 'ok'
     Assert-Equal (Get-Prerequisites -Root (Join-Path $tmp 'pins-none')).Count 0
 }
-
-New-Item -ItemType Directory (Join-Path $tmp 'claude\projects'), (Join-Path $tmp 'desktop') -Force | Out-Null
 
 Start-Group 'Install folders'
 Test-Case 'a folder to install in: its own, on a local drive, new or empty; anything else is refused with a reason' {
