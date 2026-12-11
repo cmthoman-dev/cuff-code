@@ -523,6 +523,17 @@ conversation is the same transcript the watch reads. Needs Claude Code 2.1.332 o
   it hasn't trusted: a folder `~/.claude` trusts, or one inside it (such as a worktree under
   `.claude/worktrees`, which Claude Code trusts through its parent), is noted as trusted in the
   account folder too.
+- **The app's chats on another account:** the Claude app runs one account's chats at a time. A message to a
+  chat of another account the bridge is signed in to makes the bridge run it here, on that account, with the
+  model and effort it had in the app (`lent.json`). Desktop-only tools are not there, and permission prompts
+  come to the watch. Once the app is on that account again, the bridge ends its own session of the chat when
+  Claude is idle in it (it looks every 15 s), and messages go to the app again. A chat whose Remote Control the
+  app has closed is run the same way until you open it in the app (a copy the app keeps open but idle doesn't
+  block it; one at work does). While the bridge runs a chat, don't write to
+  it in the app too: wait for Claude to finish. A project's threads stay with the app.
+- **A chat open on this computer** (the app or a terminal) with Remote Control on takes the message through
+  it, at work or not, and the bridge ends its own idle session of it. One without Remote Control that is in a
+  terminal, or at work, is refused: two processes would split the conversation.
 - **Not these:** quick chats, and any chat
   that opted out (`POST /api/model` with `rc: false`, which also stops its background session).
   They run the older way. `CUFF_RC=0` turns the whole thing off; chats then run the older
@@ -887,6 +898,7 @@ All under `%USERPROFILE%\.cuffcode\` (`~/.cuffcode/`):
 | `private-browser.cmd` | A two-line launcher for your default browser's private window, made when the setup page's Add account opens the sign-in (Windows). |
 | `quick-chat/` | The folder quick chats run in. |
 | `session-models.json` | Model and effort of chats the bridge runs. |
+| `lent.json` | The Claude app's chats the bridge runs for now, because the app is on another account or has closed them. |
 | `rc.json` | The chats running as background sessions (id, folder, model and effort they were started with). |
 | `runs.json`, `runs/` | The `claude` processes of chats the bridge runs, and their output, so a restarted bridge can follow them. |
 | `moves.json` | Sessions currently working in a git worktree: the worktree folder, where their transcript lives, and their original folder. Written by the plugin's hook (`bridge/moves.js`); `ExitWorktree` removes the entry. |
@@ -933,7 +945,7 @@ plugin's hook can tell the bridge from another program on the port before it sen
 | `GET`/`POST /api/workers` | A chat's own background worker limits, or (`null`) back to the defaults. |
 | `GET`/`POST /api/settings` | What the watch switches on the bridge: the Haiku relay fallback and the background worker limits (`settings.json`). The answer also has `version`, the bridge's version ([Versions and updating](#versions-and-updating)), and `apps`: the watch and phone apps' versions as they last said them (`watch`, `phone`; empty for one not heard from). The apps say theirs with each request, in the `X-Cuff-Watch` and `X-Cuff-Phone` headers (a request the phone relays for the watch carries both); only a well-formed version is kept. |
 | `GET`/`POST /api/model` | A session's model and effort. |
-| `GET /api/usage` | Weekly usage (of the chat's account) and a chat's context use, for the rings; also `fiveHour` and `fable` (the Fable models' own weekly limit), each -1 where the plan has none (or where the bridge could only read the weekly figure from a model turn). They come from one request to the usage endpoint with the CLI's own login. |
+| `GET /api/usage` | Weekly usage (of the chat's account) and a chat's context use, for the rings; also `fiveHour` and `fable` (the Fable models' own weekly limit), each -1 where the plan has none (or where the bridge has never read it: when it can only read the weekly figure, from a model turn, the last `fable` stays, and `bridge.log` says why). They come from one request to the usage endpoint with the CLI's own login. |
 | `GET /api/archived`, `POST /api/archive` | The watch's archive list. |
 | `GET /api/picture` | `?id=`: a picture in a chat, as `{data, type}` (base64; `image/jpeg`, a small copy) or, from a bridge that can't make small copies, `{data, type, raw: true}`, the picture as it is. Which pictures, and the reasons one is not shown: [Pictures](#pictures). |
 | `POST /api/voice`, `GET`/`POST /api/voices` | Starts the speech server; lists and picks voices, style and model. |
