@@ -21,10 +21,22 @@ const os = require('os');
 const path = require('path');
 const { parse, compare, isGitCheckout } = require('./version.js');
 
-// The folder holding the versions. CUFF_INSTALL_DIR moves it (tests do that; so can you). Not the
-// bridge's own folder (~/.cuffcode), which keeps the token and settings and is never replaced.
+// A folder named in the bridge's config.json (the installer saves the places you chose there), or ''.
+function configFolder(name, env, home) {
+  try {
+    const file = path.join(env.CUFF_STATE_DIR || path.join(home, '.cuffcode'), 'config.json');
+    const v = JSON.parse(fs.readFileSync(file, 'utf8').replace(/^\uFEFF/, ''))[name];
+    return typeof v === 'string' && path.isAbsolute(v) ? path.resolve(v) : '';
+  } catch { return ''; }
+}
+
+// The folder holding the versions: CUFF_INSTALL_DIR in the environment, then in config.json (where install.ps1 saves
+// the folder you chose, so that whatever starts the bridge finds it), then the default. Not the bridge's own
+// folder (~/.cuffcode), which keeps the token and settings and is never replaced.
 function installRoot(env = process.env, platform = process.platform, home = os.homedir()) {
   if (env.CUFF_INSTALL_DIR) return path.resolve(env.CUFF_INSTALL_DIR);
+  const chosen = configFolder('CUFF_INSTALL_DIR', env, home);
+  if (chosen) return chosen;
   if (platform === 'win32') return path.join(env.LOCALAPPDATA || path.join(home, 'AppData', 'Local'), 'cuff-code');
   return path.join(env.XDG_DATA_HOME || path.join(home, '.local', 'share'), 'cuff-code');
 }

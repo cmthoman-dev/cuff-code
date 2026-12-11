@@ -5,11 +5,6 @@
     "id": "OpenJS.NodeJS.LTS",
     "version": "26.14.0"
   },
-  "claude": {
-    "name": "Claude Code",
-    "id": "Anthropic.ClaudeCode",
-    "version": "2.1.334"
-  },
   "git": {
     "name": "Git",
     "id": "Git.Git",

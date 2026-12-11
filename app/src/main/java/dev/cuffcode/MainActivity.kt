@@ -148,7 +148,7 @@ sealed interface Screen {
     data object Licences : Screen
     /** Asks before archiving a chat (a long press on its row). */
     data class Archive(val project: String, val session: String, val title: String) : Screen
-    /** Chats archived from the watch; a tap brings one back. */
+    /** Chats archived from the watch or in the Claude app; a tap brings one back. */
     data object Archived : Screen
     /** The claude.ai accounts the bridge is signed in to, with their weekly usage. */
     data object Accounts : Screen
@@ -2406,7 +2406,7 @@ fun AccountScreen(api: Api, screen: Screen.Account) {
     }
 }
 
-/** Chats archived from the watch, newest first. A tap brings one back to its list. */
+/** Chats archived from the watch or in the Claude app, newest first. A tap brings one back to its list. */
 @Composable
 fun ArchivedScreen(api: Api) {
     val load = rememberLoad(api, Paths.ARCHIVED, Parse::sessions)

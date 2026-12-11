@@ -1,0 +1,22 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="18 18 72 72" width="72" height="72" role="img" aria-label="Cuff Code">
+  <!-- The apps' icon (app/src/main/res/drawable/ic_launcher_foreground.xml) as the watch shows it: round. -->
+  <clipPath id="round"><circle cx="54" cy="54" r="36"/></clipPath>
+  <g clip-path="url(#round)">
+  <path fill="#2A201C" d="M18,18h72v72h-72z"/>
+  <!-- The strap, running off both ends. -->
+  <path fill="#9A5540" d="M44,0L64,0L67,30L41,30z M41,78L67,78L64,108L44,108z" />
+  <!-- The crown. -->
+  <path fill="#9A5540" d="M82,49.5h2.5a2,2 0,0 1,2 2v5a2,2 0,0 1,-2 2h-2.5z" />
+  <!-- A gap around the case. -->
+  <path fill="#2A201C" d="M23,54a31,31 0,1 1,62 0a31,31 0,1 1,-62 0z" />
+  <!-- The case. -->
+  <path fill="#D97757" d="M25,54a29,29 0,1 1,58 0a29,29 0,1 1,-58 0z" />
+  <!-- The screen. -->
+  <path fill="#1F1410" d="M28.5,54a25.5,25.5 0,1 1,51.0 0a25.5,25.5 0,1 1,-51.0 0z" />
+  <!-- The speech bubble. -->
+  <path fill="#D97757" d="M46,39h16a10,10 0,0 1,10 10v4a10,10 0,0 1,-10 10h-7l-8.4,8.2c-0.8,0.8 -2.1,0.2 -2.1,-0.9v-7.4a10,10 0,0 1,-8.5,-9.9v-4a10,10 0,0 1,10 -10z" />
+  <!-- The four bars of the Reply button's voice mark. -->
+  <path fill="none" stroke="#1F1410" stroke-width="3.4" stroke-linecap="round"
+      d="M45.70,48.99L45.70,53.01 M51.23,44.45L51.23,57.55 M56.77,46.92L56.77,55.08 M62.30,49.81L62.30,52.19" />
+  </g>
+</svg>

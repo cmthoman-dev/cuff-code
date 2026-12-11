@@ -64,9 +64,9 @@ $state = Get-StateDir -Override $StateDir
 if ($StateDir) { $env:CUFF_STATE_DIR = $state }
 $sttDir = Join-Path $root 'bridge\stt'
 # The speech environment and the speaker model are in the speech home (bridge\stt in a clone, <install folder>\stt
-# in a release install); the code (server.py, models.json) is in this copy.
-$speechHome = Get-SpeechHome -Root $root
+# in a release install, or where config.json says); the code (server.py, models.json) is in this copy.
 $config = Read-ConfigFile -StateDir $state
+$speechHome = Get-SpeechHome -Root $root -Config $config
 $cfgGet = {
     param($k)
     if ($config.Valid -and ($config.Data.PSObject.Properties.Name -contains $k)) { return [string]$config.Data.$k }

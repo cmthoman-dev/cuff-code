@@ -896,3 +896,28 @@ test('an install that Windows would redirect into a packaged app\'s folder is no
   assert.strictEqual(redirectedTo(path.join(tmp(t), 'elsewhere'), env, { platform: 'win32', write }), '');
   assert.match(fs.readFileSync(path.join(__dirname, 'update.js'), 'utf8'), /redirectedTo\(root, env\)[\s\S]{0,600}ordinary PowerShell window/);
 });
+
+test('the install folder saved in config.json is found by a copy elsewhere; the environment wins; a checkout still updates with git', async (t) => {
+  const base = fs.mkdtempSync(path.join(os.tmpdir(), 'cw-chosen-'));
+  t.after(() => fs.rmSync(base, { recursive: true, force: true }));
+  const chosen = path.join(base, 'chosen'), other = path.join(base, 'other'), state = path.join(base, 'state'), copy = path.join(base, 'plugin', 'bridge');
+  const bin = path.join(chosen, 'versions', '2.1.0', 'bridge');
+  for (const d of [bin, state, copy]) fs.mkdirSync(d, { recursive: true });
+  for (const d of [bin, copy]) fs.writeFileSync(path.join(d, 'bridge.js'), '');
+  releases.writePointer(chosen, 'current', '2.1.0');
+  const env = { CUFF_STATE_DIR: state };
+  const save = (v) => fs.writeFileSync(path.join(state, 'config.json'), JSON.stringify(v));
+  assert.notStrictEqual(releases.installRoot(env), chosen);
+  save({ CUFF_INSTALL_DIR: chosen });
+  assert.strictEqual(releases.installRoot(env), chosen);
+  assert.strictEqual(releases.installedBridge(copy, { env }).bridge, path.join(bin, 'bridge.js'));
+  assert.strictEqual(releases.installRoot({ ...env, CUFF_INSTALL_DIR: other }), other);
+  const usual = releases.installRoot({ CUFF_STATE_DIR: path.join(base, 'none') });
+  for (const bad of ['relative', 7, '']) { save({ CUFF_INSTALL_DIR: bad }); assert.strictEqual(releases.installRoot(env), usual); }
+  // Saved, it must not turn a checkout's --update into an install (only the environment or --root does that).
+  save({ CUFF_INSTALL_DIR: chosen });
+  fs.mkdirSync(path.join(base, 'plugin', '.git'));
+  const said = [];
+  assert.strictEqual(await update.main([], { env, bridgeDir: copy, log: (m) => said.push(m) }), 0);
+  assert.match(said.join('\n'), /git pull/);
+});

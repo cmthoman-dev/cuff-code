@@ -148,7 +148,7 @@ if (-not $Here -and $env:CUFF_HERE -notmatch '^(1|true|yes)$') {
 # instead, when update.js installed one (the same rule as start.js and releases.js). -Here skips it.
 if (-not $Here -and $env:CUFF_HERE -notmatch '^(1|true|yes)$' -and $bridge -eq (Join-Path $PSScriptRoot 'bridge.js')) {
     try {
-        $installRoot = if ($env:CUFF_INSTALL_DIR) { $env:CUFF_INSTALL_DIR } else { Join-Path $(if ($env:LOCALAPPDATA) { $env:LOCALAPPDATA } else { Join-Path $HOME 'AppData\Local' }) 'cuff-code' }
+        $installRoot = if ($env:CUFF_INSTALL_DIR) { $env:CUFF_INSTALL_DIR } elseif ($config -and $config.CUFF_INSTALL_DIR) { [string]$config.CUFF_INSTALL_DIR } else { Join-Path $(if ($env:LOCALAPPDATA) { $env:LOCALAPPDATA } else { Join-Path $HOME 'AppData\Local' }) 'cuff-code' }
         $checkout = Split-Path $PSScriptRoot -Parent
         # A git checkout runs itself, unless it was switched over to releases (bridge.js --update --switch-to-releases).
         $switched = $false
