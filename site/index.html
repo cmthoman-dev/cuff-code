@@ -8,6 +8,8 @@
 <meta property="og:title" content="Cuff Code: Claude Code on your wrist">
 <meta property="og:description" content="Build conversationally, off the cuff, on the go.">
 <meta property="og:image" content="https://cmthoman-dev.github.io/cuff-code/demo/poster.jpg">
+<link rel="icon" href="icon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="icon.png">
 <meta name="theme-color" content="#140E0B">
 <style>
   :root {
@@ -27,7 +29,8 @@
   header.bar { position: sticky; top: 0; z-index: 10; background: rgba(20, 14, 11, 0.85); backdrop-filter: blur(10px); border-bottom: 1px solid #241b17; }
   header.bar .wrap { display: flex; align-items: center; gap: 28px; height: 60px; }
   .brand { display: flex; align-items: center; gap: 10px; font-weight: 700; color: var(--text); text-decoration: none; font-size: 18px; }
-  .brand i { width: 22px; height: 22px; border-radius: 50%; border: 3px solid var(--accent); border-right-color: #4a3c35; transform: rotate(-45deg); }
+  .brand img { width: 34px; height: 34px; display: block; }
+  .hero-icon { width: 88px; height: 88px; display: block; margin-bottom: 22px; }
   nav { display: flex; gap: 22px; margin-left: auto; font-size: 15px; }
   nav a { color: var(--dim); text-decoration: none; }
   nav a:hover { color: var(--text); }
@@ -136,7 +139,7 @@
 
 <header class="bar">
   <div class="wrap">
-    <a class="brand" href="#top"><i></i>Cuff Code</a>
+    <a class="brand" href="#top"><img src="icon.svg" alt="">Cuff Code</a>
     <nav>
       <a href="#demo">Demo</a>
       <a href="#features">Features</a>
@@ -152,6 +155,7 @@
   <div class="hero">
     <div class="wrap">
       <div>
+        <img class="hero-icon" src="icon.svg" alt="">
         <div class="kicker">Open source · Wear OS</div>
         <h1>Claude Code,<br><em>on your wrist.</em></h1>
         <p class="lede">Step away from your desk and keep building. Talk a change through with Claude, answer its questions with a
