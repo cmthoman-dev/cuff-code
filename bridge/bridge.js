@@ -33,7 +33,7 @@ const { createSetupGuard } = require('./setup-guard.js');
 const { withTelemetryOff } = require('./speech-env.js');
 const ttsUser = require('./tts-user.js');
 const { opusPieces, pieceFrames } = require('./opus-pieces.js');
-const { usageOfLine } = require('./rate-limit.js');
+const { usageOfLine, usageWith } = require('./rate-limit.js');
 const { SHELL_PS } = require('./shell-ps.js');
 const appVersions = require('./app-versions.js');
 const ttsModels = require('./tts-models.js');
@@ -402,14 +402,22 @@ function repoFolders() {
 
 function projectCwd(projectId) {
   if (projectId === QUICK_ID) return QUICK_DIR;
+  const same = (cwd) => encodeCwd(cwd).toLowerCase() === projectId.toLowerCase();
+  let there = '';
   let first = '';
   for (const s of sessionFiles(projectId)) {
     const cwd = sessionMeta(s.file, s.stat).cwd;
-    if (cwd && !isWorktree(cwd)) return cwd;
-    if (cwd && !first) first = cwd;
+    if (!cwd) continue;
+    // A session can have begun elsewhere (the app's scratch folder, often deleted since) and moved
+    // here: only a folder this project is named after is surely its own.
+    if (same(cwd)) return cwd;
+    if (!there && !isWorktree(cwd) && fs.existsSync(cwd)) there = cwd;
+    if (!first || (isWorktree(first) && !isWorktree(cwd))) first = cwd;
   }
-  // A repo folder whose own sessions moved into worktrees (or that has none yet).
-  return repoFolders().get(projectId) || first;
+  // A repo folder whose own sessions moved into worktrees (or that has none yet), or the folder the
+  // app has for a session of it; else (a long folder name is shortened) one a session began in.
+  const rec = desktopRecords().find((r) => r.project === projectId);
+  return repoFolders().get(projectId) || (rec && rec.cwd) || there || first;
 }
 
 // Folders you can start a Claude Code session in: every folder with sessions of its own, plus the
@@ -1708,6 +1716,143 @@ function pausedNote(org) {
   const there = accountOf(now);
   return 'Paused: the Claude app is on ' + (there ? there.name : 'another account');
 }
+
+// --- The app's chats on an account it isn't signed in to ---
+// The Claude app runs the chats of one account at a time, so after a switch nothing in it answers the
+// other account's. The bridge then runs such a chat itself, as it does its own: its transcript is on
+// this computer, and its account's login folder stays signed in. Once the app is on that account
+// again the bridge ends its own (idle) process and the app has the chat back, so that two don't write
+// to one conversation. Not a Claude Project's threads: their project tools are the app's.
+const LENT_FILE = path.join(STATE_DIR, 'lent.json');
+// session id -> { at, closed, closedAt }: the app's chats the bridge has taken over. [closed]: the
+// Remote Control id found closed at [closedAt] (the app has not opened the chat since).
+let lent = {};
+try { lent = JSON.parse(fs.readFileSync(LENT_FILE, 'utf8')) || {}; } catch {}
+const lentSave = () => { try { fs.writeFileSync(LENT_FILE, JSON.stringify(lent)); } catch {} };
+const lentSending = new Set(); // with a message on its way: not given back meanwhile
+const appChat = (id) => sessionIndex().chats.get(id) || null;
+function appAway(r) {
+  const now = appOrg();
+  return !!(r.org && now && r.org !== now);
+}
+// Whether the bridge, not the app, runs this chat of the app's (or will, from its next message).
+function bridgeRuns(id) {
+  const r = id ? appChat(id) : null;
+  if (!r) return false;
+  return appAway(r) ? !!accountOf(r.org) : !!lent[id];
+}
+// The model and effort the bridge runs a chat with: set on the watch, else as the app has them.
+function chatOptions(id) {
+  const own = modelPrefs[id] || {};
+  const r = bridgeRuns(id) ? appChat(id) : null;
+  return { model: own.model || (r && r.model) || MODEL, effort: own.effort || (r && EFFORTS.includes(r.effort) ? r.effort : '') };
+}
+// The app is on the chat's account, but has not opened it since its Remote Control was found closed.
+const lentStays = (id, r) => appOrg() !== r.org || (lent[id].closed === r.cloud && (r.focused || 0) <= lent[id].closedAt);
+// Where a message to a chat goes: the Remote Control id of the app's session, or '' for the bridge.
+async function sendRoute(id) {
+  const r = id ? appChat(id) : null;
+  if (!r) return !id || rcSaved[id] ? '' : threadCloudId(id);
+  if (rcSaved[id] && !lent[id]) return '';
+  if (appAway(r)) {
+    if (!accounts.length) await accountsRefresh();
+    if (!accountOf(r.org)) throw httpError(409, "The bridge isn't signed in to this chat's account. Add it on the setup page, or switch the Claude app to it");
+    if (!lent[id]) { lent[id] = { at: Date.now() }; lentSave(); }
+    return '';
+  }
+  if (!lent[id]) return r.cloud;
+  return !lentStays(id, r) && await lentBack(id) ? r.cloud : '';
+}
+// Lets the app have its chat back: false while Claude is at work on it here.
+async function lentBack(id) {
+  const run = runs.get(id);
+  if (run && (run.turn || run.bg || run.adopted)) return false;
+  if (rcSaved[id]) {
+    await rcRefresh();
+    const a = rcLive.get(id);
+    if ((a && a.status === 'busy') || (rcRuns.get(id) || {}).turn) return false;
+    await rcStopSession(id);
+  }
+  if (run) liveEnd(run, true);
+  delete lent[id];
+  lentSave();
+  delete rcSaved[id];
+  rcSaveFile();
+  const own = modelPrefs[id];
+  if (own) {
+    // The app's own choice holds again.
+    delete own.model;
+    delete own.effort;
+    if (!Object.keys(own).length) delete modelPrefs[id];
+    try { fs.writeFileSync(MODEL_FILE, JSON.stringify(modelPrefs)); } catch {}
+  }
+  console.log(`[${new Date().toISOString()}] ${id} given back to the Claude app`);
+  return true;
+}
+let lentLooking = false;
+setInterval(async () => {
+  if (lentLooking) return;
+  lentLooking = true;
+  try {
+    for (const id of Object.keys(lent)) {
+      const r = appChat(id);
+      if (r && !lentSending.has(id) && !lentStays(id, r)) await lentBack(id);
+    }
+  } catch (e) { console.log('Giving a chat back: ' + e.message); } finally { lentLooking = false; }
+}, Number(process.env.CUFF_LENT_MS) || 15_000).unref();
+// A chat open on this computer (the app, a terminal) with Remote Control on: its Remote Control id and
+// when it was opened, as Claude Code notes them for each running session.
+function openRemote(id) {
+  for (const base of [BASE_CONFIG, ...accountDirs()]) {
+    let names = [];
+    try { names = fs.readdirSync(path.join(base, 'sessions')); } catch {}
+    for (const name of names) {
+      try {
+        const j = JSON.parse(fs.readFileSync(path.join(base, 'sessions', name), 'utf8'));
+        if (j.sessionId !== id || j.kind !== 'interactive' || !CLOUD_ID_RE.test(j.bridgeSessionId || '')) continue;
+        process.kill(j.pid, 0); // throws: it has ended
+        return { cloud: j.bridgeSessionId, at: j.startedAt || 0 };
+      } catch {}
+    }
+  }
+  return null;
+}
+const remoteShut = new Map(); // session id -> when its open copy's Remote Control was found closed
+// Sends to the open copy, which then goes on with the chat alone. False: there is none to send to.
+async function sendOpen(id, text) {
+  const own = runs.get(id);
+  if ((own && own.turn) || (rcRuns.get(id) || {}).turn) return false; // the bridge's own copy is at work
+  const open = openRemote(id);
+  if (!open || open.at <= (remoteShut.get(id) || 0)) return false;
+  try { await cloudSend({ session: open.cloud }, text); } catch (e) {
+    if (!/archived|cannot accept|not found|40[134]/i.test(e.message)) throw e; // it may have arrived
+    remoteShut.set(id, Date.now());
+    return false;
+  }
+  if (lent[id]) await lentBack(id);
+  else if (rcSaved[id]) await rcStopSession(id);
+  return true;
+}
+// A message to a chat, wherever it runs. Resolves with its session id.
+async function sendChat(project, session, text, account) {
+  if (session) lentSending.add(session);
+  try {
+    if (session && await sendOpen(session, text)) return session;
+    const cloud = await sendRoute(session);
+    if (!cloud) return await send(project, session, text, account);
+    try { await cloudSend({ session: cloud }, text); } catch (e) {
+      // Nothing in the app has it open any more (it was signed out of the account and back in): the
+      // bridge runs it, until it is opened there.
+      const r = appChat(session);
+      if (!/archived|cannot accept/i.test(e.message) || !r || !accountOf(r.org)) throw e;
+      lent[session] = { at: Date.now(), closed: r.cloud, closedAt: Date.now() };
+      lentSave();
+      return await send(project, session, text, account);
+    }
+    return session;
+  } finally { lentSending.delete(session); }
+}
+
 const accountList = () => accounts.map((a) => {
   const u = usageNow(a);
   return { id: a.org, name: a.name, email: a.email, usage: u, app: a.org === appOrg() };
@@ -1721,6 +1866,7 @@ function desktopRecord(j) {
     id: j.cliSessionId,
     localId: j.sessionId,
     project: encodeCwd(j.cwd),
+    cwd: j.cwd,
     title: String(j.title || '').replace(/\s+/g, ' ').trim().slice(0, 80),
     updated: j.lastActivityAt || j.createdAt || 0,
     created: j.createdAt || 0,
@@ -1957,7 +2103,16 @@ function buildSessionIndex() {
     p.threads.push(r);
   }
   for (const list of [top, ...children.values(), ...[...projects.values()].map((p) => p.threads)]) list.sort((a, b) => b.updated - a.updated);
-  return { all: recs, top, children, projects };
+  // The app's chats by id, a project's threads aside; of one both accounts have, the app's current account's.
+  const chats = new Map();
+  const threads = new Set([...projects.values()].flatMap((p) => p.threads));
+  const now = appOrg();
+  for (const r of recs) {
+    if (!r.cloud || threads.has(r)) continue;
+    const had = chats.get(r.id);
+    if (!had || (had.org !== now && (r.org === now || r.updated > had.updated))) chats.set(r.id, r);
+  }
+  return { all: recs, top, children, projects, chats };
 }
 
 // Working: we are running it, its transcript just changed, or the transcript is mid-turn.
@@ -2118,13 +2273,13 @@ function sessionItem(r, idx, thread) {
     asking: !!asking(r.file, r.mtime),
     // Blocked on a permission prompt (its turn is still open, so it is busy too).
     permission: permissionWaits(r.id),
-    cloud: r.cloud || '',
+    cloud: bridgeRuns(r.id) ? '' : r.cloud || '',
     // The name the thread gave itself, which the coordinator's chat uses for it.
     alt: thread ? oneLine(threadScan(r).renamed || '').slice(0, 80) : '',
     // Resolved: it marked itself so, or its last turn's status says it finished.
     resolved: thread ? threadScan(r).resolved || r.statusCategory === 'completed' : false,
     status: thread ? r.status : '',
-    paused: pausedNote(r.org),
+    paused: bridgeRuns(r.id) ? '' : pausedNote(r.org),
   };
 }
 
@@ -3182,17 +3337,30 @@ function usageSave(acct, u) {
 // model call, so it costs nothing. Works while that login's access token is valid (the CLI
 // renews it on its model requests); false when it can't be used, e.g. a Mac keeps it in the keychain.
 async function usageFromAccount(acct) {
+  const st = usageState(acct);
+  // Why it can't be read, in the log once (until that changes): the figures then come from elsewhere, without Fable's.
+  const no = (why) => {
+    if (st.why !== why) console.log(`[${new Date().toISOString()}] usage of ${acct.base ? "this computer's login" : 'the login ' + path.basename(acct.dir)} not read: ${why}`);
+    st.why = why;
+    return false;
+  };
+  if (Date.now() < (st.waitUntil || 0)) return false; // asked to wait
   const login = accountLogin(acct);
-  if (!login || !login.accessToken || (login.expiresAt || 0) < Date.now() + 60_000) return false;
+  if (!login || !login.accessToken) return no('no login token');
+  if ((login.expiresAt || 0) < Date.now() + 60_000) return no(USAGE_EXPIRED);
   try {
     const r = await fetch('https://api.anthropic.com/api/oauth/usage', {
       headers: { Authorization: 'Bearer ' + login.accessToken, 'anthropic-beta': 'oauth-2025-04-20' },
       signal: AbortSignal.timeout(10_000),
     });
-    if (!r.ok) return false;
+    if (r.status === 429) {
+      const after = Number(r.headers.get('retry-after')) * 1000 || 0;
+      st.waitUntil = Date.now() + Math.min(60 * 60_000, Math.max(15 * 60_000, after));
+    }
+    if (!r.ok) return no('HTTP ' + r.status);
     const j = await r.json();
     const week = j.seven_day;
-    if (!week || typeof week.utilization !== 'number') return false;
+    if (!week || typeof week.utilization !== 'number') return no('no weekly figure in the answer');
     // The five-hour window: only on plans that have one (null otherwise).
     const five = j.five_hour && typeof j.five_hour.utilization === 'number' ? j.five_hour : null;
     // The weekly limit of the Fable models alone, where the plan reports one: an entry of `limits`
@@ -3204,11 +3372,14 @@ async function usageFromAccount(acct) {
       fiveHour: five ? Math.max(0, Math.min(100, Math.round(five.utilization))) : -1, fiveResets: five ? Date.parse(five.resets_at || '') || 0 : 0,
       fable: fable ? Math.max(0, Math.min(100, Math.round(fable.percent))) : -1, fableResets: fable ? Date.parse(fable.resets_at || '') || 0 : 0,
     });
+    if (st.why) console.log(`[${new Date().toISOString()}] usage read again`);
+    st.why = '';
     return true;
-  } catch {
-    return false;
+  } catch (e) {
+    return no('no answer (' + (e.name || 'error') + ')');
   }
 }
+const USAGE_EXPIRED = 'its login has run out';
 
 async function usageRefresh(acct = defaultAccount()) {
   const st = usageState(acct);
@@ -3224,8 +3395,10 @@ async function usageRefresh(acct = defaultAccount()) {
     for (const line of out.split('\n')) {
       if (line.includes('"modelUsage"')) { try { learnWindows(JSON.parse(line).modelUsage); } catch {} }
       const u = usageOfLine(line);
-      if (u) usageSave(acct, u);
+      if (u) usageSave(acct, usageWith(st.usage, u));
     }
+    // That turn renewed the login: the full figures can be read again.
+    if (st.why === USAGE_EXPIRED) await usageFromAccount(acct);
   } finally {
     st.busy = false;
     st.tried = Date.now();
@@ -3515,9 +3688,10 @@ function modelInfo(project, session) {
   const idx = sessionIndex();
   const rec = idx.all.find((r) => r.id === session);
   const own = modelPrefs[session] || {};
-  const live = !!(rec && rec.cloud);
-  const model = live ? rec.model : own.model || transcriptModel(transcriptFile(project, session)) || (rec && rec.model) || MODEL;
-  const effort = live ? rec.effort : own.effort || '';
+  const live = !!(rec && rec.cloud) && !bridgeRuns(session);
+  const took = bridgeRuns(session) ? chatOptions(session) : null; // the app's chat, run by the bridge
+  const model = live ? rec.model : (took && took.model) || own.model || transcriptModel(transcriptFile(project, session)) || (rec && rec.model) || MODEL;
+  const effort = live ? rec.effort : (took && took.effort) || own.effort || '';
   const asked = modelRequests.get(session);
   let waiting = live && asked && !asked.problem && Date.now() - asked.at < 10 * 60_000 && (asked.model !== rec.model || asked.effort !== rec.effort);
   if (waiting) {
@@ -3584,7 +3758,8 @@ function sessionDetails(project, session) {
     for (const e of readLines(file, st.size, false)) { const t = Date.parse(e.timestamp || ''); if (t) { started = t; break; } }
   }
   const acct = sessionAccount(project, session);
-  const runs = rec && rec.cloud ? 'The Claude app' : project === QUICK_ID ? 'The bridge (quick chat)' : modelPrefs[session] ? 'The bridge' : 'A terminal, or the bridge';
+  const taken = bridgeRuns(session);
+  const runs = rec && rec.cloud && !taken ? 'The Claude app' : project === QUICK_ID ? 'The bridge (quick chat)' : taken || modelPrefs[session] ? 'The bridge' : 'A terminal, or the bridge';
   return {
     title: (rec && rec.title) || meta.title || 'Untitled',
     folder: project === QUICK_ID ? '' : meta.cwd || projectCwd(project) || '',
@@ -3620,7 +3795,7 @@ async function setModel(project, session, model, effort) {
   const rec = idx.all.find((r) => r.id === session);
   if (model && !modelChoices(idx.all).some((m) => m.id === model)) throw httpError(400, 'Unknown model');
   if (effort && !EFFORTS.includes(effort)) throw httpError(400, 'Unknown effort');
-  if (!(rec && rec.cloud)) {
+  if (!(rec && rec.cloud) || bridgeRuns(session)) {
     modelPrefs[session] = { ...(modelPrefs[session] || {}), model: model || (modelPrefs[session] || {}).model || '', effort: effort || (modelPrefs[session] || {}).effort || '' };
     try { fs.writeFileSync(MODEL_FILE, JSON.stringify(modelPrefs)); } catch {}
     // A chat held by a background session: started over with the new flags now if it is idle, else with its next message.
@@ -3690,8 +3865,8 @@ function sendHeadless(projectId, sessionId, text, accountOrg) {
     if (accountOf(accountOrg)) modelPrefs[id].account = accountOrg;
     try { fs.writeFileSync(MODEL_FILE, JSON.stringify(modelPrefs)); } catch {}
   }
-  const own = modelPrefs[id] || {};
-  const model = own.model || MODEL;
+  const own = { ...(modelPrefs[id] || {}), effort: chatOptions(id).effort };
+  const model = chatOptions(id).model;
   const acct = sessionAccount(projectId, id);
   const sig = model + '|' + (own.effort || '') + '|' + acct.org;
   const transcript = sessionFile(projectId, id);
@@ -3809,8 +3984,7 @@ function runLine(run, text) {
   const u = usageOfLine(text);
   if (u) {
     const acct = sessionAccount(run.project, run.id);
-    const had = usageState(acct).usage || {};
-    usageSave(acct, { ...u, fable: typeof had.fable === 'number' ? had.fable : -1, fableResets: had.fableResets || 0 });
+    usageSave(acct, usageWith(usageState(acct).usage, u));
     return;
   }
   if (text.includes('"subtype":"session_state_changed"')) {
@@ -3946,7 +4120,7 @@ async function stopTurn(project, session) {
     // (its stop_session tool), as for a model change.
     const idx = sessionIndex();
     const rec = idx.all.find((r) => r.id === session);
-    if (!(rec && rec.cloud)) {
+    if (!(rec && rec.cloud) || bridgeRuns(session)) {
       // Nothing runs it, yet its transcript reads mid-turn: what ran it was cut off. Clear that.
       if (project && sessionInTurn(project, session)) {
         if (activeElsewhere(project, session)) throw httpError(409, 'This thread is busy in another app');
@@ -4085,7 +4259,7 @@ let rcSaved = {}; // session id -> { short, project, cwd, sig, title, at }: the 
 try { rcSaved = JSON.parse(fs.readFileSync(RC_FILE, 'utf8')) || {}; } catch {}
 const rcLive = new Map(); // session id -> its entry of `claude agents --json`: a background session that is up
 const rcStale = new Map(); // session id -> a stopped one the service still lists
-const rcOpen = new Set(); // session ids an interactive session (a terminal, the app) has open
+const rcOpen = new Map(); // session id -> the interactive sessions (a terminal, the app) that have it open
 const rcRuns = new Map(); // session id -> { turn, sawBusy, sentAt, stopped, … }: working or not
 const rcSigWaiting = new Set(); // sessions with a change of model or effort still to make
 let rcAt = 0;
@@ -4101,7 +4275,7 @@ function rcWanted(projectId, sessionId, accountOrg) {
   if (!RC_ON || projectId === QUICK_ID) return false;
   const own = modelPrefs[sessionId] || {};
   if (own.rc === false || own.plain) return false;
-  if (sessionId && !modelPrefs[sessionId] && !rcSaved[sessionId]) return false; // not one of the bridge's
+  if (sessionId && !modelPrefs[sessionId] && !rcSaved[sessionId] && !lent[sessionId]) return false; // not one of the bridge's
   return !!rcDirWanted(projectId, sessionId, accountOrg);
 }
 // The login folder a chat's background session should run in (null: none can).
@@ -4152,7 +4326,7 @@ function rcRefresh(only) {
     rcLive.clear(); rcStale.clear(); rcOpen.clear();
     for (const a of lists.flat()) {
       if (!a || !a.sessionId) continue;
-      if (a.kind === 'interactive') rcOpen.add(a.sessionId);
+      if (a.kind === 'interactive') rcOpen.set(a.sessionId, [...(rcOpen.get(a.sessionId) || []), a]);
       else if (a.status && a.pid) rcLive.set(a.sessionId, a);
       else if (!rcLive.has(a.sessionId)) rcStale.set(a.sessionId, a);
     }
@@ -4444,6 +4618,17 @@ async function rcStopSession(id) {
   await rcRefresh();
 }
 
+// Refuses a chat that is open elsewhere. Not one the bridge runs for the app (see [lent]) that only sits
+// idle there: the app starts its copy again by itself when the chat's Remote Control comes back.
+function rcCheckOpen(id) {
+  const inApp = (a) => {
+    try { return JSON.parse(fs.readFileSync(path.join(BASE_CONFIG, 'sessions', Number(a.pid) + '.json'), 'utf8')).entrypoint === 'claude-desktop'; } catch { return false; }
+  };
+  const open = rcOpen.get(id);
+  if (!lent[id] || !open.every(inApp)) throw httpError(409, 'This thread is open in a terminal or an app');
+  if (open.some((a) => a.status !== 'idle')) throw httpError(409, 'This thread is busy in the Claude app');
+}
+
 // Sends a message to a chat through its background session, starting or restarting it as needed.
 // Resolves with the chat's session id (new for a new chat).
 async function sendRc(projectId, sessionId, text, accountOrg, command = false) {
@@ -4462,10 +4647,10 @@ async function sendRc(projectId, sessionId, text, accountOrg, command = false) {
       await rcRefresh(); // it no longer lists the process that was just ended
     }
     // Open by someone else: a terminal or the Claude app (the bridge's own headless process was dealt with above).
-    if (rcOpen.has(id)) throw httpError(409, 'This thread is open in a terminal or an app');
+    if (rcOpen.has(id)) rcCheckOpen(id);
     if (!rcLive.has(id) && activeElsewhere(projectId, id)) throw httpError(409, 'This thread is busy in another app');
   }
-  const own = isNew ? { ...NEW_CODE } : modelPrefs[id] || {};
+  const own = isNew ? NEW_CODE : chatOptions(id);
   const model = own.model || MODEL;
   const effort = own.effort || '';
   const sig = model + '|' + effort;
@@ -4556,7 +4741,7 @@ async function rcRelease(id) {
 // A model or effort change for a chat with an idle session: start it over now, so the apps show it.
 // One at work (its turn, or a helper agent it started, which a restart would cut off) is started over
 // once the service says it is idle (rcSync), or by its next message after that.
-const rcWantedSig = (session) => { const own = modelPrefs[session] || {}; return (own.model || MODEL) + '|' + (own.effort || ''); };
+const rcWantedSig = (session) => { const own = chatOptions(session); return own.model + '|' + own.effort; };
 // Whether a change of model or effort waits for the chat's session to be idle.
 function rcSigPending(session) {
   const saved = rcSaved[session];
@@ -4566,7 +4751,7 @@ function rcSigPending(session) {
   return a.status === 'busy' || !!(run && run.turn) || rcSigWaiting.has(session);
 }
 async function rcApply(project, session) {
-  const own = modelPrefs[session] || {};
+  const own = chatOptions(session);
   const saved = rcSaved[session];
   const a = rcLive.get(session);
   const run = rcRuns.get(session);
@@ -4577,7 +4762,7 @@ async function rcApply(project, session) {
   console.log(`[${new Date().toISOString()}] ${session} model or effort changed: starting its background session over`);
   await rcStopSession(session);
   const dir = a.dir || rcDirOf(session);
-  const b = await rcStart({ cwd: saved.cwd, project: saved.project, id: session, title: saved.title, model: own.model || MODEL, effort: own.effort || '', dir });
+  const b = await rcStart({ cwd: saved.cwd, project: saved.project, id: session, title: saved.title, model: own.model, effort: own.effort, dir });
   rcSaved[session] = { ...saved, short: b.id, sig, at: Date.now(), dir };
   rcSaveFile();
 }
@@ -4684,6 +4869,10 @@ async function route(req) {
     const text = String(body.text || '').trim();
     if (!text) throw httpError(400, 'Empty message');
     const at = Date.now();
+    // A watch that has the Remote Control id of a chat of the app's sends to that: the same chat.
+    const tail = (id) => String(id || '').replace(/^[a-z]+_/, '');
+    const chat = !body.project && body.session ? [...sessionIndex().chats.values()].find((r) => tail(r.cloud) === tail(body.session)) : null;
+    if (chat) { await sendChat(chat.project, chat.id, text, ''); return { ok: true, session: body.session, at }; }
     return { ...(await cloudSend({ project: body.project, session: body.session }, text)), at };
   }
   if (key === 'GET /api/projects') return { projects: listProjects() };
@@ -4718,7 +4907,7 @@ async function route(req) {
     }
     const reply = {
       messages: listMessages(project, session, n), busy: running.has(session) || activeElsewhere(project, session) || sessionInTurn(project, session),
-      error: errors.get(session) || '', cloud: threadCloudId(session), context: contextOf(transcriptFile(project, session)),
+      error: errors.get(session) || '', cloud: bridgeRuns(session) ? '' : threadCloudId(session), context: contextOf(transcriptFile(project, session)),
       // What it is waiting on you to answer, if anything (busy stays true so the watch keeps looking).
       ask: sessionAsk(project, session),
       model: modelLine(project, session),
@@ -4919,7 +5108,7 @@ async function route(req) {
     const session = body.session;
     // A session the Claude app runs takes a /compact sent through Remote Control as a message from
     // another session, not as the command (tried: it answers it in words): only the app can.
-    if (!rcSaved[session] && threadCloudId(session)) throw httpError(400, 'The Claude app runs this chat: compact it there');
+    if (await sendRoute(session)) throw httpError(400, 'The Claude app runs this chat: compact it there');
     if (running.has(session) || sessionInTurn(project, session) || (rcRuns.get(session) || {}).turn) throw httpError(409, 'Claude is working: compact once it has finished');
     if (!rcWanted(project, session)) throw httpError(400, "This chat can't be compacted from the watch");
     console.log(`[${new Date().toISOString()}] ${session} compact asked`);
@@ -4933,11 +5122,10 @@ async function route(req) {
     if (!text) throw httpError(400, 'Empty message');
     // A session the desktop app holds takes the message there: a second copy started here would
     // answer on its own, without the app's tools or anyone to approve its commands.
-    const live = body.session && !rcSaved[body.session] ? threadCloudId(body.session) : '';
+    // (Unless the app is on another account than the session's: see sendRoute.)
     // [at]: this clock when the message came in, for telling the reply from what was there before.
     const at = Date.now();
-    if (live) { await cloudSend({ session: live }, text); return { session: body.session, at }; }
-    return { session: await send(body.project, body.session || '', text, String(body.account || '')), at };
+    return { session: await sendChat(body.project, body.session || '', text, String(body.account || '')), at };
   }
   throw httpError(404, 'Not found');
 }
