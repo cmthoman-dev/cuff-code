@@ -44,6 +44,7 @@ for (const k of Object.keys(process.env)) {
 
 let config = {};
 try { config = JSON.parse(fs.readFileSync(path.join(STATE_DIR, 'config.json'), 'utf8').replace(/^﻿/, '')); } catch {}
+require('./claude-paths.js').applyConfigDir(process.env, config);
 const CLAUDE_BIN = process.env.CUFF_CLAUDE_BIN || config.CUFF_CLAUDE_BIN || 'claude';
 
 function log(msg) {

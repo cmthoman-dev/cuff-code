@@ -11,6 +11,8 @@ $script:Links = @{
     Git    = 'https://git-scm.com/downloads'
     Python = 'https://www.python.org/downloads/'
     Wsl    = 'https://learn.microsoft.com/windows/wsl/install'
+    Dictation = 'https://github.com/cmthoman-dev/cuff-code/blob/main/docs/SETUP.md#6-optional-dictation-on-your-computer'
+    Tontaube  = 'https://github.com/craitech/tontaube'
 }
 
 # ---- asking before each step ------------------------------------------------------------------------
@@ -78,14 +80,13 @@ function Read-YesNo {
     $hint = if ($Default) { '[Y/n]' } else { '[y/N]' }
     if (-not $Plain) { Write-Host '' }
     Write-Wrapped -Text $Question -Indent 2
-    for ($try = 0; $try -lt 3; $try++) {
+    while ($true) {
         try { $answer = Read-Host ('  ' + $hint) } catch { return $Default }
         if ($null -eq $answer -or $answer.Trim() -eq '') { return $Default }
         if ($answer -match '^\s*(y|yes)\s*$') { return $true }
         if ($answer -match '^\s*(n|no)\s*$') { return $false }
         Write-Host '  Please answer y or n.'
     }
-    return $Default
 }
 
 # A numbered choice. Returns the number chosen (1-based). Enter takes [Default]. A window that cannot be asked takes
@@ -95,14 +96,13 @@ function Read-Choice {
     Write-Host ''
     Write-Wrapped -Text $Question -Indent 2
     for ($i = 0; $i -lt $Options.Count; $i++) { Write-Wrapped -Text ('' + ($i + 1) + '. ' + $Options[$i]) -Indent 4 }
-    for ($try = 0; $try -lt 3; $try++) {
+    while ($true) {
         try { $answer = Read-Host ('  Choice [' + $Default + ']') } catch { if ($Unasked -gt 0) { return $Unasked }; return $Default }
         if ($null -eq $answer -or $answer.Trim() -eq '') { return $Default }
         $n = 0
         if ([int]::TryParse($answer.Trim(), [ref]$n) -and $n -ge 1 -and $n -le $Options.Count) { return $n }
         Write-Host ('  Please answer with a number from 1 to ' + $Options.Count + '.')
     }
-    return $Default
 }
 
 # ---- what is missing, and installing it (only when asked, only the pinned versions) ---------------------------
@@ -135,8 +135,19 @@ function Get-WingetCommand {
 # The arguments that install exactly [Pin]: that package id and no near match, that version and no newer one, from
 # the winget catalogue and no other source. winget refuses a download whose hash is not the catalogue's.
 function Get-WingetArguments {
-    param([Parameter(Mandatory)]$Pin)
-    return @('install', '--id', $Pin.Id, '--exact', '--version', $Pin.Version, '--source', 'winget', '--silent', '--disable-interactivity', '--accept-source-agreements', '--accept-package-agreements')
+    param([Parameter(Mandatory)]$Pin, [string]$Location = '')
+    $a = @('install', '--id', $Pin.Id, '--exact', '--version', $Pin.Version, '--source', 'winget', '--silent', '--disable-interactivity', '--accept-source-agreements', '--accept-package-agreements')
+    if ($Location) { $a += @('--location', $Location) }
+    return $a
+}
+
+# Where [Key] goes under the folder chosen for prerequisites, or '' for its publisher's own place. Claude Code is not in
+# it: it installs and updates itself in your profile, wherever it is told to go.
+function Get-ToolLocation {
+    param([Parameter(Mandatory)][string]$Key, [string]$ToolsDir = '')
+    $names = @{ node = 'nodejs'; git = 'git'; python = 'python312' }
+    if (-not $ToolsDir -or -not $names.ContainsKey($Key)) { return '' }
+    return (Join-Path $ToolsDir $names[$Key])
 }
 
 # PATH as a new window would have it: what an installer just added is in the registry, not in this process.
@@ -282,6 +293,234 @@ function Add-MissingSettings {
     Move-Item -LiteralPath $tmp -Destination $Config.File -Force
 }
 
+# ---- Claude Code and the Claude desktop app: found, never installed ---------------------------------------------
+
+# Whether [Path] is Claude Code: { Ok; Path; Version; Reason }. A claude.exe, the folder it is in, or npm's launcher (the
+# program behind it is taken: the bridge starts programs, not scripts). It is run once, with --version.
+function Test-ClaudeProgram {
+    param([string]$Path = '')
+    $no = { param($why) [pscustomobject]@{ Ok = $false; Path = ''; Version = ''; Reason = $why } }
+    $text = ([string]$Path).Trim().Trim('"').Trim()
+    if ($text -notmatch '^[A-Za-z]:[\\/]') { return (& $no 'Enter the full path of claude.exe, or of the folder it is in') }
+    try { $full = [IO.Path]::GetFullPath($text) } catch { return (& $no 'That path is not valid') }
+    if ($full -match '\\WindowsApps\\') { return (& $no 'That is the Claude desktop app, not Claude Code') }
+    if ([IO.Directory]::Exists($full)) {
+        $full = @('claude.exe', 'bin\claude.exe', 'node_modules\@anthropic-ai\claude-code\bin\claude.exe' | ForEach-Object { Join-Path $full $_ } | Where-Object { [IO.File]::Exists($_) }) | Select-Object -First 1
+        if (-not $full) { return (& $no 'There is no claude.exe in that folder') }
+    } elseif ($full -match '\.(cmd|ps1)$') {
+        $full = Join-Path (Split-Path $full -Parent) 'node_modules\@anthropic-ai\claude-code\bin\claude.exe'
+    }
+    if (-not [IO.File]::Exists($full)) { return (& $no 'There is no claude.exe there') }
+    if ($full -notmatch '\.exe$') { return (& $no 'That is not claude.exe') }
+    $said = ''
+    try { $said = ((Invoke-Program -FilePath $full -Arguments @('--version')) -join ' ').Trim() } catch { }
+    if ($LASTEXITCODE -ne 0 -or $said -notmatch 'Claude Code') { return (& $no 'That program is not Claude Code') }
+    return [pscustomobject]@{ Ok = $true; Path = $full; Version = ($said -replace '\s*\(Claude Code\)', ''); Reason = '' }
+}
+
+# The places Claude Code's own installers put it, for a window whose PATH does not have it.
+function Get-ClaudeProgramCandidates {
+    $list = @()
+    foreach ($c in @(Get-Command claude -All -CommandType Application -ErrorAction SilentlyContinue)) { $list += $c.Source }
+    $list += (Join-Path $HOME '.local\bin\claude.exe'), (Join-Path $HOME '.claude\local\claude.exe'), (Join-Path $HOME '.bun\bin\claude.exe')
+    if ($env:LOCALAPPDATA) { $list += (Join-Path $env:LOCALAPPDATA 'Microsoft\WinGet\Links\claude.exe'), (Join-Path $env:LOCALAPPDATA 'Programs\claude\claude.exe') }
+    if ($env:APPDATA) { $list += (Join-Path $env:APPDATA 'npm\claude.cmd') }
+    return $list
+}
+
+# Claude Code on this computer: { Ok; Path; Version; Reason }. What was set by hand (the environment, config.json) comes first.
+function Find-ClaudeProgram {
+    param($Config = $null)
+    $list = @()
+    if ($env:CUFF_CLAUDE_BIN) { $list += $env:CUFF_CLAUDE_BIN }
+    $list += Get-ConfigFolder -Config $Config -Name 'CUFF_CLAUDE_BIN'
+    $list += Get-ClaudeProgramCandidates
+    $seen = @{}
+    foreach ($c in $list) {
+        if (-not $c -or $seen.ContainsKey($c.ToLowerInvariant())) { continue }
+        $seen[$c.ToLowerInvariant()] = $true
+        $r = Test-ClaudeProgram -Path $c
+        if ($r.Ok) { return $r }
+    }
+    return [pscustomobject]@{ Ok = $false; Path = ''; Version = ''; Reason = 'not found' }
+}
+
+# Whether [Path] is a folder of Claude's: { Ok; Path; Reason }. [Kind] 'config': Claude Code's own (login, settings,
+# chats); 'desktop': the Claude desktop app's data.
+function Test-ClaudeFolder {
+    param([string]$Path = '', [Parameter(Mandatory)][ValidateSet('config', 'desktop')][string]$Kind)
+    $no = { param($why) [pscustomobject]@{ Ok = $false; Path = ''; Reason = $why } }
+    $text = ([string]$Path).Trim().Trim('"').Trim()
+    if ($text -notmatch '^[A-Za-z]:[\\/]') { return (& $no 'Enter the full path of the folder') }
+    try { $full = [IO.Path]::GetFullPath($text).TrimEnd('\') } catch { return (& $no 'That path is not valid') }
+    if (-not [IO.Directory]::Exists($full)) { return (& $no 'There is no such folder') }
+    $marks = if ($Kind -eq 'config') { '.credentials.json', '.claude.json', 'settings.json', 'projects', 'sessions', 'history.jsonl' } else { 'claude-code-sessions', 'config.json', 'claude_desktop_config.json' }
+    foreach ($m in $marks) { if (Test-Path -LiteralPath (Join-Path $full $m)) { return [pscustomobject]@{ Ok = $true; Path = $full; Reason = '' } } }
+    $why = if ($Kind -eq 'config') { 'That is not a Claude Code folder. Start Claude Code once and sign in (claude auth login) to create it' } else { 'That folder has no Claude desktop app data in it' }
+    return (& $no $why)
+}
+
+# Claude Code's own folder, or ''.
+function Find-ClaudeConfigDir {
+    param($Config = $null)
+    foreach ($c in @($env:CUFF_CLAUDE_CONFIG_DIR, (Get-ConfigFolder -Config $Config -Name 'CUFF_CLAUDE_CONFIG_DIR'), $env:CLAUDE_CONFIG_DIR, (Join-Path $HOME '.claude'))) {
+        if ($c) { $r = Test-ClaudeFolder -Path $c -Kind config; if ($r.Ok) { return $r.Path } }
+    }
+    return ''
+}
+
+# The Claude desktop app's data folder, or '' (the same rule as bridge\claude-paths.js, which the bridge uses each time it
+# starts; -Auto leaves out what was set by hand).
+function Find-ClaudeDesktopDir {
+    param($Config = $null, [switch]$Auto)
+    if (-not $Auto) {
+        foreach ($c in @($env:CUFF_DESKTOP_DIR, (Get-ConfigFolder -Config $Config -Name 'CUFF_DESKTOP_DIR'))) {
+            if ($c) { $r = Test-ClaudeFolder -Path $c -Kind desktop; if ($r.Ok) { return $r.Path } }
+        }
+    }
+    $list = @((Join-Path $env:APPDATA 'Claude'))
+    $packages = Join-Path $env:LOCALAPPDATA 'Packages'
+    if ([IO.Directory]::Exists($packages)) {
+        foreach ($d in @([IO.Directory]::GetDirectories($packages) | Sort-Object)) {
+            if ((Split-Path $d -Leaf) -match '^(Anthropic\.?)?Claude_') { $list += (Join-Path $d 'LocalCache\Roaming\Claude') }
+        }
+    }
+    $list += (Join-Path $env:LOCALAPPDATA 'Claude-3p')
+    $best = ''; $bestSessions = -1; $bestUsed = [datetime]::MinValue
+    foreach ($d in $list) {
+        if (-not (Test-ClaudeFolder -Path $d -Kind desktop).Ok) { continue }
+        $sessions = [int](Test-Path -LiteralPath (Join-Path $d 'claude-code-sessions'))
+        $used = [datetime]::MinValue
+        foreach ($f in 'config.json', 'claude_desktop_config.json') {
+            $p = Join-Path $d $f
+            if ([IO.File]::Exists($p)) { $w = [IO.File]::GetLastWriteTimeUtc($p); if ($w -gt $used) { $used = $w } }
+        }
+        if ($sessions -gt $bestSessions -or ($sessions -eq $bestSessions -and $used -gt $bestUsed)) { $best = $d; $bestSessions = $sessions; $bestUsed = $used }
+    }
+    return $best
+}
+
+# The places named in a file given to install.ps1 -ConfigFile, as a table. Throws, in plain words, on anything it does not know.
+function Read-InstallFile {
+    param([Parameter(Mandatory)][string]$Path)
+    if (-not (Test-Path -LiteralPath $Path -PathType Leaf)) { throw ('there is no file ' + $Path) }
+    try { $data = [IO.File]::ReadAllText((Resolve-Path -LiteralPath $Path).ProviderPath).TrimStart([char]0xFEFF) | ConvertFrom-Json } catch { throw ($Path + ' is not valid JSON (write each \ in a path as \\)') }
+    if ($null -eq $data -or $data -isnot [Management.Automation.PSCustomObject]) { throw ($Path + ' does not hold a JSON object') }
+    $known = 'claudePath', 'claudeConfigDir', 'claudeDesktopDir', 'installDir', 'dataDir', 'toolsDir'
+    $out = @{}
+    foreach ($p in $data.PSObject.Properties) {
+        if ($known -notcontains $p.Name) { throw ($Path + ' has a setting this installer does not know: ' + $p.Name + '. It knows: ' + ($known -join ', ')) }
+        if ($p.Value -isnot [string]) { throw ($Path + ': ' + $p.Name + ' must be a path in quotes') }
+        $out[$p.Name] = $p.Value
+    }
+    return $out
+}
+
+# Asks for a path until [Test] accepts it. Enter (or a window that cannot be asked) keeps what it was: returns ''.
+function Read-CheckedPath {
+    param([Parameter(Mandatory)][string]$Question, [string]$Current = '', [Parameter(Mandatory)][scriptblock]$Test)
+    Write-Host ''
+    Write-Wrapped -Text $Question -Indent 2
+    $hint = if ($Current) { $Current } else { 'Enter to skip' }
+    while ($true) {
+        try { $answer = Read-Host ('  Path [' + $hint + ']') } catch { return '' }
+        if ($null -eq $answer -or $answer.Trim() -eq '') { return '' }
+        $r = & $Test $answer
+        if ($r.Ok) { return $r.Path }
+        Write-Host ('  ' + $r.Reason + '.')
+    }
+}
+
+# Sets each of [Changes] in config.json ('' takes the key out), keeping every other key as it is.
+function Set-ConfigSettings {
+    param([Parameter(Mandatory)]$Config, [Parameter(Mandatory)]$Changes)
+    foreach ($k in @($Changes.Keys)) { if ($Config.Valid -and $Config.Data.PSObject.Properties.Name -contains $k) { $Config.Data.PSObject.Properties.Remove($k) } }
+    $set = [ordered]@{}
+    foreach ($k in @($Changes.Keys)) { if ($Changes[$k]) { $set[$k] = $Changes[$k] } }
+    Add-MissingSettings -Config $Config -Missing $set
+}
+
+# ---- the folders things are installed in ------------------------------------------------------------------
+
+# The folder [Name] in config.json names, as a full path, or ''.
+function Get-ConfigFolder {
+    param($Config, [Parameter(Mandatory)][string]$Name)
+    if (-not $Config -or -not $Config.Valid -or $Config.Data.PSObject.Properties.Name -notcontains $Name) { return '' }
+    $v = [string]$Config.Data.$Name
+    if ($v -notmatch '^[A-Za-z]:[\\/]') { return '' }
+    return [IO.Path]::GetFullPath($v).TrimEnd('\')
+}
+
+# The folder of release installs (the same rule as installRoot in bridge\releases.js).
+function Get-InstallRoot {
+    param($Config = $null)
+    if ($env:CUFF_INSTALL_DIR) { return [IO.Path]::GetFullPath($env:CUFF_INSTALL_DIR).TrimEnd('\') }
+    $saved = Get-ConfigFolder -Config $Config -Name 'CUFF_INSTALL_DIR'
+    if ($saved) { return $saved }
+    return (Join-Path $env:LOCALAPPDATA 'cuff-code')
+}
+
+# The install folder [Root] is a version of (<folder>\versions\<x.y.z>), or ''.
+function Get-ReleaseRoot {
+    param([Parameter(Mandatory)][string]$Root)
+    $full = [IO.Path]::GetFullPath($Root).TrimEnd('\')
+    $versions = Split-Path $full -Parent
+    if ((Split-Path $full -Leaf) -match '^\d+\.\d+\.\d+(-rc\.\d+)?$' -and $versions -and (Split-Path $versions -Leaf) -eq 'versions') { return (Split-Path $versions -Parent) }
+    return ''
+}
+
+# Whether things may be installed in [Path]: { Ok; Path; Reason }. It must be a folder of its own on a local drive: new,
+# empty, or one of [Ours]. Only looks; nothing is made.
+function Test-InstallFolder {
+    param([string]$Path = '', [string[]]$Ours = @())
+    $no = { param($why) [pscustomobject]@{ Ok = $false; Path = ''; Reason = $why } }
+    $text = ([string]$Path).Trim().Trim('"').Trim()
+    if ($text -notmatch '^[A-Za-z]:[\\/]') { return (& $no 'Enter a full path that starts with a drive letter, like D:\cuff-code') }
+    if ($text.Substring(2) -match '[\*\?"<>|:%;]') { return (& $no 'A path cannot contain any of these characters: * ? " < > | : % ;') }
+    try { $full = [IO.Path]::GetFullPath($text).TrimEnd('\') } catch { return (& $no 'That path is not valid') }
+    $drive = [IO.Path]::GetPathRoot($full + '\')
+    if ($full.Length -le 2) { return (& $no 'That is a whole drive. Choose a folder on it') }
+    if (-not [IO.Directory]::Exists($drive)) { return (& $no ('There is no drive ' + $drive)) }
+    if (([IO.DriveInfo]$drive).DriveType -eq 'Network') { return (& $no 'Network drives are not supported. Choose a folder on this PC') }
+    foreach ($p in (Get-ProtectedFolders)) { if ($full -ieq $p) { return (& $no ('That is a system or personal folder. Choose a new folder in it, like ' + $full + '\cuff-code')) } }
+    foreach ($p in @($env:SystemRoot, $env:ProgramFiles, ${env:ProgramFiles(x86)})) {
+        if ($p -and ($full + '\').StartsWith($p.TrimEnd('\') + '\', [StringComparison]::OrdinalIgnoreCase)) { return (& $no 'That folder requires administrator rights. Choose a different folder') }
+    }
+    if ([IO.File]::Exists($full)) { return (& $no 'That is a file. Choose a folder') }
+    $mine = @($Ours | Where-Object { $_ -and ([IO.Path]::GetFullPath($_).TrimEnd('\') -ieq $full) }).Count -gt 0
+    if (-not $mine -and [IO.Directory]::Exists($full)) {
+        try { $any = @([IO.Directory]::GetFileSystemEntries($full)).Count -gt 0 } catch { return (& $no ('That folder cannot be opened: ' + $_.Exception.Message.TrimEnd('.'))) }
+        if ($any) { return (& $no ('That folder already has other files in it. Choose a new or empty folder, like ' + $full + '\cuff-code')) }
+    }
+    return [pscustomobject]@{ Ok = $true; Path = $full; Reason = '' }
+}
+
+# Asks for a folder. Enter (or a window that cannot be asked) takes the default, returned as ''.
+function Read-Folder {
+    param([Parameter(Mandatory)][string]$Question, [Parameter(Mandatory)][string]$Default, [string[]]$Ours = @())
+    Write-Host ''
+    Write-Wrapped -Text $Question -Indent 2
+    while ($true) {
+        try { $answer = Read-Host ('  Folder [' + $Default + ']') } catch { return '' }
+        if ($null -eq $answer -or $answer.Trim() -eq '' -or $answer.Trim().TrimEnd('\') -ieq $Default) { return '' }
+        $check = Test-InstallFolder -Path $answer -Ours $Ours
+        if ($check.Ok) { return $check.Path }
+        Write-Host ('  ' + $check.Reason + '.')
+    }
+}
+
+# Makes a folder things are installed in. A new folder outside your profile is limited to you, the system and
+# administrators: on most drives any account of this computer could otherwise change programs that run as you.
+function New-InstallFolder {
+    param([Parameter(Mandatory)][string]$Path)
+    if (([IO.Directory]::Exists($Path)) -and @([IO.Directory]::GetFileSystemEntries($Path)).Count -gt 0) { return }
+    New-Item -ItemType Directory -Force -Path $Path | Out-Null
+    if (($Path + '\').StartsWith($HOME.TrimEnd('\') + '\', [StringComparison]::OrdinalIgnoreCase)) { return }
+    Set-OwnerOnlyAcl -Path $Path
+    $out = Invoke-Program -FilePath 'icacls.exe' -Arguments @($Path, '/grant', '*S-1-5-32-544:(OI)(CI)F') -MergeErrors
+    if ($LASTEXITCODE -ne 0) { throw ('icacls failed: ' + ($out -join ' ')) }
+}
+
 # ---- who can open a folder (by SID, so it works in any language) -----------------------------------------
 
 function Get-AclOthers {
@@ -422,15 +661,21 @@ function Select-LanAddress {
 # What this computer's adapters say (read only): { Address; Alias; Category; HasGateway } per IPv4 address.
 function Get-LanCandidates {
     try {
-        $profiles = @{}
-        foreach ($p in @(Get-NetConnectionProfile -ErrorAction Stop)) { $profiles[[int]$p.InterfaceIndex] = [string]$p.NetworkCategory }
+        $profiles = @{}; $networks = @{}
+        foreach ($p in @(Get-NetConnectionProfile -ErrorAction Stop)) { $profiles[[int]$p.InterfaceIndex] = [string]$p.NetworkCategory; $networks[[int]$p.InterfaceIndex] = [string]$p.Name }
         $gateways = @{}
         foreach ($c in @(Get-NetIPConfiguration -ErrorAction Stop)) { if ($c.IPv4DefaultGateway) { $gateways[[int]$c.InterfaceIndex] = $true } }
         foreach ($a in @(Get-NetIPAddress -AddressFamily IPv4 -ErrorAction Stop)) {
-            if ([string]$a.AddressState -ne 'Preferred') { continue }
-            [pscustomobject]@{ Address = [string]$a.IPAddress; Alias = [string]$a.InterfaceAlias; Category = [string]$profiles[[int]$a.InterfaceIndex]; HasGateway = [bool]$gateways[[int]$a.InterfaceIndex] }
+            if ([string]$a.AddressState -ne 'Preferred' -or [string]$a.IPAddress -like '127.*') { continue }
+            [pscustomobject]@{ Address = [string]$a.IPAddress; Alias = [string]$a.InterfaceAlias; Network = [string]$networks[[int]$a.InterfaceIndex]; Category = [string]$profiles[[int]$a.InterfaceIndex]; HasGateway = [bool]$gateways[[int]$a.InterfaceIndex] }
         }
     } catch { }
+}
+
+# The networks of [Candidates], for a person: each one's name (the adapter's, where Windows has none) and this PC's address on it.
+function Format-Networks {
+    param($Candidates)
+    return (@($Candidates | ForEach-Object { $(if ($_.Network) { $_.Network } else { $_.Alias }) + ' (' + $_.Address + ')' }) -join ', ')
 }
 
 # ---- deleting only what is ours --------------------------------------------------------------------------
@@ -554,12 +799,14 @@ function Test-PinnedPackages {
 }
 
 # Where the dictation setup (the speech server's .venv and its downloaded models\) lives for the copy in $Root, the
-# same rule as speechHome in bridge\releases.js: $env:CUFF_STT_HOME when set; for a release install
+# same rule as speechHome in bridge\releases.js: $env:CUFF_STT_HOME when set (or CUFF_STT_HOME in [Config]); for a release install
 # (<install folder>\versions\<x.y.z>) <install folder>\stt, beside the versions, so every update finds it and pruning
 # an old version never deletes it; for a git checkout or any other copy, its own bridge\stt.
 function Get-SpeechHome {
-    param([Parameter(Mandatory)][string]$Root)
+    param([Parameter(Mandatory)][string]$Root, $Config = $null)
     if ($env:CUFF_STT_HOME) { return [IO.Path]::GetFullPath($env:CUFF_STT_HOME) }
+    $saved = Get-ConfigFolder -Config $Config -Name 'CUFF_STT_HOME'
+    if ($saved) { return $saved }
     $full = [IO.Path]::GetFullPath($Root).TrimEnd('\', '/')
     $versions = Split-Path $full -Parent
     # A release candidate's folder is named for it (2.1.0-rc.3): a version folder like any other.

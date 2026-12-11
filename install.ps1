@@ -7,8 +7,9 @@
     Run with no options, it checks this computer, asks every question once at the start, shows what it is
     going to do, and then does it without stopping:
 
-      1. Checks what is installed (Node.js 18+, Claude Code, git; Python 3.12 and WSL only matter for the
-         two speech options). Something missing: it offers to install it with the Windows Package Manager
+      1. Finds Claude Code, which must be installed first (it does not come with Cuff Code, and setup does not
+         install it), and asks you to confirm what it found, pick the places yourself, or cancel. Then it checks
+         what else is installed (Node.js 18+, git; Python 3.12 and WSL only matter for the two speech options). Something missing: it offers to install it with the Windows Package Manager
          (winget), at the exact version pinned in scripts\prerequisites.json and no other; say no, or have no
          winget, and it gives the publisher's download page and stops. Nothing is installed unasked.
       2. Asks: who may reach the bridge (this computer only, or your home network), whether to add the
@@ -42,12 +43,27 @@
 .PARAMETER Tts
     Set up the natural computer voice in WSL (several GB). Its model weights have their own licence: docs\MODELS.md.
 .PARAMETER InstallMissing
-    Install what is missing (Node.js, Claude Code, git; Python 3.12 with -Dictation) with winget, at the pinned
-    versions, without asking. By using it you accept each package's own licence.
+    Install what is missing (Node.js, git; Python 3.12 with -Dictation; never Claude Code) with winget, at the pinned
+    versions, without asking (and accepts their licences for you).
 .PARAMETER Port
     The bridge's port, saved in config.json if it has none yet (default 8477).
 .PARAMETER StateDir
     The bridge's folder, for this run only (default %USERPROFILE%\.cuffcode). For trying the installer without touching your real one.
+.PARAMETER ClaudePath
+    Claude Code's program, claude.exe, or the folder it is in (default: found automatically).
+.PARAMETER ClaudeConfigDir
+    Claude Code's own folder, with its login, settings and chats (default: found automatically).
+.PARAMETER ClaudeDesktopDir
+    The Claude desktop app's data folder (default: found automatically; the app is optional).
+.PARAMETER ConfigFile
+    A JSON file with any of claudePath, claudeConfigDir, claudeDesktopDir, installDir, dataDir and toolsDir. An
+    option given as well wins.
+.PARAMETER InstallDir
+    The folder to install Cuff Code in, when run from an unpacked release bundle (default %LOCALAPPDATA%\cuff-code).
+.PARAMETER DataDir
+    The folder for the dictation setup and the computer voice (default: the Cuff Code folder).
+.PARAMETER ToolsDir
+    The folder for Node.js, git and Python when setup installs them (default: each one's usual place).
 .PARAMETER NodePath
     Use this node.exe (and remember it in config.json when it is not on PATH).
 .PARAMETER NoStart
@@ -75,6 +91,13 @@ param(
     [switch]$InstallMissing,
     [int]$Port = 0,
     [string]$StateDir = '',
+    [string]$ClaudePath = '',
+    [string]$ClaudeConfigDir = '',
+    [string]$ClaudeDesktopDir = '',
+    [string]$ConfigFile = '',
+    [string]$InstallDir = '',
+    [string]$DataDir = '',
+    [string]$ToolsDir = '',
     [string]$NodePath = '',
     [string]$DistroName = 'tontaube',
     [string]$WslLocation = '',
@@ -104,9 +127,6 @@ $whatIf = [bool]$WhatIfPreference
 $WhatIfPreference = $false
 $began = Get-Date
 $sttDir = Join-Path $root 'bridge\stt'
-# The speech server's environment goes in the speech home: bridge\stt in a clone; beside the versions
-# (<install folder>\stt) in a release install, so an update keeps it (Get-SpeechHome).
-$speechHome = Get-SpeechHome -Root $root
 $startJs = Join-Path $root 'bridge\start.js'
 
 # Guided: no option says what to set up, so the questions are asked. Any option that makes a choice (or -Yes)
@@ -126,30 +146,154 @@ if (-not $config.Valid) {
     Write-Problem ($config.File + ' is not valid JSON, so the bridge ignores it and setup will not touch it. Fix or delete it, then run setup again.')
     exit 1
 }
+# The speech server's environment goes in the speech home: bridge\stt in a clone; beside the versions
+# (<install folder>\stt) in a release install, so an update keeps it; or where config.json says (Get-SpeechHome).
+$speechHome = Get-SpeechHome -Root $root -Config $config
+
+# The places a file names, where no option does.
+if ($ConfigFile) {
+    try { $named = Read-InstallFile -Path $ConfigFile } catch { Write-Problem ('-ConfigFile: ' + $_.Exception.Message + '.'); exit 1 }
+    foreach ($k in @($named.Keys)) { if (-not (Get-Variable -Name $k -ValueOnly)) { Set-Variable -Name $k -Value $named[$k] } }
+}
+
+# What this copy is: a version of a release install, a git clone (the developer setup, which runs where it is), or a
+# release's bundle unpacked somewhere, which setup installs, unless a release is installed already.
+$releaseRoot = Get-ReleaseRoot -Root $root
+$isClone = Test-Path -LiteralPath (Join-Path $root '.git')
+$installRoot = if ($releaseRoot) { $releaseRoot } else { Get-InstallRoot -Config $config }
+$installed = [bool]$releaseRoot -or ((-not $isClone) -and (Test-Path -LiteralPath (Join-Path $installRoot 'current')))
+$doInstall = -not $isClone -and -not $installed
+foreach ($p in 'InstallDir', 'DataDir', 'ToolsDir') {
+    $given = (Get-Variable -Name $p -ValueOnly).Trim()
+    if (-not $given) { continue }
+    $ours = @($installRoot, $InstallDir) | Where-Object { $_ -match '^[A-Za-z]:[\\/]' }
+    $sttSaved = Get-ConfigFolder -Config $config -Name 'CUFF_STT_HOME'
+    if ($p -eq 'DataDir' -and $sttSaved) { $ours = @($ours) + (Split-Path $sttSaved -Parent) }
+    $check = Test-InstallFolder -Path $given -Ours $(if ($p -eq 'InstallDir') { @($installRoot) } else { @($ours) })
+    if (-not $check.Ok) { Write-Problem ('-' + $p + ' ' + $given + ': ' + $check.Reason + '.'); exit 1 }
+    Set-Variable -Name $p -Value $check.Path
+}
+if ($InstallDir -and -not $doInstall -and $InstallDir -ine $installRoot) {
+    if ($isClone) { Write-Problem ('-InstallDir is for a release. This is a git clone, which runs where it is (' + $root + '): clone it where you want it.') }
+    else { Write-Problem ('Cuff Code is already installed in ' + $installRoot + ', and setup does not move it. Run setup without -InstallDir.') }
+    exit 1
+}
+if ($doInstall -and $InstallDir) { $installRoot = $InstallDir }
 $has = { param($k) $config.Data.PSObject.Properties.Name -contains $k }
 $effectivePort = 8477
 if (& $has 'CUFF_PORT') { $effectivePort = [int]$config.Data.CUFF_PORT } elseif ($Port -gt 0) { $effectivePort = $Port }
 if ($env:CUFF_PORT) { $effectivePort = [int]$env:CUFF_PORT }
 
-# ---- 1. what is installed ----------------------------------------------------------------------------------
+# ---- 1. Claude Code ------------------------------------------------------------------------------------------
+# It must be there already: it is not part of Cuff Code, and setup does not install it.
+Write-Section 'Looking for Claude Code'
+Write-Wrapped -Text 'Cuff Code works with Claude Code, which must be installed first: it does not come with Cuff Code, and setup does not install it.'
+$claudeHelp = 'Install Claude Code from ' + $script:Links.Claude + ', sign in (claude auth login), then run setup again.'
+$claude = $null; $claudeDir = ''; $desktopDir = ''; $desktopPicked = $false; $claudePicked = $false
+# Named with an option or in the file: that place and no other.
+if ($ClaudePath) {
+    $claude = Test-ClaudeProgram -Path $ClaudePath; $claudePicked = $true
+    if (-not $claude.Ok) { Write-Problem ('Claude Code (' + $ClaudePath + '): ' + $claude.Reason + '.'); exit 1 }
+}
+if ($ClaudeConfigDir) {
+    $check = Test-ClaudeFolder -Path $ClaudeConfigDir -Kind config
+    if (-not $check.Ok) { Write-Problem ('Claude Code''s folder (' + $ClaudeConfigDir + '): ' + $check.Reason + '.'); exit 1 }
+    $claudeDir = $check.Path
+}
+if ($ClaudeDesktopDir) {
+    $check = Test-ClaudeFolder -Path $ClaudeDesktopDir -Kind desktop
+    if (-not $check.Ok) { Write-Problem ('The Claude desktop app''s folder (' + $ClaudeDesktopDir + '): ' + $check.Reason + '.'); exit 1 }
+    $desktopDir = $check.Path; $desktopPicked = $true
+}
+function Find-Claude {
+    if (-not $script:claude -or -not $script:claude.Ok) { $script:claude = Find-ClaudeProgram -Config $config }
+    if (-not $script:claudeDir) { $script:claudeDir = Find-ClaudeConfigDir -Config $config }
+    if (-not $script:desktopDir) { $script:desktopDir = Find-ClaudeDesktopDir -Config $config }
+}
+# What is wrong, when setup cannot go on: no Claude Code, or one that was never started.
+function Get-ClaudeLack {
+    if ($script:claude.Ok) { return @('Claude Code is installed, but its login and settings folder was not found', ('Start Claude Code once and sign in (claude auth login), then run setup again.')) }
+    return @('Claude Code was not found', $claudeHelp)
+}
+function Write-Claude {
+    Write-Host ''
+    if ($script:claude.Ok) { Write-Done ('Claude Code ' + $script:claude.Version + ': ' + $script:claude.Path) } else { Write-Problem 'Claude Code: not found.' }
+    if ($script:claudeDir) { Write-Done ('Its login and settings: ' + $script:claudeDir) } else { Write-Problem 'Its login and settings: not found (they are made when you start Claude Code and sign in).' }
+    if ($script:desktopDir) { Write-Done ('Claude desktop app (optional): ' + $script:desktopDir) } else { Write-Note 'Claude desktop app (optional): not found. Its own sessions and Projects will not show on the watch.' }
+}
+Find-Claude
+Write-Claude
+if ($guided) {
+    $confirmed = $false
+    # (A bound only for answers that come from a file, which could otherwise run out and repeat for ever.)
+    for ($round = 0; -not $confirmed -and ($round -lt 10 -or -not [Console]::IsInputRedirected); $round++) {
+        if ($claude.Ok -and $claudeDir) {
+            $do = @('use', 'pick', 'cancel')[(Read-Choice -Question 'Are these right?' -Options @('Yes, use these', 'Choose other locations', 'Exit setup') -Default 1 -Unasked 1) - 1]
+        } else {
+            Write-Host ''
+            $lack = Get-ClaudeLack
+            Write-Wrapped -Text $lack[1]
+            $do = @('pick', 'again', 'cancel')[(Read-Choice -Question ($lack[0] + '. What now?') -Options @('Choose a location', 'Retry auto-detection', 'Exit setup') -Default 1 -Unasked 3) - 1]
+        }
+        if ($do -eq 'cancel') { break }
+        if ($do -eq 'use') { $confirmed = $true; break }
+        if ($do -eq 'pick') {
+            $p = Read-CheckedPath -Question 'Claude Code''s program: claude.exe, or the folder it is in.' -Current $claude.Path -Test { param($x) Test-ClaudeProgram -Path $x }
+            if ($p) { $claude = Test-ClaudeProgram -Path $p; $claudePicked = $true }
+            $p = Read-CheckedPath -Question 'Claude Code''s own folder, with its login and settings (usually .claude in your profile).' -Current $claudeDir -Test { param($x) Test-ClaudeFolder -Path $x -Kind config }
+            if ($p) { $claudeDir = $p }
+            $p = Read-CheckedPath -Question 'The Claude desktop app''s data folder (optional).' -Current $desktopDir -Test { param($x) Test-ClaudeFolder -Path $x -Kind desktop }
+            if ($p) { $desktopDir = $p; $desktopPicked = $true }
+        } else { Update-ProcessPath }
+        Find-Claude
+        Write-Claude
+    }
+    if (-not $confirmed) {
+        Write-Host ''
+        Write-Host 'Setup was cancelled. Nothing was changed.'
+        if (-not ($claude.Ok -and $claudeDir)) { Write-Wrapped -Text (Get-ClaudeLack)[1] }
+        exit 1
+    }
+} elseif (-not $claude.Ok -or -not $claudeDir) {
+    Write-Host ''
+    $lack = Get-ClaudeLack
+    Write-Problem ($lack[0] + ', so setup stops here. Nothing was changed.')
+    Write-Wrapped -Text ($lack[1] + ' If it is installed somewhere unusual, say where with -ClaudePath and -ClaudeConfigDir, or in a file with -ConfigFile.')
+    exit 1
+}
+# What config.json has to say so that the bridge finds the same: nothing where it would anyway ('' takes a key out).
+$claudeSettings = [ordered]@{}
+if ($claudePicked -or -not $env:CUFF_CLAUDE_BIN) {
+    $onPath = Get-Command claude.exe -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
+    $claudeSettings['CUFF_CLAUDE_BIN'] = if ($onPath -and $onPath.Source -ieq $claude.Path) { '' } else { $claude.Path }
+}
+$usualDir = Join-Path $HOME '.claude'
+$claudeSettings['CUFF_CLAUDE_CONFIG_DIR'] = if ($claudeDir -ieq $usualDir -and -not $env:CLAUDE_CONFIG_DIR) { '' } else { $claudeDir }
+if ($desktopPicked) { $claudeSettings['CUFF_DESKTOP_DIR'] = if ($desktopDir -ieq (Find-ClaudeDesktopDir -Auto)) { '' } else { $desktopDir } }
+foreach ($k in @($claudeSettings.Keys)) {
+    $now = if (& $has $k) { [string]$config.Data.$k } else { '' }
+    $chosen = switch ($k) { 'CUFF_CLAUDE_BIN' { $claude.Path } 'CUFF_CLAUDE_CONFIG_DIR' { $claudeDir } default { $desktopDir } }
+    if ($now -ieq $claudeSettings[$k] -or ($now -and $now -ieq $chosen)) { $claudeSettings.Remove($k) }
+}
+if ($claudePicked) { $env:CUFF_CLAUDE_BIN = $claude.Path }
+# The commands this run gives Claude Code (the plugin) go to that login.
+if ($claudeDir -ieq $usualDir) { Remove-Item Env:CLAUDE_CONFIG_DIR -ErrorAction SilentlyContinue } else { $env:CLAUDE_CONFIG_DIR = $claudeDir }
+
+# ---- 1b. what else is installed ----------------------------------------------------------------------------------
 $pins = Get-Prerequisites -Root $root
 $winget = Get-WingetCommand
-$claudeBin = if ($env:CUFF_CLAUDE_BIN) { $env:CUFF_CLAUDE_BIN } elseif (& $has 'CUFF_CLAUDE_BIN') { [string]$config.Data.CUFF_CLAUDE_BIN } else { 'claude' }
-$node = $null; $claude = $null; $git = $null; $python = $null
-# Looks for each of them and returns the keys of what is missing ('node', 'claude', 'git').
+$node = $null; $git = $null; $python = $null
+# Looks for each of them and returns the keys of what is missing ('node', 'git').
 function Find-Required {
     $missing = New-Object System.Collections.ArrayList
     $script:node = Find-Node -Hint $NodePath -Config $config
     if (-not $script:node -or $script:node.Major -lt 18) { [void]$missing.Add('node') }
-    $script:claude = Get-Command $claudeBin -ErrorAction SilentlyContinue | Select-Object -First 1
-    if (-not $script:claude) { [void]$missing.Add('claude') }
     $script:git = Get-Command git -ErrorAction SilentlyContinue | Select-Object -First 1
     if (-not $script:git) { [void]$missing.Add('git') }
     return $missing
 }
 $need = @{
     node   = @('Node.js 18 or later', $script:Links.Node)
-    claude = @('Claude Code (then sign in with: claude auth login)', $script:Links.Claude)
     git    = @('git', $script:Links.Git)
     python = @('Python 3.12 (for dictation)', $script:Links.Python)
 }
@@ -164,12 +308,12 @@ function Get-Installable([string[]]$Keys) {
     foreach ($k in $Keys) { if (-not $pins.ContainsKey($k)) { return @() } }
     return @($Keys)
 }
+function Format-Names([string[]]$Keys) { return (($Keys | ForEach-Object { $pins[$_].Name }) -join ' and ') }
 function Format-Pins([string[]]$Keys) { return (($Keys | ForEach-Object { $pins[$_].Name + ' ' + $pins[$_].Version }) -join ', ') }
 
 Write-Section 'Checking this computer'
 $lacking = @(Find-Required)
 if ($node -and $node.Major -ge 18) { Write-Done ('Node.js ' + $node.Version) } elseif ($node) { Write-Note ('Node.js ' + $node.Version + ' is too old: 18 or later is needed.') } else { Write-Note 'Node.js: not found.' }
-if ($claude) { Write-Done ('Claude Code ' + (((Invoke-Program -FilePath $claude.Source -Arguments @('--version')) -join ' ').Trim() -replace '\s*\(Claude Code\)$', '')) } else { Write-Note 'Claude Code: not found.' }
 if ($git) { Write-Done ('Git ' + (((Invoke-Program -FilePath $git.Source -Arguments @('--version')) -join ' ').Trim() -replace '^git version\s*', '')) } else { Write-Note 'Git: not found.' }
 
 # The two speech options: looked for always in a guided run (the question says when one is unavailable),
@@ -180,8 +324,8 @@ if ($guided -or $Dictation) {
     $pythonInstallable = (-not $python) -and (@(Get-Installable @('python')).Count -eq 1)
     if ($python) { Write-Done 'Python 3.12 (for dictation)' }
     elseif ($Dictation) { $lacking += 'python' }
-    elseif ($pythonInstallable) { Write-Note ('Python 3.12 not found: setup can install ' + $pins['python'].Version + ' if you choose dictation.') }
-    else { Write-Note ('Python 3.12 not found: dictation cannot be set up until it is installed (' + $script:Links.Python + ').') }
+    elseif ($pythonInstallable) { Write-Note 'Python 3.12: not found. Setup can install it if you choose dictation.' }
+    else { Write-Note ('Cuff Code''s optional native dictation, voice match and automatic punctuation cannot be set up without Python 3.12. You can still use Cuff Code with your watch''s native dictation. See the setup guide for dictation at: ' + $script:Links.Dictation) }
 }
 $wslOk = $false
 if ($guided -or $Tts) {
@@ -217,32 +361,38 @@ $hostIsLocal = $hostSet -match '^(127\.|localhost$|::1$)'
 $wantHost = ''          # what to save as CUFF_HOST when config.json has none
 $lanChosen = [bool]$Lan
 $pluginName = Get-PluginName -Root $root
-$pluginHave = if (($guided -or $Plugin) -and $claude) { Get-InstalledPlugin -Claude $claude.Source } else { '' }
+$pluginHave = if ($guided -or $Plugin) { Get-InstalledPlugin -Claude $claude.Path } else { '' }
 $taskHave = [bool](Get-ScheduledTask -TaskName 'Cuff Code bridge' -ErrorAction SilentlyContinue)
 $doPlugin = [bool]$Plugin
 $doTask = [bool]$StartAtSignIn
 $doDictation = [bool]$Dictation
 $doTts = [bool]$Tts
+if (-not $isClone -and $installed) { Write-Done ('Cuff Code is installed in ' + $installRoot) }
 
 if ($guided) {
     Write-Section 'A few questions. Nothing changes until you have seen the plan.'
     if ($lacking.Count -gt 0) {
         $can = @(Get-Installable $lacking)
-        $ask = 'Not installed: ' + (($lacking | ForEach-Object { $pins[$_].Name }) -join ', ') + '. Install ' + (Format-Pins $can) + ' now? They come from the Windows Package Manager catalogue (winget), those exact versions, each download checked against the catalogue. Windows may ask for administrator approval for some. By saying yes you accept each one''s own licence.'
+        $ask = 'Automatically install ' + (Format-Names $can) + ' from the Windows Package Manager catalogue (winget)? Windows may ask for administrator approval.'
         if (Read-YesNo -Question $ask -Default $true) { $toInstall = $can }
         else { Write-Lacking $lacking; exit 1 }
+    }
+    if ($doInstall -and -not $InstallDir) {
+        $picked = Read-Folder -Question 'Where should Cuff Code be installed?' -Default $installRoot
+        if ($picked) { $installRoot = $picked }
     }
     if ($hostSet) {
         $lanChosen = -not $hostIsLocal
         Write-Host ('  Network: config.json already sets where the bridge listens (' + $hostSet + '). Left as you have it.')
     } else {
-        $address = Select-LanAddress -Candidates @(Get-LanCandidates)
+        $networks = @(Get-LanCandidates)
+        $address = Select-LanAddress -Candidates $networks
         $options = New-Object System.Collections.ArrayList
-        [void]$options.Add(@{ Text = 'This computer only. A phone cannot pair until you change this.'; Host = '' })
-        if ($address) { [void]$options.Add(@{ Text = ('My home network, on this computer''s address ' + $address + '  (recommended)'); Host = $address }) }
-        [void]$options.Add(@{ Text = 'My home network, on every network adapter of this computer'; Host = '0.0.0.0' })
+        [void]$options.Add(@{ Text = 'None - You will handle adding access manually after installation'; Host = '' })
+        if ($address) { [void]$options.Add(@{ Text = ('My home network to the bridge on this PC: ' + (Format-Networks @($networks | Where-Object { $_.Address -eq $address } | Select-Object -First 1))); Host = $address }) }
+        [void]$options.Add(@{ Text = ('My home network to the bridge on all network adapters to this PC' + $(if ($networks.Count -gt 0) { ': ' + (Format-Networks $networks) })); Host = '0.0.0.0' })
         $default = if ($address) { 2 } else { 1 }
-        $pick = Read-Choice -Question 'Who may reach the bridge? The phone and watch use https, pinned to the bridge''s own key.' -Options @($options | ForEach-Object { $_.Text }) -Default $default -Unasked 1
+        $pick = Read-Choice -Question 'What access would you like to configure in Windows for the bridge?' -Options @($options | ForEach-Object { $_.Text }) -Default $default -Unasked 1
         $wantHost = $options[$pick - 1].Host
         $lanChosen = [bool]$wantHost
     }
@@ -250,29 +400,55 @@ if ($guided) {
     else { $doPlugin = Read-YesNo -Question 'Add the Claude Code plugin? It starts the bridge with every Claude session and sends permission prompts to the watch.' -Default $true }
     if ($taskHave) { Write-Host '  Sign-in: the logon task "Cuff Code bridge" already exists.' }
     else { $doTask = Read-YesNo -Question 'Start the bridge when you sign in to Windows, whether or not Claude is open?' -Default $false }
-    if ($python) { $doDictation = Read-YesNo -Question 'Set up dictation on this computer? About 4 GB and several minutes; it runs on the processor.' -Default $false }
+    if ($python) { $doDictation = Read-YesNo -Question 'Set up dictation on this computer? It needs about 4 GB and takes several minutes.' -Default $false }
     elseif ($pythonInstallable) {
-        $doDictation = Read-YesNo -Question ('Set up dictation on this computer? About 4 GB and several minutes; it runs on the processor. It needs Python 3.12, which is not installed: saying yes also installs Python ' + $pins['python'].Version + ' (winget, that exact version; you accept its licence).') -Default $false
+        $doDictation = Read-YesNo -Question 'Set up dictation on this computer? It needs about 4 GB and takes several minutes. This also installs Python 3.12 from the Windows Package Manager catalogue (winget). Windows may ask for administrator approval.' -Default $false
         if ($doDictation) { $toInstall += 'python' }
     }
-    if ($wslOk) { $doTts = Read-YesNo -Question 'Set up the natural computer voice (in WSL)? About 20 GB. Its model licence allows research and noncommercial use, and commercial use under a revenue limit: docs\MODELS.md.' -Default $false }
+    if ($wslOk) { $doTts = Read-YesNo -Question ('Set up Tontaube, the natural computer voice, in WSL? It needs about 20 GB. Learn more at: ' + $script:Links.Tontaube) -Default $false }
+    if ($toInstall.Count -gt 0 -and -not $ToolsDir -and @($toInstall | Where-Object { Get-ToolLocation -Key $_ -ToolsDir 'C:\x' }).Count -gt 0) {
+        $movable = Format-Names @($toInstall | Where-Object { Get-ToolLocation -Key $_ -ToolsDir 'C:\x' })
+        $ToolsDir = Read-Folder -Question ('Where should ' + $movable + ' be installed?') -Default 'Windows default'
+    }
 } else {
     if ($Lan) { if (-not $hostSet) { $wantHost = '0.0.0.0' } }
     elseif ($hostSet) { $lanChosen = -not $hostIsLocal }
 }
 
+# Where dictation and the computer voice go: beside Cuff Code's versions, unless another folder is chosen. What is
+# already set up stays where it is.
+if ($doInstall) { $speechHome = Get-SpeechHome -Root (Join-Path $installRoot 'versions\0.0.0') -Config $config }
+$dataDefault = if ($isClone) { Join-Path $env:LOCALAPPDATA 'cuff-code' } else { $installRoot }
+$sttSettled = [bool]$env:CUFF_STT_HOME -or (& $has 'CUFF_STT_HOME') -or (Test-Path -LiteralPath (Join-Path $speechHome '.venv'))
+$sttAsk = $doDictation -and -not $sttSettled
+$wslAsk = $doTts -and -not $WslLocation -and -not (@(Get-WslDistros) -contains $DistroName)
+if ($guided -and -not $DataDir -and ($sttAsk -or $wslAsk)) {
+    $what = @($(if ($sttAsk) { 'dictation' }), $(if ($wslAsk) { 'the computer voice' }) | Where-Object { $_ }) -join ' and '
+    $usual = if ($isClone -and $sttAsk) { 'this clone' } else { $dataDefault }
+    $ours = @($installRoot)
+    if (& $has 'CUFF_STT_HOME') { $ours += (Split-Path $speechHome -Parent) }
+    $DataDir = Read-Folder -Question ('Where should ' + $what + ' be installed?') -Default $usual -Ours $ours
+}
+$sttMoved = $false
+if ($DataDir -and $sttAsk -and (Join-Path $DataDir 'stt') -ine $speechHome) { $speechHome = Join-Path $DataDir 'stt'; $sttMoved = $true }
+$wslBase = Join-Path $(if ($DataDir) { $DataDir } else { $dataDefault }) 'wsl'
+
 # ---- the missing ones, now that every question is answered ---------------------------------------------------
 if ($toInstall.Count -gt 0) {
-    Write-Section 'Installing what is missing'
+    Write-Section 'Installing missing components'
+    if ($ToolsDir) { New-InstallFolder -Path $ToolsDir }
     foreach ($k in $toInstall) {
         $pin = $pins[$k]
         Write-Host ('  ' + $pin.Name + ' ' + $pin.Version + ' ...')
-        $wingetArgs = Get-WingetArguments -Pin $pin
+        $toolAt = Get-ToolLocation -Key $k -ToolsDir $ToolsDir
+        $wingetArgs = Get-WingetArguments -Pin $pin -Location $toolAt
         & $winget @wingetArgs | Out-Null
         if ($LASTEXITCODE -ne 0) {
             Write-Problem ($pin.Name + ' could not be installed (winget ended with ' + $LASTEXITCODE + '). Nothing else was changed. Install it from ' + $need[$k][1] + ', or run: winget ' + ($wingetArgs -join ' '))
             exit 1
         }
+        # An installer may pay no attention to the folder it is given: say so rather than claim it.
+        if ($toolAt -and -not (Test-Path -LiteralPath $toolAt)) { Write-Note ($pin.Name + ' was installed, but its installer did not use ' + $toolAt + '.') }
         Write-Host '        installed'
     }
     Update-ProcessPath
@@ -283,7 +459,6 @@ if ($toInstall.Count -gt 0) {
         Write-Problem ('Installed, but this window does not see it yet: ' + (($still | ForEach-Object { $need[$_][0] }) -join '; ') + '. Open a new PowerShell window and run setup again; it carries on from here.')
         exit 1
     }
-    if ($toInstall -contains 'claude') { [void]$notes.Add('Claude Code was just installed: sign in with  claude auth login  before you pair, or the watch will have nothing to talk to.') }
 }
 
 # ---- 3. the plan ---------------------------------------------------------------------------------------------
@@ -313,6 +488,8 @@ $wanted = [ordered]@{}
 if (-not $node.OnPath) { $wanted['node'] = $node.Path }
 if ($Port -gt 0 -and $Port -ne 8477) { $wanted['CUFF_PORT'] = $Port }
 if ($wantHost) { $wanted['CUFF_HOST'] = $wantHost }
+if ($doInstall -and $installRoot -ine (Join-Path $env:LOCALAPPDATA 'cuff-code')) { $wanted['CUFF_INSTALL_DIR'] = $installRoot }
+if ($sttMoved) { $wanted['CUFF_STT_HOME'] = $speechHome }
 $missing = Get-MissingSettings -Config $config -Wanted $wanted
 foreach ($k in $wanted.Keys) {
     if ($missing.Keys -notcontains $k -and [string]$config.Data.$k -ne [string]$wanted[$k]) {
@@ -330,6 +507,31 @@ if ($missing.Count -gt 0) {
     Add-Step 'Save settings in config.json' $detail {
         Add-MissingSettings -Config (Read-ConfigFile -StateDir $state) -Missing $missing
         'saved'
+    }
+}
+
+if ($claudeSettings.Count -gt 0) {
+    $lines = @($claudeSettings.Keys | ForEach-Object { $_ + $(if ($claudeSettings[$_]) { ' = ' + $claudeSettings[$_] } else { ': taken out' }) }) -join ', '
+    Add-Step 'Save where Claude is, in config.json' ($lines + '.') {
+        Set-ConfigSettings -Config (Read-ConfigFile -StateDir $state) -Changes $claudeSettings
+        'saved'
+    }
+}
+
+# Cuff Code itself, from an unpacked bundle: this version's release, by the updater (which checks its signatures).
+if ($doInstall) {
+    $startJs = Join-Path $installRoot 'start.js'
+    Add-Step 'Install Cuff Code' ('In ' + $installRoot + ': ' + $(if ($version) { 'version ' + $version } else { 'the newest release' }) + ', downloaded from this project''s releases on GitHub, its signatures checked with the key in this copy.') {
+        New-InstallFolder -Path $installRoot
+        $savedDir = $env:CUFF_INSTALL_DIR
+        $updateArgs = @((Join-Path $root 'bridge\bridge.js'), '--update', '--no-restart')
+        if ($version) { $updateArgs += @('--version', $version) }
+        try {
+            $env:CUFF_INSTALL_DIR = $installRoot
+            & $node.Path @updateArgs | ForEach-Object { Write-Host ('      ' + $_) }
+            if ($LASTEXITCODE -ne 0 -or -not (Test-Path -LiteralPath (Join-Path $installRoot 'current'))) { throw 'Cuff Code could not be installed (see above).' }
+        } finally { $env:CUFF_INSTALL_DIR = $savedDir }
+        'installed'
     }
 }
 
@@ -361,7 +563,7 @@ if ($lanChosen -and -not ($Lan -and $hostIsLocal)) {
                 if ($now.Count -eq 1 -and (Test-FirewallRuleMatches -Existing $now[0] -Spec $spec)) { return 'added' }
             }
             [void]$forYou.Add($full)
-            'not added: it needs an administrator (the command is below)'
+            'not added'
         }
     }
 }
@@ -376,6 +578,7 @@ if ($doDictation) {
         $how = if ($req.Hashes) { 'every package checked against its hash' } else { 'versions pinned in ' + (Split-Path $req.File -Leaf) }
         Add-Step 'Install dictation' ('A Python 3.12 environment in ' + $speechHome + '\.venv with the speech server''s packages, from pypi.org only (' + $how + '; ready-built packages, no build scripts). Several GB. The speech models (about 500 MB) download the first time you dictate; their licences: docs\MODELS.md.') {
             if (-not (Test-Path -LiteralPath $venvPy)) {
+                if ($DataDir) { New-InstallFolder -Path $DataDir }
                 New-Item -ItemType Directory -Force $speechHome | Out-Null
                 & $python -m venv (Join-Path $speechHome '.venv')
                 if ($LASTEXITCODE -ne 0) { throw 'Could not create the Python environment.' }
@@ -401,10 +604,11 @@ if ($doTts) {
     if ($ready) {
         [void]$already.Add('The computer voice is installed in the WSL distro "' + $DistroName + '"')
     } else {
-        $location = if ($WslLocation) { $WslLocation } else { Join-Path $env:LOCALAPPDATA ('cuff-code\wsl\' + $DistroName) }
+        $location = if ($WslLocation) { $WslLocation } else { Join-Path $wslBase $DistroName }
         $make = if ($hasDistro) { 'The WSL distro "' + $DistroName + '" exists and is used as it is.' } else { 'A new WSL distro "' + $DistroName + '" (Ubuntu 24.04) in ' + $location + '.' }
         Add-Step 'Install the computer voice' ($make + ' bridge\tts\setup.sh runs in it as root: Ubuntu''s audio packages, the uv installer and the Tontaube server (both pinned), owned by an unprivileged user. Several GB; the voice models download on first use. Model licence: docs\MODELS.md.') {
             if (-not $hasDistro) {
+                if ($DataDir -and -not $WslLocation) { New-InstallFolder -Path $DataDir }
                 New-Item -ItemType Directory -Force -Path (Split-Path $location -Parent) | Out-Null
                 & wsl.exe --install Ubuntu-24.04 --name $DistroName --location $location --no-launch
                 if ($LASTEXITCODE -ne 0) { throw 'WSL could not create the distro (see above).' }
@@ -420,17 +624,17 @@ if ($doTts) {
 
 # The plugin.
 if ($doPlugin) {
-    if (-not $pluginHave) { $pluginHave = Get-InstalledPlugin -Claude $claude.Source }
+    if (-not $pluginHave) { $pluginHave = Get-InstalledPlugin -Claude $claude.Path }
     if ($pluginHave) {
         [void]$already.Add('The Claude Code plugin (' + $pluginHave + ') is installed')
     } else {
         Add-Step 'Add the Claude Code plugin' ($pluginName + ', from this project''s marketplace on GitHub. Sessions that are already open pick it up when they start again.') {
-            $listed = ((Invoke-Program -FilePath $claude.Source -Arguments @('plugin', 'marketplace', 'list')) -join "`n") -match '(?m)^\s*\W*\s*cuff-code\s*$'
+            $listed = ((Invoke-Program -FilePath $claude.Path -Arguments @('plugin', 'marketplace', 'list')) -join "`n") -match '(?m)^\s*\W*\s*cuff-code\s*$'
             if (-not $listed) {
-                $out = Invoke-Program -FilePath $claude.Source -Arguments @('plugin', 'marketplace', 'add', 'cmthoman-dev/cuff-code') -MergeErrors
+                $out = Invoke-Program -FilePath $claude.Path -Arguments @('plugin', 'marketplace', 'add', 'cmthoman-dev/cuff-code') -MergeErrors
                 if ($LASTEXITCODE -ne 0) { throw ('Claude Code could not add the marketplace: ' + (($out | Select-Object -Last 2) -join ' ')) }
             }
-            $out = Invoke-Program -FilePath $claude.Source -Arguments @('plugin', 'install', ($pluginName + '@cuff-code')) -MergeErrors
+            $out = Invoke-Program -FilePath $claude.Path -Arguments @('plugin', 'install', ($pluginName + '@cuff-code')) -MergeErrors
             if ($LASTEXITCODE -ne 0) { throw ('Claude Code could not install the plugin: ' + (($out | Select-Object -Last 2) -join ' ')) }
             'installed (' + $pluginName + ')'
         }
@@ -442,7 +646,7 @@ if ($doTask) {
     if ($taskHave) {
         [void]$already.Add('The logon task "Cuff Code bridge" exists')
     } else {
-        $startPs1 = Get-StartScript -Root $root
+        $startPs1 = if ($doInstall) { Join-Path $installRoot 'start.ps1' } else { Get-StartScript -Root $root }
         Add-Step 'Start the bridge when you sign in' ('A scheduled task "Cuff Code bridge" for your account, with no window: ' + $startPs1) {
             $action = New-ScheduledTaskAction -Execute 'powershell.exe' -Argument ('-NoProfile -WindowStyle Hidden -ExecutionPolicy Bypass -File "' + $startPs1 + '"')
             $trigger = New-ScheduledTaskTrigger -AtLogOn -User $env:USERNAME
@@ -455,7 +659,7 @@ if ($doTask) {
 
 # Start or restart the bridge.
 $running = Test-Port -Port $effectivePort
-$settingsWillChange = $missing.Count -gt 0
+$settingsWillChange = $missing.Count -gt 0 -or $claudeSettings.Count -gt 0 -or $doInstall
 if ($NoStart) {
     [void]$notes.Add('The bridge is not started (-NoStart).')
 } elseif ($running -and -not $settingsWillChange) {
@@ -550,9 +754,11 @@ if ($plan.Count -eq 0) { Write-Host 'Nothing needed changing: this computer is a
 else { Write-Host ('Setup finished in ' + $(if ($took.TotalMinutes -ge 1) { ([int][Math]::Floor($took.TotalMinutes)).ToString() + ' min ' } else { '' }) + $took.Seconds + ' s. ' + $plan.Count + ' step(s) done.') }
 if ($forYou.Count -gt 0) {
     Write-Host ''
-    Write-Host 'One step is left for you. Open PowerShell as administrator and run:'
-    foreach ($c in $forYou) { Write-Host ('  ' + $c) }
-    Write-Host 'Until then the phone cannot reach the bridge.'
+    Write-Host 'Firewall rules were not added by this installation. You can add them manually with the following command in an elevated PowerShell prompt:'
+    Write-Host ''
+    foreach ($c in $forYou) { Write-Host $c }
+    Write-Host ''
+    Write-Host 'Until then Cuff Code apps cannot reach the bridge.'
 }
 Write-Host ''
 Write-Host 'Next'
@@ -562,4 +768,4 @@ else { Write-Host '  2. Open the pairing page, press Show pairing code and scan 
 Write-Host ('     node "' + $startJs + '" --setup')
 Write-Host ''
 Write-Host ('Check it any time:  node "' + $startJs + '" --doctor')
-Write-Host ('Remove it:          ' + (Join-Path $root 'uninstall.ps1') + '  (-WhatIf shows what it would do)')
+Write-Host ('Remove it:          ' + (Join-Path $(if ($doInstall -and $version) { Join-Path $installRoot ('versions\' + $version) } else { $root }) 'uninstall.ps1') + '  (-WhatIf shows what it would do)')

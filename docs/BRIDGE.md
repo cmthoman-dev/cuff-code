@@ -212,7 +212,8 @@ along, and the speech server is started from the new version's `server.py` with 
 its own in `bridge\stt` as before.
 
 The folder is `%LOCALAPPDATA%\cuff-code` on Windows and `$XDG_DATA_HOME/cuff-code` (default
-`~/.local/share/cuff-code`) elsewhere; `CUFF_INSTALL_DIR` or `--root` names another, and an `update.js`
+`~/.local/share/cuff-code`) elsewhere; `CUFF_INSTALL_DIR` (in the environment, or in `config.json`, where `install.ps1`
+saves the folder you chose) or `--root` names another, and an `update.js`
 that runs from `<install folder>/versions/<v>/bridge` uses its own. The pointers are text files because a link
 needs rights on Windows that an ordinary account may not have. `start.js` and `start.ps1` read `current`:
 run from any copy that is not a git checkout (the bundle you unpacked, the plugin's copy), they start the
@@ -446,6 +447,7 @@ Restart the bridge after a change.
 | `CUFF_RC_IDLE_HOURS` / `CUFF_RC_PREFIX` | `24` / `Watch: ` | Hours after which an idle background session is stopped (0: never); the prefix of the name a session has in the apps when it starts. |
 | `CUFF_STATE_DIR` | `~/.cuffcode` | Where the bridge keeps all its files. Another folder lets a second bridge (on another port) be tried without sharing state. Environment only: it says where `config.json` is, so it cannot be a key in it. |
 | `CLAUDE_CONFIG_DIR` | `~/.claude` | Not a bridge setting but Claude Code's own: the folder of the login the bridge treats as this computer's own (its `projects` and `.credentials.json`; the bridge, `restart-sessions.js` and the chats it starts follow it). Extra accounts get their own value of it. |
+| `CUFF_CLAUDE_CONFIG_DIR` | none | The same folder, as a bridge setting: it can be in `config.json` (the installer saves it there when it is not `~/.claude`), and wins over `CLAUDE_CONFIG_DIR`. |
 | `CUFF_NEW_MODEL` / `CUFF_NEW_EFFORT` | `claude-opus-5-5` / `medium` | What a new Claude Code chat from the watch starts on. |
 | `CUFF_RELAY_RENEW` / `CUFF_RELAY_RENEW_AT` | off / `500000` | `1` lets the bridge ask a project's coordinator for a fresh Watch relay thread when the old one's context reaches that many tokens. |
 | `CUFF_TTS_DISTRO` / `CUFF_TTS_PORT` | `tontaube` / `8478` | The WSL distro holding the speech server, and its port. |
@@ -471,7 +473,8 @@ Restart the bridge after a change.
 | `CUFF_VOICE_MATCH` | `0.45` | Read by the dictation server: how close a half second must sound to your voiceprint to count as you, when the bridge does not say. The watch's Voice match strictness (Strict 0.55, Normal 0.45, Loose 0.38, Very loose 0.30) is what is normally used; leave this alone. |
 | `CUFF_VOICEPRINT` | `voiceprint.npy` in the state folder | Read by the dictation server: the voiceprint file to compare with. Only for trying a server by hand. |
 | `HF_HOME`, `HF_HUB_CACHE` | `~/.cache/huggingface` | Hugging Face's own variables: where the downloaded dictation models are kept. The doctor looks there when they are set. |
-| `CUFF_DESKTOP_DIR` | the Claude desktop app's data folder | Where to read desktop session titles and links (`%APPDATA%\Claude`, `~/Library/Application Support/Claude`, `~/.config/Claude`). |
+| `CUFF_DESKTOP_DIR` | the Claude desktop app's data folder | Where to read desktop session titles and links. Found each time the bridge starts: `%APPDATA%\Claude`, a Windows package's own folder (`%LOCALAPPDATA%\Packages\Claude_...\LocalCache\Roaming\Claude`) or `%LOCALAPPDATA%\Claude-3p`, whichever has Claude Code sessions and was used last; `~/Library/Application Support/Claude`; `~/.config/Claude`. |
+| `CUFF_INSTALL_DIR`, `CUFF_STT_HOME` | `%LOCALAPPDATA%\cuff-code`, and `stt` in it | Where releases are installed, and the dictation setup ([Versions and updating](#versions-and-updating)). The installer saves them when you choose other folders. Changing one does not move anything. |
 | `CUFF_LOG` | off | `1` prints each request the bridge receives. |
 
 ## The Claude CLI's saved login

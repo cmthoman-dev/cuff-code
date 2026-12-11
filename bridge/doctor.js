@@ -246,7 +246,7 @@ async function runChecks(d) {
   const sttPort = Number(setting(d, config, 'CUFF_STT_PORT', '8791')) || 8791;
   // The speech setup (.venv, models/) is in the speech home: bridge/stt in a checkout, <install folder>/stt in a
   // release install (so every version finds it; releases.js).
-  const sttHome = speechHome(bridgeDir, d.env || {});
+  const sttHome = speechHome(bridgeDir, { CUFF_STT_HOME: setting(d, config, 'CUFF_STT_HOME', '') });
   const venvPython = path.join(sttHome, '.venv', d.platform === 'win32' ? 'Scripts' : 'bin', d.platform === 'win32' ? 'python.exe' : 'python');
   const dictation = d.exists(venvPython);
   if (d.platform !== 'win32') add(ok('speech', 'dictation on this computer is Windows-only: not used here'));

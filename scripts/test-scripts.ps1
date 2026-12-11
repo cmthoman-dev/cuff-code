@@ -648,7 +648,7 @@ Test-Case 'a window that cannot be asked takes the defaults (the safe ones), and
 }
 Test-Case 'the pinned prerequisites: exact ids and versions, and only those go on a winget command line' {
     $pins = Get-Prerequisites -Root $root
-    Assert-Equal (($pins.Keys | Sort-Object) -join ',') 'claude,git,node,python'
+    Assert-Equal (($pins.Keys | Sort-Object) -join ',') 'git,node,python'
     foreach ($k in $pins.Keys) { Assert-That ($pins[$k].Version -match '^\d+(\.\d+){1,3}$') ($k + ' has no exact version: ' + $pins[$k].Version) }
     $a = Get-WingetArguments -Pin $pins['node']
     Assert-Equal ($a[0..7] -join ' ') ('install --id OpenJS.NodeJS.LTS --exact --version ' + $pins['node'].Version + ' --source winget')
@@ -658,6 +658,215 @@ Test-Case 'the pinned prerequisites: exact ids and versions, and only those go o
     Set-Content (Join-Path $bad 'scripts\prerequisites.json') '{ "a": { "name": "A", "id": "Some.Pkg", "version": ">=1.0" }, "b": { "name": "B", "id": "Some.Pkg --override x", "version": "1.2.3" }, "c": { "name": "C", "id": "-evil", "version": "1.2.3" }, "ok": { "name": "Ok", "id": "Some.Pkg", "version": "1.2.3" } }'
     Assert-Equal ((Get-Prerequisites -Root $bad).Keys -join ',') 'ok'
     Assert-Equal (Get-Prerequisites -Root (Join-Path $tmp 'pins-none')).Count 0
+}
+
+New-Item -ItemType Directory (Join-Path $tmp 'claude\projects'), (Join-Path $tmp 'desktop') -Force | Out-Null
+
+Start-Group 'Install folders'
+Test-Case 'a folder to install in: its own, on a local drive, new or empty; anything else is refused with a reason' {
+    $d = Join-Path $tmp 'if'; $empty = Join-Path $d 'empty'; $full = Join-Path $d 'full'
+    New-Item -ItemType Directory $empty, $full | Out-Null; Set-Content (Join-Path $full 'mine.txt') 'x'
+    foreach ($good in $empty, (Join-Path $d 'new'), ('"' + (Join-Path $d 'a b') + '"')) { $r = Test-InstallFolder -Path $good; Assert-That $r.Ok ($good + ': ' + $r.Reason) }
+    Assert-Equal (Test-InstallFolder -Path (Join-Path $d 'x\..\new\')).Path (Join-Path $d 'new')
+    foreach ($bad in '', 'cuff-code', '..\x', 'C:', 'C:\', 'C:x', '\\server\share\x', 'C:\a*b', 'C:\a:b', 'C:\%TEMP%\x', $HOME, $env:LOCALAPPDATA, (Join-Path $env:ProgramFiles 'Cuff Code'), (Join-Path $env:SystemRoot 'x'), $full, (Join-Path $full 'mine.txt')) {
+        $r = Test-InstallFolder -Path $bad
+        Assert-That (-not $r.Ok -and $r.Reason) ('accepted: ' + $bad)
+    }
+    Assert-That (Test-InstallFolder -Path $full -Ours @($full)).Ok 'our own folder was refused'
+}
+Test-Case 'the saved folder is where every part looks: the scripts, and the bridge''s own rule' {
+    $st = Join-Path $tmp 'if-state'; $chosen = Join-Path $tmp 'if-chosen'; New-Item -ItemType Directory $st | Out-Null
+    $saved = $env:CUFF_INSTALL_DIR, $env:CUFF_STT_HOME, $env:CUFF_STATE_DIR
+    try {
+        $env:CUFF_INSTALL_DIR = ''; $env:CUFF_STT_HOME = ''; $env:CUFF_STATE_DIR = $st
+        Assert-Equal (Get-InstallRoot -Config (Read-ConfigFile -StateDir $st)) (Join-Path $env:LOCALAPPDATA 'cuff-code')
+        Add-MissingSettings -Config (Read-ConfigFile -StateDir $st) -Missing ([ordered]@{ CUFF_INSTALL_DIR = $chosen; CUFF_STT_HOME = (Join-Path $chosen 'elsewhere\stt') })
+        $c = Read-ConfigFile -StateDir $st
+        Assert-Equal (Get-InstallRoot -Config $c) $chosen
+        Assert-Equal (Get-SpeechHome -Root (Join-Path $chosen 'versions\2.1.0') -Config $c) (Join-Path $chosen 'elsewhere\stt')
+        $js = (& $node.Path -e "console.log(require(process.argv[1]).installRoot())" (Join-Path $root 'bridge\releases.js')) -join ''
+        Assert-Equal $js $chosen
+    } finally { $env:CUFF_INSTALL_DIR, $env:CUFF_STT_HOME, $env:CUFF_STATE_DIR = $saved }
+}
+Test-Case 'a folder for the prerequisites reaches winget; Claude Code keeps its own place' {
+    $pins = Get-Prerequisites -Root $root
+    $a = Get-WingetArguments -Pin $pins['node'] -Location (Get-ToolLocation -Key 'node' -ToolsDir 'D:\tools')
+    Assert-Equal ($a[-2..-1] -join ' ') '--location D:\tools\nodejs'
+    Assert-That (-not ((Get-WingetArguments -Pin $pins['node']) -contains '--location')) 'a location without one chosen'
+    Assert-Equal (Get-ToolLocation -Key 'claude' -ToolsDir 'D:\tools') ''
+    Assert-Equal (Get-ToolLocation -Key 'git' -ToolsDir '') ''
+}
+Test-Case 'a new folder outside the profile is closed to other accounts; one in it, or one with things in it, is left as it is' {
+    $savedHome = $HOME
+    try {
+        Set-Variable -Name HOME -Value (Join-Path $tmp 'no-profile') -Force
+        $made = Join-Path $tmp 'if-made'; New-InstallFolder -Path $made
+        Assert-That (Test-OwnerOnlyAcl -Path $made) ('others can open it: ' + (@(Get-AclOthers -Path $made) -join ', '))
+        $has = Join-Path $tmp 'if-has'; New-Item -ItemType Directory $has | Out-Null; Set-Content (Join-Path $has 'a') 'x'
+        New-InstallFolder -Path $has
+        Assert-That (-not (Get-Acl -LiteralPath $has).AreAccessRulesProtected) 'a folder with things in it was changed'
+        Set-Variable -Name HOME -Value $tmp -Force
+        $in = Join-Path $tmp 'if-in'; New-InstallFolder -Path $in
+        Assert-That (-not (Get-Acl -LiteralPath $in).AreAccessRulesProtected) 'a folder in the profile was changed'
+    } finally { Set-Variable -Name HOME -Value $savedHome -Force }
+}
+Test-Case 'an unpacked bundle installs where it is told; a clone and an existing install refuse another folder' {
+    $b = Join-Path $tmp 'if-bundle'; $to = Join-Path $tmp 'if to'; $st = Join-Path $tmp 'if-bundle-state'; $lad = Join-Path $tmp 'if-lad'
+    New-Item -ItemType Directory $b, $lad | Out-Null
+    foreach ($x in 'install.ps1', 'VERSION', 'bridge', 'scripts') { Copy-Item -Recurse (Join-Path $root $x) (Join-Path $b $x) }
+    $saved = $env:LOCALAPPDATA, $env:PATH, $env:CUFF_STATE_DIR, $env:CUFF_INSTALL_DIR
+    try {
+        $env:LOCALAPPDATA = $lad; $env:PATH = $standinBin + ';' + $env:PATH; $env:CUFF_STATE_DIR = $st; $env:CUFF_INSTALL_DIR = ''
+        $opts = @('-WhatIf', '-Plugin', '-NodePath', $node.Path, '-Port', [string]$port, '-StateDir', $st, '-ClaudePath', $standinBin, '-ClaudeConfigDir', (Join-Path $tmp 'claude'))
+        $r = Invoke-Child -File (Join-Path $b 'install.ps1') -Arguments ($opts + '-InstallDir', $to)
+        Assert-Equal $r.Code 0 $r.Text
+        $flat = $r.Text -replace '\s+', ' '
+        Assert-That ($flat.Contains('Install Cuff Code') -and $flat.Contains('In ' + $to + ': version')) $r.Text
+        Assert-That ($flat.Contains('CUFF_INSTALL_DIR = ' + $to)) ('the folder is not saved: ' + $r.Text)
+        Assert-That (-not (Test-Path $to) -and -not (Test-Path $st)) '-WhatIf made something'
+        $r = Invoke-Child -File (Join-Path $b 'install.ps1') -Arguments $opts
+        Assert-That ((($r.Text -replace '\s+', ' ').Contains('In ' + (Join-Path $lad 'cuff-code'))) -and -not $r.Text.Contains('CUFF_INSTALL_DIR')) ('the default: ' + $r.Text)
+        New-Item -ItemType Directory (Join-Path $lad 'cuff-code') | Out-Null; Set-Content (Join-Path $lad 'cuff-code\current') '2.1.0'
+        $r = Invoke-Child -File (Join-Path $b 'install.ps1') -Arguments ($opts + '-InstallDir', $to)
+        Assert-That ($r.Code -eq 1 -and $r.Text.Contains('already installed')) $r.Text
+        $r = Invoke-Child -File (Join-Path $b 'install.ps1') -Arguments $opts
+        Assert-That ($r.Code -eq 0 -and -not $r.Text.Contains('Install Cuff Code')) ('installed over an install: ' + $r.Text)
+        if (Test-Path -LiteralPath (Join-Path $root '.git')) {
+            $r = Invoke-Child -File (Join-Path $root 'install.ps1') -Arguments ($opts + '-InstallDir', $to)
+            Assert-That ($r.Code -eq 1 -and $r.Text.Contains('git clone')) $r.Text
+        }
+        $r = Invoke-Child -File (Join-Path $b 'install.ps1') -Arguments ($opts + '-DataDir', 'C:\')
+        Assert-That ($r.Code -eq 1 -and $r.Text.Contains('whole drive')) $r.Text
+    } finally { $env:LOCALAPPDATA, $env:PATH, $env:CUFF_STATE_DIR, $env:CUFF_INSTALL_DIR = $saved }
+}
+
+Start-Group 'Finding Claude'
+# A child PowerShell in a made-up profile (nothing of this computer's Claude is seen), with [Answers] typed into it, or
+# unable to ask when there are none.
+function Invoke-InstallIn {
+    param([string]$Profile, [string[]]$Arguments, [string[]]$Answers = @(), [string]$Path = '')
+    $names = 'HOMEDRIVE', 'HOMEPATH', 'USERPROFILE', 'APPDATA', 'LOCALAPPDATA', 'PATH', 'CUFF_CLAUDE_BIN', 'CUFF_CLAUDE_CONFIG_DIR', 'CLAUDE_CONFIG_DIR', 'CUFF_DESKTOP_DIR', 'CUFF_STATE_DIR', 'CUFF_INSTALL_DIR', 'CUFF_PORT'
+    $saved = @{}; foreach ($n in $names) { $saved[$n] = [Environment]::GetEnvironmentVariable($n) }
+    try {
+        foreach ($n in 'CUFF_CLAUDE_BIN', 'CUFF_CLAUDE_CONFIG_DIR', 'CLAUDE_CONFIG_DIR', 'CUFF_DESKTOP_DIR', 'CUFF_STATE_DIR', 'CUFF_INSTALL_DIR') { [Environment]::SetEnvironmentVariable($n, $null) }
+        $env:HOMEDRIVE = $Profile.Substring(0, 2); $env:HOMEPATH = $Profile.Substring(2); $env:USERPROFILE = $Profile
+        $env:APPDATA = Join-Path $Profile 'AppData\Roaming'; $env:LOCALAPPDATA = Join-Path $Profile 'AppData\Local'
+        foreach ($d in $env:APPDATA, $env:LOCALAPPDATA) { New-Item -ItemType Directory -Force $d | Out-Null }
+        $env:CUFF_PORT = [string]$port
+        $sys = Join-Path $env:SystemRoot 'System32'
+        $gitDir = Split-Path (Get-Command git -CommandType Application | Select-Object -First 1).Source -Parent
+        $env:PATH = (@($Path, $sys, (Join-Path $sys 'WindowsPowerShell\v1.0'), $gitDir) | Where-Object { $_ }) -join ';'
+        $all = @('-WhatIf', '-NoBrowser', '-NodePath', $node.Path, '-StateDir', (Join-Path $Profile 'state')) + $Arguments
+        if ($Answers.Count -eq 0) { return (Invoke-Child -File (Join-Path $root 'install.ps1') -Arguments $all) }
+        $o = Join-Path $tmp ('ask-' + [guid]::NewGuid().ToString('N') + '.txt')
+        [IO.File]::WriteAllText($o + '.in', (($Answers -join "`r`n") + "`r`n"))
+        $argList = @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', ('"' + (Join-Path $root 'install.ps1') + '"')) + @($all | ForEach-Object { '"' + $_ + '"' } | ForEach-Object { if ($_ -match '^"-') { $_.Trim('"') } else { $_ } })
+        $p = Start-Process -FilePath (Join-Path $sys 'WindowsPowerShell\v1.0\powershell.exe') -ArgumentList $argList -NoNewWindow -PassThru -RedirectStandardInput ($o + '.in') -RedirectStandardOutput $o -RedirectStandardError ($o + '.err')
+        $null = $p.Handle
+        if (-not $p.WaitForExit(120000)) { $p.Kill(); throw 'the installer did not end' }
+        return [pscustomobject]@{ Code = $p.ExitCode; Text = ([IO.File]::ReadAllText($o) + [IO.File]::ReadAllText($o + '.err')) }
+    } finally { foreach ($n in $names) { [Environment]::SetEnvironmentVariable($n, $saved[$n]) } }
+}
+$bare = Join-Path $tmp 'p-bare'; $full = Join-Path $tmp 'p-full'; $odd = Join-Path $tmp 'p odd'
+New-Item -ItemType Directory $bare, (Join-Path $full '.claude\projects'), (Join-Path $full '.local\bin'), (Join-Path $odd 'cfg\projects'), (Join-Path $odd 'desk\claude-code-sessions'), (Join-Path $odd 'bin') -Force | Out-Null
+Copy-Item (Join-Path $standinBin 'claude.exe') (Join-Path $full '.local\bin\claude.exe')
+Copy-Item (Join-Path $standinBin 'claude.exe') (Join-Path $odd 'bin\claude.exe')
+$oddArgs = @('-ClaudePath', (Join-Path $odd 'bin'), '-ClaudeConfigDir', (Join-Path $odd 'cfg'), '-ClaudeDesktopDir', (Join-Path $odd 'desk'))
+
+Test-Case 'Claude Code is a claude.exe that says so: named itself, by its folder, or by npm''s launcher' {
+    $npm = Join-Path $tmp 'c-npm'; $mod = Join-Path $npm 'node_modules\@anthropic-ai\claude-code\bin'; New-Item -ItemType Directory $mod -Force | Out-Null
+    Copy-Item (Join-Path $standinBin 'claude.exe') $mod; Set-Content (Join-Path $npm 'claude.cmd') '@echo off'
+    $apps = Join-Path $tmp 'c\WindowsApps'; New-Item -ItemType Directory $apps -Force | Out-Null; Copy-Item (Join-Path $standinBin 'claude.exe') $apps
+    foreach ($good in (Join-Path $odd 'bin\claude.exe'), (Join-Path $odd 'bin'), ('"' + (Join-Path $odd 'bin') + '"'), (Join-Path $npm 'claude.cmd')) { $r = Test-ClaudeProgram -Path $good; Assert-That ($r.Ok -and $r.Path -like '*\claude.exe' -and $r.Version -eq '2.1.999') ($good + ': ' + $r.Reason) }
+    foreach ($bad in '', 'claude', (Join-Path $tmp 'none'), $npm.Replace('c-npm', 'p-bare'), (Join-Path $env:SystemRoot 'System32\whoami.exe'), (Join-Path $apps 'claude.exe')) { Assert-That (-not (Test-ClaudeProgram -Path $bad).Ok) ('accepted: ' + $bad) }
+    Assert-That (-not (Test-ClaudeFolder -Path $odd -Kind config).Ok) 'any folder was taken for Claude Code''s'
+}
+Test-Case 'the desktop app''s folder: the installer and the bridge find the same one' {
+    $h = Join-Path $tmp 'd-home'; $saved = $env:APPDATA, $env:LOCALAPPDATA
+    $pack = Join-Path $h 'l\Packages\Claude_abc\LocalCache\Roaming\Claude'; $usual = Join-Path $h 'r\Claude'
+    New-Item -ItemType Directory $usual, $pack -Force | Out-Null
+    try {
+        $env:APPDATA = Join-Path $h 'r'; $env:LOCALAPPDATA = Join-Path $h 'l'
+        $js = { (& $node.Path -e "console.log(require(process.argv[1]).findDesktopDir())" (Join-Path $root 'bridge\claude-paths.js')) -join '' }
+        Assert-Equal (Find-ClaudeDesktopDir -Auto) ''; Assert-Equal (& $js) ''
+        Set-Content (Join-Path $pack 'config.json') '{}'
+        Assert-Equal (Find-ClaudeDesktopDir -Auto) $pack; Assert-Equal (& $js) $pack
+        (Get-Item (Join-Path $pack 'config.json')).LastWriteTimeUtc = [datetime]'2020-01-01'
+        Set-Content (Join-Path $usual 'config.json') '{}'
+        Assert-Equal (Find-ClaudeDesktopDir -Auto) $usual; Assert-Equal (& $js) $usual
+        New-Item -ItemType Directory (Join-Path $pack 'claude-code-sessions') | Out-Null
+        Assert-Equal (Find-ClaudeDesktopDir -Auto) $pack; Assert-Equal (& $js) $pack
+    } finally { $env:APPDATA, $env:LOCALAPPDATA = $saved }
+}
+Test-Case 'settings: the ones named are set or taken out, the rest stay' {
+    $d = Join-Path $tmp 'c-set'; New-Item -ItemType Directory $d | Out-Null
+    [IO.File]::WriteAllText((Join-Path $d 'config.json'), '{ "CUFF_HOST": "127.0.0.1", "CUFF_CLAUDE_BIN": "C:\\old.exe", "CUFF_DESKTOP_DIR": "C:\\old" }')
+    Set-ConfigSettings -Config (Read-ConfigFile -StateDir $d) -Changes ([ordered]@{ CUFF_CLAUDE_BIN = 'C:\new.exe'; CUFF_DESKTOP_DIR = '' })
+    $c = (Read-ConfigFile -StateDir $d).Data
+    Assert-Equal $c.CUFF_CLAUDE_BIN 'C:\new.exe'; Assert-Equal $c.CUFF_HOST '127.0.0.1'
+    Assert-That ($c.PSObject.Properties.Name -notcontains 'CUFF_DESKTOP_DIR') 'not taken out'
+}
+Test-Case 'unattended: found by itself where it is not on the PATH; not found, setup fails, says it is required, and changes nothing' {
+    $r = Invoke-InstallIn -Profile $full -Arguments @('-Yes')
+    Assert-Equal $r.Code 0 $r.Text
+    Assert-That ($r.Text.Contains((Join-Path $full '.local\bin\claude.exe')) -and $r.Text.Contains('CUFF_CLAUDE_BIN = ')) $r.Text
+    foreach ($p in @(@('-Yes'), @('-Yes', '-InstallMissing'), @('-Plugin'))) {
+        $r = Invoke-InstallIn -Profile $bare -Arguments $p
+        Assert-Equal $r.Code 1 $r.Text
+        $flat = $r.Text -replace '\s+', ' '
+        Assert-That ($flat.Contains('Claude Code was not found') -and $flat.Contains('must be installed first') -and $flat.Contains('https://claude.com/claude-code') -and $flat.Contains('-ClaudePath')) $r.Text
+    }
+    # Claude Code there, but never signed in: no folder of its own.
+    $r = Invoke-InstallIn -Profile $bare -Arguments @('-Yes', '-ClaudePath', (Join-Path $odd 'bin'))
+    Assert-That ($r.Code -eq 1 -and $r.Text.Contains('login and settings: not found') -and $r.Text.Contains('Claude Code is installed, but') -and -not $r.Text.Contains('Claude Code was not found')) $r.Text
+    Assert-That (-not (Test-Path (Join-Path $bare 'state'))) 'made something'
+}
+Test-Case 'the places can be named with options or in a file; an option wins; a wrong one, or an unknown setting, fails' {
+    $r = Invoke-InstallIn -Profile $bare -Arguments (@('-Yes') + $oddArgs)
+    Assert-Equal $r.Code 0 $r.Text
+    $flat = $r.Text -replace '\s+', ' '
+    foreach ($want in 'CUFF_CLAUDE_BIN', 'CUFF_CLAUDE_CONFIG_DIR', 'CUFF_DESKTOP_DIR') { Assert-That ($flat.Contains($want + ' = ')) ('not saved: ' + $want + $r.Text) }
+    $f = Join-Path $tmp 'places.json'
+    [IO.File]::WriteAllText($f, (@{ claudePath = (Join-Path $odd 'bin\claude.exe'); claudeConfigDir = (Join-Path $tmp 'nowhere'); claudeDesktopDir = (Join-Path $odd 'desk') } | ConvertTo-Json))
+    $r = Invoke-InstallIn -Profile $bare -Arguments @('-Yes', '-ConfigFile', $f, '-ClaudeConfigDir', (Join-Path $odd 'cfg'))
+    Assert-Equal $r.Code 0 $r.Text
+    $r = Invoke-InstallIn -Profile $full -Arguments @('-Yes', '-ConfigFile', $f)
+    Assert-That ($r.Code -eq 1 -and $r.Text.Contains('no such folder')) ('a wrong place was passed over: ' + $r.Text)
+    foreach ($badFile in '{ "claudPath": "C:\\x" }', '{ "claudePath": 7 }', '[1]', '{ nope') {
+        [IO.File]::WriteAllText($f, $badFile)
+        $r = Invoke-InstallIn -Profile $full -Arguments @('-Yes', '-ConfigFile', $f)
+        Assert-That ($r.Code -eq 1 -and $r.Text.Contains('-ConfigFile: ')) ($badFile + ': ' + $r.Text)
+    }
+}
+Test-Case 'asked: what is found is confirmed, picked anew, or setup is cancelled' {
+    $r = Invoke-InstallIn -Profile $full -Arguments @() -Answers @('1')
+    Assert-That ($r.Code -eq 0 -and $r.Text.Contains('Are these right?') -and $r.Text.Contains('The plan')) $r.Text
+    $r = Invoke-InstallIn -Profile $full -Arguments @() -Answers @('3')
+    Assert-That ($r.Code -eq 1 -and $r.Text.Contains('Setup was cancelled') -and -not $r.Text.Contains('The plan')) $r.Text
+    $r = Invoke-InstallIn -Profile $full -Arguments @() -Answers @('2', 'C:\no\such', (Join-Path $odd 'bin'), (Join-Path $odd 'cfg'), '', '1')
+    Assert-That ($r.Code -eq 0 -and $r.Text.Contains('There is no claude.exe there') -and (($r.Text -replace '\s+', ' ').Contains('CUFF_CLAUDE_CONFIG_DIR = ' + (Join-Path $odd 'cfg')))) $r.Text
+}
+Test-Case 'asked: a wrong answer is asked again, however often, and never answered for you' {
+    $r = Invoke-InstallIn -Profile $full -Arguments @() -Answers @('x', 'x', 'x', 'x', 'x', 'x', '3')
+    Assert-That ($r.Code -eq 1 -and $r.Text.Contains('Setup was cancelled') -and -not $r.Text.Contains('The plan')) $r.Text
+    $r = Invoke-InstallIn -Profile $full -Arguments @() -Answers @('2', 'C:\1', 'C:\2', 'C:\3', 'C:\4', 'C:\5', 'C:\6', (Join-Path $odd 'bin'), '', '', '3')
+    Assert-That ($r.Code -eq 1 -and $r.Text.Contains('Claude Code 2.1.999: ' + (Join-Path $odd 'bin\claude.exe'))) $r.Text
+    $script:answers = New-Object System.Collections.Queue; foreach ($a in @('D:\', 'x', '\\s\h', 'C:', 'C:\Windows\x', 'y:z', (Join-Path $tmp 'made-later'))) { $answers.Enqueue($a) }
+    function Read-Host { return $script:answers.Dequeue() }
+    Assert-Equal (Read-Folder -Question 'q' -Default 'C:\usual') (Join-Path $tmp 'made-later')
+    foreach ($a in @('maybe', 'x', '1', '2', 'n')) { $answers.Enqueue($a) }
+    Assert-Equal (Read-YesNo -Question 'q' -Default $true) $false
+}
+Test-Case 'the networks are named for a person' {
+    Assert-Equal (Format-Networks @([pscustomobject]@{ Network = 'Home'; Alias = 'Wi-Fi'; Address = '192.168.1.2' }, [pscustomobject]@{ Network = ''; Alias = 'vEthernet'; Address = '172.20.0.1' })) 'Home (192.168.1.2), vEthernet (172.20.0.1)'
+}
+Test-Case 'asked, and Claude Code is not there: pick it, or cancel; a window that cannot answer cancels' {
+    $r = Invoke-InstallIn -Profile $bare -Arguments @() -Answers @('3')
+    Assert-That ($r.Code -eq 1 -and $r.Text.Contains('Setup was cancelled') -and $r.Text.Contains('https://claude.com/claude-code')) $r.Text
+    $r = Invoke-InstallIn -Profile $bare -Arguments @() -Answers @('1', (Join-Path $odd 'bin'), (Join-Path $odd 'cfg'), '', '1')
+    Assert-That ($r.Code -eq 0 -and $r.Text.Contains('The plan')) $r.Text
+    $r = Invoke-InstallIn -Profile $bare -Arguments @()
+    Assert-That ($r.Code -eq 1 -and $r.Text.Contains('Setup was cancelled')) $r.Text
 }
 
 Start-Group 'install.ps1'
@@ -676,11 +885,11 @@ Test-Case 'a missing prerequisite stops with the publisher link and installs not
     $savedPath = $env:PATH
     try {
         $env:PATH = $emptyBin
-        $r = Invoke-Child -File (Join-Path $root 'install.ps1') -Arguments @('-WhatIf', '-StateDir', (Join-Path $tmp 'state-none'), '-NodePath', (Join-Path $tmp 'no-such-node.exe'))
+        $r = Invoke-Child -File (Join-Path $root 'install.ps1') -Arguments @('-ClaudePath', $standinBin, '-ClaudeConfigDir', (Join-Path $tmp 'claude'), '-WhatIf', '-StateDir', (Join-Path $tmp 'state-none'), '-NodePath', (Join-Path $tmp 'no-such-node.exe'))
         $out = $r.Text; $code = $r.Code
     } finally { $env:PATH = $savedPath }
     Assert-Equal $code 1 $out
-    foreach ($want in 'https://nodejs.org/en/download', 'https://claude.com/claude-code', 'https://git-scm.com/downloads', 'not installed for you') { Assert-That ($out.Contains($want)) ('missing: ' + $want + "`n" + $out) }
+    foreach ($want in 'https://nodejs.org/en/download', 'https://git-scm.com/downloads', 'not installed for you') { Assert-That ($out.Contains($want)) ('missing: ' + $want + "`n" + $out) }
     Assert-That (-not (Test-Path (Join-Path $tmp 'state-none'))) 'created a folder'
 }
 Test-Case 'what is missing is installed only when asked, with winget, at the pinned versions' {
@@ -694,22 +903,22 @@ Test-Case 'what is missing is installed only when asked, with winget, at the pin
     try {
         $env:PATH = $bin
         # Not asked for: the links, as before, with a word that setup could do it; winget is not run.
-        $r = Invoke-Child -File (Join-Path $root 'install.ps1') -Arguments @('-Yes', '-NoStart', '-NoBrowser', '-StateDir', $st, '-NodePath', (Join-Path $tmp 'no-such-node.exe'))
+        $r = Invoke-Child -File (Join-Path $root 'install.ps1') -Arguments @('-ClaudePath', $standinBin, '-ClaudeConfigDir', (Join-Path $tmp 'claude'), '-Yes', '-NoStart', '-NoBrowser', '-StateDir', $st, '-NodePath', (Join-Path $tmp 'no-such-node.exe'))
         Assert-Equal $r.Code 1 $r.Text
         Assert-That ($r.Text.Contains('not installed for you') -and $r.Text.Contains('-InstallMissing')) $r.Text
         Assert-That (-not (Test-Path $asked)) 'winget was run without being asked'
         # Asked for: one winget call each, that exact package and version.
-        $r = Invoke-Child -File (Join-Path $root 'install.ps1') -Arguments @('-Yes', '-InstallMissing', '-NoStart', '-NoBrowser', '-StateDir', $st, '-NodePath', (Join-Path $tmp 'no-such-node.exe'))
+        $r = Invoke-Child -File (Join-Path $root 'install.ps1') -Arguments @('-ClaudePath', $standinBin, '-ClaudeConfigDir', (Join-Path $tmp 'claude'), '-Yes', '-InstallMissing', '-NoStart', '-NoBrowser', '-StateDir', $st, '-NodePath', (Join-Path $tmp 'no-such-node.exe'))
     } finally { $env:PATH = $savedPath }
     Assert-That (Test-Path $asked) ('winget was not run: ' + $r.Text)
     $lines = @(Get-Content $asked)
     $pins = Get-Prerequisites -Root $root
-    foreach ($k in 'node', 'claude', 'git') {
+    foreach ($k in 'node', 'git') {
         $want = 'install --id ' + $pins[$k].Id + ' --exact --version ' + $pins[$k].Version + ' --source winget'
         Assert-That (@($lines | Where-Object { $_.StartsWith($want) }).Count -eq 1) ('not asked once for ' + $k + ': ' + ($lines -join ' | '))
     }
-    Assert-Equal $lines.Count 3
-    Assert-That ($r.Text.Contains('Installing what is missing')) $r.Text
+    Assert-Equal $lines.Count 2
+    Assert-That ($r.Text.Contains('Installing missing components')) $r.Text
 }
 Test-Case 'a step that fails stops setup, and the script ends with a non-zero exit code' {
     # The bridge folder cannot be made: where its parent should be is a file.

@@ -42,7 +42,7 @@ them. Every screen is covered in the [user guide](docs/GUIDE.md).
 
 - Windows 10 or 11. The project is built and tested there. macOS and Linux are untested: the bridge is
   plain Node.js and should run, but `install.sh` and the plugin's hooks have only been tried under Git Bash.
-- [Claude Code](https://claude.com/claude-code), signed in.
+- [Claude Code](https://claude.com/claude-code), installed first and signed in. It does not come with Cuff Code.
 - [Node.js](https://nodejs.org/en/download) 18 or later (use a current LTS release) and
   [git](https://git-scm.com/downloads).
 - A Wear OS watch, paired with an Android phone that has Google Play services. It is used on Wear OS 3
