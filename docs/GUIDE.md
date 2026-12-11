@@ -982,7 +982,7 @@ quiet ongoing one that shows while conversation mode waits for a reply, reads on
 
 <img src="guide/annotated/settings-8.png" width="340" alt="Settings: chats and projects">
 
-1. **Archived chats**: the chats you archived on the watch ([below](#archived-chats)).
+1. **Archived chats**: the chats you archived on the watch or in the Claude desktop app ([below](#archived-chats)).
 2. **Haiku relay fallback**: off (to start with), project chats are read with the computer's own
    login only, which costs nothing. On, Haiku can step in when that fails.
 
@@ -990,8 +990,9 @@ quiet ongoing one that shows while conversation mode waits for a reply, reads on
 
 <img src="guide/annotated/archived.png" width="340" alt="Archived chats">
 
-1. **An archived chat**: tap to bring it back. Archiving only hides a chat on the watch; the
-   Claude app's archive isn't changed.
+1. **An archived chat**: tap to bring it back. Archiving a chat on the watch only hides it there; the
+   Claude app's archive isn't changed. A chat archived in the Claude desktop app is put here by itself, and bringing
+   it back here doesn't change it there. The number on a folder doesn't count archived chats.
 
 ### Background workers
 

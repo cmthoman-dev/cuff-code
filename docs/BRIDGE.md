@@ -903,6 +903,7 @@ All under `%USERPROFILE%\.cuffcode\` (`~/.cuffcode/`):
 | `runs.json`, `runs/` | The `claude` processes of chats the bridge runs, and their output, so a restarted bridge can follow them. |
 | `moves.json` | Sessions currently working in a git worktree: the worktree folder, where their transcript lives, and their original folder. Written by the plugin's hook (`bridge/moves.js`); `ExitWorktree` removes the entry. |
 | `archived.json` | Chats archived from the watch. |
+| `restored.json` | Chats archived in the Claude desktop app that were brought back on the watch. |
 | `settings.json` | What the watch sets on the bridge: the Haiku relay fallback, and the background worker limits (`workers`: `max`, `model`, `effort`). |
 | `worker-hooks.json`, `workers/` | The hook that holds background workers to those limits in chats the bridge runs (`bridge/workers.js`; the cuff-code plugin runs the same script in every other session), and, in `workers/<session>.json`, the workers each chat was just allowed, one entry per Agent call (used with the chat's transcript to count what is running; alone only if the transcript can't be read), with a brief `workers/<session>.lock` while a hook updates it. A chat's own limits are kept in `session-models.json`. |
 | `voice.json` | The computer voice, speaking style and model picked on the watch. |
@@ -946,7 +947,7 @@ plugin's hook can tell the bridge from another program on the port before it sen
 | `GET`/`POST /api/settings` | What the watch switches on the bridge: the Haiku relay fallback and the background worker limits (`settings.json`). The answer also has `version`, the bridge's version ([Versions and updating](#versions-and-updating)), and `apps`: the watch and phone apps' versions as they last said them (`watch`, `phone`; empty for one not heard from). The apps say theirs with each request, in the `X-Cuff-Watch` and `X-Cuff-Phone` headers (a request the phone relays for the watch carries both); only a well-formed version is kept. |
 | `GET`/`POST /api/model` | A session's model and effort. |
 | `GET /api/usage` | Weekly usage (of the chat's account) and a chat's context use, for the rings; also `fiveHour` and `fable` (the Fable models' own weekly limit), each -1 where the plan has none (or where the bridge has never read it: when it can only read the weekly figure, from a model turn, the last `fable` stays, and `bridge.log` says why). They come from one request to the usage endpoint with the CLI's own login. |
-| `GET /api/archived`, `POST /api/archive` | The watch's archive list. |
+| `GET /api/archived`, `POST /api/archive` | The archive: chats put away from the watch, and those archived in the Claude desktop app (its session records' `isArchived`). Neither is in any list, nor in a folder's count. |
 | `GET /api/picture` | `?id=`: a picture in a chat, as `{data, type}` (base64; `image/jpeg`, a small copy) or, from a bridge that can't make small copies, `{data, type, raw: true}`, the picture as it is. Which pictures, and the reasons one is not shown: [Pictures](#pictures). |
 | `POST /api/voice`, `GET`/`POST /api/voices` | Starts the speech server; lists and picks voices, style and model. |
 | `POST`/`GET /api/speech` | Speech for a text, as Opus in pieces. |
