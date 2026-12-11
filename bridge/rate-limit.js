@@ -22,4 +22,11 @@ function usageOfLine(line, now = Date.now()) {
   };
 }
 
-module.exports = { usageOfLine };
+// The account's figures once such an event is in: it names no Fable figure, which only the account's own
+// usage reading has, so the one from there is kept ([had]: the figures so far, if any).
+function usageWith(had, u) {
+  const fable = had && typeof had.fable === 'number' ? had.fable : -1;
+  return { ...u, fable, fableResets: (had && had.fableResets) || 0 };
+}
+
+module.exports = { usageOfLine, usageWith };

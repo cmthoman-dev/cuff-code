@@ -69,7 +69,8 @@ scroll. A long press does something extra where this guide says so. In a chat, s
    when they last changed. *Working…* means Claude is busy in it; *Waiting for permission* that it is
    blocked on a permission prompt ([in the chat](#answering-a-permission-prompt-in-the-chat)); *Paused* means it belongs to a
    claude.ai account the Claude app isn't signed in to, so it can't answer until you switch the app
-   to that account. Long-press one to archive it.
+   to that account. That is only a project's thread, or a chat of an account the bridge isn't signed in to
+   either: any other chat the bridge answers itself, on the chat's own account. Long-press one to archive it.
 2. **Another session**: open any of them to read and reply.
 3. **Quick chats**: questions not tied to a folder. Below them are **Folders** and **Settings**.
 
