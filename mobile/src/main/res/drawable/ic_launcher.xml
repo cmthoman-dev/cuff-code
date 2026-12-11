@@ -1,27 +1,30 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- The voice wave from the recording screen: bars along an arch, tallest (newest) in the middle. -->
+<!-- A watch with a speech bubble on its screen, and in it the voice mark from the Reply button. -->
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
     android:width="48dp"
     android:height="48dp"
     android:viewportWidth="48"
     android:viewportHeight="48">
     <path android:fillColor="#2A201C" android:pathData="M24,0a24,24 0,1 1,0 48a24,24 0,1 1,0 -48z" />
-            <path android:strokeColor="#72D97757" android:strokeWidth="2.6" android:strokeLineCap="round"
-                android:pathData="M7.55,23.50L9.71,24.75" />
-            <path android:strokeColor="#95D97757" android:strokeWidth="2.6" android:strokeLineCap="round"
-                android:pathData="M10.56,19.56L13.39,22.39" />
-            <path android:strokeColor="#B8D97757" android:strokeWidth="2.6" android:strokeLineCap="round"
-                android:pathData="M14.50,16.55L17.50,21.74" />
-            <path android:strokeColor="#DBD97757" android:strokeWidth="2.6" android:strokeLineCap="round"
-                android:pathData="M19.08,14.65L21.28,22.86" />
-            <path android:strokeColor="#FFD97757" android:strokeWidth="2.6" android:strokeLineCap="round"
-                android:pathData="M24.00,14.00L24.00,25.00" />
-            <path android:strokeColor="#DBD97757" android:strokeWidth="2.6" android:strokeLineCap="round"
-                android:pathData="M28.92,14.65L26.72,22.86" />
-            <path android:strokeColor="#B8D97757" android:strokeWidth="2.6" android:strokeLineCap="round"
-                android:pathData="M33.50,16.55L30.50,21.74" />
-            <path android:strokeColor="#95D97757" android:strokeWidth="2.6" android:strokeLineCap="round"
-                android:pathData="M37.44,19.56L34.61,22.39" />
-            <path android:strokeColor="#72D97757" android:strokeWidth="2.6" android:strokeLineCap="round"
-                android:pathData="M40.45,23.50L38.29,24.75" />
+    <group>
+        <clip-path android:pathData="M24,0a24,24 0,1 1,0 48a24,24 0,1 1,0 -48z" />
+        <!-- The middle 72 of the adaptive icon's 108. -->
+        <group android:scaleX="0.66667" android:scaleY="0.66667" android:translateX="-12" android:translateY="-12">
+            <!-- The strap, running off both ends. -->
+            <path android:fillColor="#9A5540" android:pathData="M44,0L64,0L67,30L41,30z M41,78L67,78L64,108L44,108z" />
+            <!-- The crown. -->
+            <path android:fillColor="#9A5540" android:pathData="M82,49.5h2.5a2,2 0,0 1,2 2v5a2,2 0,0 1,-2 2h-2.5z" />
+            <!-- A gap around the case. -->
+            <path android:fillColor="#2A201C" android:pathData="M23,54a31,31 0,1 1,62 0a31,31 0,1 1,-62 0z" />
+            <!-- The case. -->
+            <path android:fillColor="#D97757" android:pathData="M25,54a29,29 0,1 1,58 0a29,29 0,1 1,-58 0z" />
+            <!-- The screen. -->
+            <path android:fillColor="#1F1410" android:pathData="M28.5,54a25.5,25.5 0,1 1,51.0 0a25.5,25.5 0,1 1,-51.0 0z" />
+            <!-- The speech bubble. -->
+            <path android:fillColor="#D97757" android:pathData="M46,39h16a10,10 0,0 1,10 10v4a10,10 0,0 1,-10 10h-7l-8.4,8.2c-0.8,0.8 -2.1,0.2 -2.1,-0.9v-7.4a10,10 0,0 1,-8.5,-9.9v-4a10,10 0,0 1,10 -10z" />
+            <!-- The four bars of the Reply button's voice mark. -->
+            <path android:strokeColor="#1F1410" android:strokeWidth="3.4" android:strokeLineCap="round"
+                android:pathData="M45.70,48.99L45.70,53.01 M51.23,44.45L51.23,57.55 M56.77,46.92L56.77,55.08 M62.30,49.81L62.30,52.19" />
+        </group>
+    </group>
 </vector>

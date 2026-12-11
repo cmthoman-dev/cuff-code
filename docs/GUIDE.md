@@ -1,8 +1,12 @@
 # Cuff Code user guide
 
+<img src="guide/icon.svg" width="96" alt="The Cuff Code icon: a watch with a speech bubble on its screen">
+
 A tour of the watch app, screen by screen. The numbers on each picture match the list under it.
 Setup is in [SETUP.md](SETUP.md); how each part works behind the scenes is in
 [ARCHITECTURE.md](ARCHITECTURE.md).
+
+**Opening the app:** this icon is Cuff Code, in the watch's list of apps and on the phone.
 
 The pictures are the app's real screens, drawn on a PC with made-up chats (see
 [Updating the pictures](#updating-the-pictures)).
