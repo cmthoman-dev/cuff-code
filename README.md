@@ -1,3 +1,5 @@
+<img src="docs/guide/icon.svg" width="112" align="right" alt="The Cuff Code icon: a watch with a speech bubble on its screen">
+
 # Cuff Code
 
 Claude Code on your wrist.
