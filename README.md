@@ -142,6 +142,7 @@ held to the bridge's own key by the pairing code; a phone paired before that has
 - [docs/SETUP.md](docs/SETUP.md): setup, optional extras, updating and troubleshooting
 - [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md): how the parts fit together
 - [docs/BRIDGE.md](docs/BRIDGE.md): running the bridge, its settings and the plugin's hooks
+- [docs/MCP.md](docs/MCP.md): the optional read-only MCP server, for a Claude on another account
 - [docs/MODELS.md](docs/MODELS.md): speech model sources and licences
 - [docs/PRIVACY.md](docs/PRIVACY.md): what is stored and what leaves your devices
 

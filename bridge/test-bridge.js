@@ -67,7 +67,8 @@ function make() {
   let proc;
   let port;
   const b = {
-    root, at, sleep, encodeCwd, out: '',
+    root, at, sleep, encodeCwd, out: '', token: TOKEN,
+    get port() { return port; },
     fake(o) { fs.writeFileSync(at('fake', 'fake.json'), JSON.stringify(o)); },
     calls() { try { return fs.readFileSync(at('fake', 'calls.jsonl'), 'utf8').trim().split('\n').filter(Boolean).map((l) => JSON.parse(l)); } catch { return []; } },
     clearCalls() { try { fs.unlinkSync(at('fake', 'calls.jsonl')); } catch {} },
