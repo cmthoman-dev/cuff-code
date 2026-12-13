@@ -25,7 +25,7 @@ const DUET_MARK = '[Relayed by Claude Duet, not typed by the user]';
 // or as a second relay), or a line that reads as one of the bridge's asks to a Watch relay thread.
 function relayRefusal(text) {
   const t = String(text).replace(/[\p{Cf}]/gu, '').replace(/\s+/g, ' ').toLowerCase();
-  if (t.includes('typed by the user') || t.includes('relayed by the cuff code bridge') || t.includes('relayed by claude duet')) return 'The text holds a relay header';
+  if (t.includes('typed by the user on their watch') || t.includes('relayed by the cuff code bridge') || t.includes('relayed by claude duet')) return 'The text holds a relay header';
   if (/^\s*the watch is asking/im.test(String(text).replace(/[\p{Cf}]/gu, ''))) return 'The text reads as one of the watch\'s asks';
   return '';
 }
