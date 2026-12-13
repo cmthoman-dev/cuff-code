@@ -140,7 +140,9 @@ another one's code.
 
 **Signing out.** `node bridge/mcp-server.js --status` lists the approved clients, when each was last used and
 whether it has the write tools, and whether writes are on;
-`--revoke` signs every client out at once, a running server included (each has to be added and approved again).
+`--revoke <client>` (its id, as `--status` shows it) signs that one client out and drops its tokens, and the others
+stay signed in; `--revoke` alone signs every client out. Either takes effect within a second, a running server
+included; a client signed out has to be added and approved again.
 
 ## Running it
 

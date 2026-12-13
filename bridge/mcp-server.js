@@ -20,6 +20,7 @@
 //   node bridge/mcp-server.js --approve [<ref>]   list the sign-ins waiting; make the code for one (one use)
 //   ... --approve <ref> --write                   the same, with the write tools
 //   node bridge/mcp-server.js --revoke            sign every client out, at once
+//   node bridge/mcp-server.js --revoke <client>   sign one client out (its id, as --status shows it)
 //   node bridge/mcp-server.js --status            the clients let in, and when each was last used
 //
 // Settings (environment, else the bridge's config.json): CUFF_MCP_URL (the public address, required, e.g.
@@ -115,14 +116,16 @@ const shortCode = (n) => { let c = ''; for (const b of crypto.randomBytes(n)) c 
 //
 // This server is the only writer of store.json (clients, and the hashes of their tokens) and pending.json (the
 // sign-in pages open, for --approve to list). The command line is the only writer of approvals.json (an approval
-// code per sign-in page) and revoked-at (--revoke: everything from before then is void). So no write of one undoes
-// the other's, and a revoke holds even against a store written back a moment later. An approval the server has
+// code per sign-in page), revoked-at (--revoke: everything from before then is void) and revoked-clients.json
+// (--revoke <client>: that client is void). So no write of one undoes the other's, and a revoke holds even against
+// a store written back a moment later. An approval the server has
 // used is kept void in memory (and a page's reference is not given out again while its approval could live).
 
 const STORE_FILE = path.join(MCP_DIR, 'store.json');
 const PENDING_FILE = path.join(MCP_DIR, 'pending.json');
 const APPROVALS_FILE = path.join(MCP_DIR, 'approvals.json');
 const REVOKED_FILE = path.join(MCP_DIR, 'revoked-at');
+const REVOKED_CLIENTS_FILE = path.join(MCP_DIR, 'revoked-clients.json');
 
 // Written whole and renamed into place. On Windows the rename fails while another program has the file open (a
 // virus scanner, --status reading it): tried again a few times over a quarter of a second.
@@ -147,21 +150,24 @@ function loadStore() {
   for (const k of Object.keys(out)) Object.assign(out[k], s[k] || {});
   return out;
 }
-// The time of the last --revoke (0: never), looked at once a second at most.
-let revokedSeen = { at: 0, value: 0 };
-function revokedAt() {
-  if (Date.now() - revokedSeen.at < 1000) return revokedSeen.value;
+// What --revoke voided, looked at once a second at most: [value] the time of the last --revoke of every client
+// (0: never), [clients] the clients revoked one by one (id -> when), [key] both, to see a change by.
+let revokedSeen = { at: 0, value: 0, clients: Object.create(null), key: '' };
+function revoked() {
+  if (Date.now() - revokedSeen.at < 1000) return revokedSeen;
   let value = 0;
   try { value = Number(fs.readFileSync(REVOKED_FILE, 'utf8').trim()) || 0; } catch {}
-  revokedSeen = { at: Date.now(), value };
-  return value;
+  const clients = Object.assign(Object.create(null), readJson(REVOKED_CLIENTS_FILE, {}));
+  revokedSeen = { at: Date.now(), value, clients, key: value + '|' + Object.keys(clients).sort().join(',') };
+  return revokedSeen;
 }
+const revokedAt = () => revoked().value;
 // Drops what has expired, what a revoke voided, tokens of clients that are gone, and old or surplus registrations
 // nobody finished. A client you approved is never pushed out by registrations (anyone can register).
 function prune(s, now = Date.now()) {
-  const cut = revokedAt();
+  const { value: cut, clients: gone } = revoked();
   for (const [id, c] of Object.entries(s.clients)) {
-    if (c.created < cut) delete s.clients[id];
+    if (c.created < cut || own(gone, id)) delete s.clients[id];
     else if (!c.approved && now - c.created > 24 * 60 * MIN) delete s.clients[id];
   }
   // Too many registrations nobody finished: one goes from the caller who holds the most, its oldest first. Never one a
@@ -189,10 +195,10 @@ function mostHeld(items) {
 }
 // The store, held in memory (every request reads it; only changes are written).
 let store = null;
-let storeCut = -1; // the revoke time the store was last pruned for
+let storeCut = null; // the revokes the store was last pruned for
 function db() {
   if (!store) store = loadStore();
-  const cut = revokedAt();
+  const cut = revoked().key;
   if (cut !== storeCut) { storeCut = cut; prune(store); }
   return store;
 }
@@ -1128,7 +1134,7 @@ function serve() {
     socket.on('close', () => { const m = held.get(ip) - 1; if (m > 0) held.set(ip, m); else held.delete(ip); });
   });
   server.listen(PORT, HOST, () => console.log(`Cuff Code MCP server ${VERSION} on ${server instanceof https.Server ? 'https' : 'http'}://${HOST}:${PORT}, for ${RESOURCE}${CLIENT_IP_HEADER ? ' (callers named by ' + CLIENT_IP_HEADER + ')' : ''}${certFile ? ', with ' + path.basename(certFile) : ''}`));
-  setInterval(() => { sweep(); try { if (revokedAt() > 0) save(); } catch {} }, MIN).unref();
+  setInterval(() => { sweep(); try { if (revoked().key !== '0|') save(); } catch {} }, MIN).unref();
   return server;
 }
 
@@ -1139,6 +1145,19 @@ if (require.main === module) {
     const r = approveCommand(rest.find((x) => x !== '--write'), rest.includes('--write'));
     (r.ok ? console.log : console.error)(r.text);
     if (!r.ok) process.exitCode = 1;
+  } else if (arg === '--revoke' && process.argv[3]) {
+    // One client: it is dropped, with every token it has, and the others stay signed in.
+    const id = process.argv[3];
+    const s = loadStore();
+    if (!own(s.clients, id)) {
+      console.error('No client ' + plain(id, 60) + '. node bridge/mcp-server.js --status lists them.');
+      process.exitCode = 1;
+    } else {
+      const r = readJson(REVOKED_CLIENTS_FILE, {});
+      r[id] = Date.now();
+      writePrivate(REVOKED_CLIENTS_FILE, JSON.stringify(r));
+      console.log(`${plain(s.clients[id].name, 60)} (${id}) is signed out (at once, in a running server too); to use it again, add it and approve it again.`);
+    }
   } else if (arg === '--revoke') {
     writePrivate(REVOKED_FILE, String(Date.now()));
     try { fs.unlinkSync(APPROVALS_FILE); } catch {}
@@ -1153,7 +1172,7 @@ if (require.main === module) {
     }
     console.log(`Writes are ${writesOn() ? 'on' : 'off'} (CUFF_MCP_WRITES in config.json); the log of them: ${WRITE_LOG}`);
   } else if (arg) {
-    console.error('Usage: node bridge/mcp-server.js [--approve [<reference>] [--write] | --revoke | --status]');
+    console.error('Usage: node bridge/mcp-server.js [--approve [<reference>] [--write] | --revoke [<client>] | --status]');
     process.exit(1);
   } else serve();
 }

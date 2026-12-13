@@ -366,6 +366,23 @@ test('refreshes are limited per client', async () => {
   assert.strictEqual((await call(cur.access_token, 'tools/list')).status, 200, 'and what it has keeps working');
 });
 
+test('--revoke <client> signs that one client out, and the others stay in', async () => {
+  const gone = await signIn();
+  const kept = await signIn();
+  assert.strictEqual((await call(gone.access_token, 'tools/list')).status, 200);
+  assert.strictEqual(cli('--revoke', 'cuff_nosuchclient').status, 1, 'an unknown client is refused');
+  assert.strictEqual(cli('--revoke', gone.client).status, 0);
+  await new Promise((r) => setTimeout(r, 1100)); // the server looks at revokes once a second at most
+  assert.strictEqual((await call(gone.access_token, 'tools/list')).status, 401);
+  assert.strictEqual((await req('POST', '/token', form({ grant_type: 'refresh_token', client_id: gone.client, refresh_token: gone.refresh_token }))).status, 401);
+  assert.strictEqual((await call(kept.access_token, 'tools/list')).status, 200, 'the other client still works');
+  const r = await req('POST', '/token', form({ grant_type: 'refresh_token', client_id: kept.client, refresh_token: kept.refresh_token }));
+  assert.strictEqual(r.status, 200, 'and still refreshes');
+  const status = cli('--status').stdout;
+  assert.doesNotMatch(status, new RegExp(gone.client));
+  assert.match(status, new RegExp(kept.client));
+});
+
 test('--revoke signs every client out at once, and a running server cannot write them back', async () => {
   const a = await signIn();
   const c = await signIn();
