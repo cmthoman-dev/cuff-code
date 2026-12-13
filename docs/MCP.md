@@ -5,11 +5,12 @@ MCP 2025-06-18) that lets a Claude you add it to as a custom connector read what
 sessions and Claude Projects on this computer, on every claude.ai account the bridge is signed in to. A Claude on
 another account can then check your sessions on both.
 
-It is **off** unless you start it, and **read-only**: it sends nothing to any chat, answers no question or
-permission prompt, and changes nothing. It is a program of its own beside the bridge, which it reaches as the
-watch does (https held to the bridge's key, with the bridge's token after the bridge has proved it knows it). The
-bridge's API is not changed and is never put on the internet: the MCP server makes only the reads listed below
-of it, and its token never leaves this computer.
+It is **off** unless you start it, and **read-only** unless you give one client the [write tools](#write-tools)
+yourself: then that client can also send your sessions and projects messages, answer their question cards and stop
+their turns, each marked as relayed by another Claude, never as typed by you. It answers no permission prompt and
+changes no setting. It is a program of its own beside the bridge, which it reaches as the watch does (https held to
+the bridge's key, with the bridge's token). The bridge is never put on the internet: the MCP server makes only the
+requests listed below of it, and its token never leaves this computer.
 
 ## Tools
 
@@ -19,13 +20,49 @@ of it, and its token never leaves this computer.
 | `list_sessions` | Recent sessions (up to 40), each with its account, folder and state (working, asking, blocked on a permission prompt); `account` filters by id, name or email | `GET /api/home`, `/api/details` |
 | `list_folders`, `list_folder_sessions` | The folders with sessions, and one folder's sessions | `GET /api/projects`, `/api/sessions` |
 | `get_session` | One session: details, its latest messages (`messages`, 1 to 100, default 20), the question or permission prompt it waits on, its tasks and background jobs | `GET /api/messages`, `/api/details`, `/api/tasks` |
-| `list_projects`, `get_project` | Claude Projects; one project's coordinator chat, its threads' notes and reports, the question cards waiting on you | `GET /api/home`, `/api/project` |
+| `list_projects`, `get_project` | Claude Projects; one project's coordinator chat, its threads' notes and reports, the question cards waiting on you (with their id and options) | `GET /api/home`, `/api/project` |
 | `recent_updates` | What changed in the last 24 hours, what waits on you first | `GET /api/home` |
 | `get_usage` | One account's weekly, five-hour and Fable usage | `GET /api/usage` |
 
-Every tool is marked `readOnlyHint`. These reads are the ones the watch makes, with the same side effects: reading
+Each of these is marked `readOnlyHint`. These reads are the ones the watch makes, with the same side effects: reading
 a Claude Project's chat can, when the direct read fails, ask its Watch relay thread to look (as opening it on the
 watch does).
+
+### Write tools
+
+| Tool | What it does | Bridge request |
+| --- | --- | --- |
+| `send_project_message(project, text)` | Posts to a Claude Project's coordinator chat | `POST /api/cloud/send` |
+| `send_session_message(project, session, text)` | Sends to one Claude Code session; never starts one | `POST /api/send` |
+| `answer_card(project, card_id, option)` | Answers a question card with one of its options, exactly as `get_project` lists it | `POST /api/project/answer` |
+| `stop_session(project, session)` | Interrupts the session's turn, as Esc would; nothing else | `POST /api/stop` |
+
+They are there only for a client you approved with `--approve <reference> --write` (its tokens carry the scope
+`cuff.write` as well as `cuff.read`, through every refresh), and only while `CUFF_MCP_WRITES` is `1` in the bridge's
+`config.json`. That setting is read again at every call, so setting it to `0` stops every write at once, without a
+restart; a connection approved without `--write` never lists them. To give an existing connection the write tools,
+disconnect and connect it again, and approve its new sign-in with `--write`.
+
+- **Marked as relayed.** Each request carries `"from": "duet"`, and the bridge sends the text under the line
+  `[Relayed by Claude Duet, not typed by the user]` instead of the watch's `[Typed by the user on their watch, ...]`
+  header (a session the bridge runs gets it at the start of its prompt). A rule that trusts the watch's header (see
+  [SETUP.md](SETUP.md)) doesn't cover it, so the session takes it as another Claude's words, never as your own
+  approval. A text holding either header, or a line that reads as one of the watch's asks to a Watch relay thread
+  ("The watch is asking ..."), is refused, by the MCP server and again by the bridge. A bridge from before this
+  (its home list has no `relays: ["duet"]`) would send the text under the watch's header: the MCP server writes
+  nothing to one.
+- **Only to what the read tools list.** The project must be one `list_projects` lists, the session one
+  `list_sessions`, `list_folder_sessions` or a project's threads list, looked up again at every call; a card one
+  `get_project` lists, answered only with one of its options, character for character.
+- **Stop only interrupts.** It never ends a session, its process or its background jobs. A session the Claude app runs
+  can be stopped only through a Watch relay thread, which takes the request as your tap on the watch: that is refused,
+  as is a turn that can only be ended by ending its process.
+- **At most 30 writes an hour**, for all clients together, refused ones included.
+- **Logged.** Every call, done or refused, is a line of `mcp/writes.jsonl` in the state folder: the time, the client,
+  the account, project and session, the tool, the whole text or the option, and what came of it. The watch's
+  Updates page shows each one that went through on the chat it went to ("Claude Duet sent: ...").
+
+The relay's name, Claude Duet, is fixed in this version: it is the other Claude these tools were made for.
 
 ## Sign-in (OAuth 2.1)
 
@@ -74,9 +111,9 @@ another one's code.
   ([RFC 8707](https://www.rfc-editor.org/rfc/rfc8707)) other than this server's `/mcp` is refused, and every token is
   issued for `/mcp` and checked for it.
 - Access tokens last an hour; refresh tokens 30 days and rotate: each works once, and one that comes back a second
-  time (it was copied) signs that client out. Sent again by its own client within 30 seconds, it is taken for a
-  retry whose answer was lost and only refused. Tokens are kept on disk before they are handed out; when that write
-  fails, none are, and the old refresh token stays good.
+  time (it was copied) signs that client out, the copy's tokens included. A client may refresh 10 times an hour.
+  Revoking a refresh token (`/revoke`) ends the access tokens of the same sign-in too. Tokens are kept on disk before
+  they are handed out; when that write fails, none are, and the old refresh token stays good.
 - Tokens are random (256 bits) and kept only as SHA-256 hashes (`mcp/store.json` in the state folder). The bridge's
   token is never given to a client (no token passthrough).
 - Only requests addressed to `CUFF_MCP_URL`'s host are answered: one that reaches the port by another name (the
@@ -91,12 +128,18 @@ another one's code.
   `/mcp` requests. For everyone together, only failures: wrong codes, failed token requests, failed `/mcp` requests.
   A good grant or token is never refused, so nobody's flood can stop your connector's refresh. Registering and opening
   sign-in pages have no limit for everyone (that would be a switch to lock you out); what they make is bounded
-  instead.
-- Sign-in pages: at most 100 open, a client's newest two. To make room the oldest page nobody has made an approval
-  code for goes; one you have run `--approve` for is never pushed out.
-- Registrations nobody finished go after a day, at most 100 are kept, and they never push out a client you approved.
+  instead. The table of counters holds 10,000 callers; past that the oldest goes, so every caller is still counted.
+- Sign-in pages: at most 100 open, a client's newest two, a caller's newest ten (an IPv6 caller by its /48 here). To
+  make room a page goes from the caller who holds the most, its oldest first: a flood pushes out its own pages, not
+  yours, and one you have run `--approve` for is never pushed out.
+- Registrations nobody finished go after a day, and at most 100 are kept: past that one goes from the caller who holds
+  the most. One a sign-in page is open for, and a client you approved, are never pushed out.
+- A request has 10 seconds to arrive whole. When the server faces the internet itself, one address may hold at most
+  16 connections (behind a proxy that count is the proxy's to keep: a proxy that buffers requests, as most tunnels do,
+  takes slow senders on itself).
 
-**Signing out.** `node bridge/mcp-server.js --status` lists the approved clients and when each was last used;
+**Signing out.** `node bridge/mcp-server.js --status` lists the approved clients, when each was last used and
+whether it has the write tools, and whether writes are on;
 `--revoke` signs every client out at once, a running server included (each has to be added and approved again).
 
 ## Running it
@@ -108,11 +151,12 @@ another one's code.
 | `CUFF_MCP_PORT` | `8479` | |
 | `CUFF_MCP_ORIGINS` | | More browser origins let in, comma-separated |
 | `CUFF_MCP_REDIRECT_URIS` | | More https addresses a client may send you back to, exactly, comma-separated |
-| `CUFF_MCP_CERT`, `CUFF_MCP_KEY` | | A certificate and its key for the public name (PEM files, e.g. from Let's Encrypt). Without them, the bridge's own key, which names no host: fine behind a proxy that doesn't check it, not for clients reaching the server directly. A renewed file is taken up within the hour |
+| `CUFF_MCP_CERT`, `CUFF_MCP_KEY` | | A certificate and its key for the public name (PEM files, e.g. from Let's Encrypt). Without them, a key of the server's own (made in `mcp/` in the state folder; never the bridge's, which the watch and phone hold the bridge to), which names no host: fine behind a proxy that doesn't check it, not for clients reaching the server directly. A renewed file is taken up within the hour |
 | `CUFF_MCP_CLIENT_IP_HEADER` | | Behind a reverse proxy or tunnel: the header it puts the caller's address in (`X-Forwarded-For`, of which the last entry counts; `X-Real-IP`; `CF-Connecting-IP`; ...). Only when nothing but that proxy can reach the port: anyone else could make the header up |
 | `CUFF_MCP_TLS` | | `1`: https on loopback too. Off loopback it is always https |
+| `CUFF_MCP_WRITES` | `0` | `1`: the [write tools](#write-tools) work for clients approved with `--write`. In `config.json` only, read at every call |
 
-Each is read from the environment, else from the bridge's `config.json`. Then:
+Each (but `CUFF_MCP_WRITES`) is read from the environment, else from the bridge's `config.json`. Then:
 
 ```
 node bridge/mcp-server.js
@@ -127,8 +171,8 @@ any route needs:
 - A public name, set as `CUFF_MCP_URL` (`https://<name>`, no path). Requests reach the server with that name as
   their `Host`: a proxy must pass it on as it comes (Caddy and most tunnels do; nginx needs `proxy_set_header Host
   $host`). The server answers no other name.
-- https all the way. A proxy that ends TLS itself talks https to the server, which uses the bridge's own key unless
-  you give it a certificate (the proxy then must not check it, or check it against that key).
+- https all the way. A proxy that ends TLS itself talks https to the server, which uses a key of its own unless you
+  give it a certificate (the proxy then must not check it, or check it against that key).
 - Only that route reaching the port: a firewall rule that lets in only the proxy's address (or only the internet,
   for a port forward). With a proxy, set `CUFF_MCP_CLIENT_IP_HEADER` so the limits count each caller.
 - Never the bridge's port: the bridge's API has only its token and key pin, and is for the phone and watch.
@@ -140,7 +184,7 @@ For example:
 - **A reverse proxy** (Caddy, nginx, Traefik) that has the certificate and forwards to
   `https://<computer>:8479`, with `CUFF_MCP_CLIENT_IP_HEADER=X-Forwarded-For`.
 - **A tunnel** (Cloudflare Tunnel, ngrok, Tailscale Funnel and the like) whose public name forwards to
-  `https://<computer>:8479`. With Cloudflare Tunnel: turn on No TLS Verify for that route (the bridge's key names no
+  `https://<computer>:8479`. With Cloudflare Tunnel: turn on No TLS Verify for that route (the server's own key names no
   host; the hop is still encrypted), keep its Host header, and set `CUFF_MCP_CLIENT_IP_HEADER=CF-Connecting-IP`.
   Behind NAT between the tunnel's connector and this computer (a router masquerading), the firewall rule must let in
   the address the traffic arrives from, not the connector's own.
@@ -155,6 +199,8 @@ code.
 
 `node --test bridge/mcp-server.test.js` runs it against a test bridge of its own: no token, a wrong host, a wrong
 origin, wrong codes, a stolen code (other client, wrong verifier, wrong redirect, used twice), refresh-token reuse,
-revoking, hashes on disk, the limits, and the tools' answers. With the [MCP Inspector](https://github.com/modelcontextprotocol/inspector)
+revoking, hashes on disk, the limits, floods of pages and registrations, and the tools' answers.
+`bridge/mcp-writes.test.js` runs the write tools against a stand-in bridge (scope, the switch, refusals, the limit,
+the log), and `bridge/relay-duet.test.js` the bridge's side (the relay header, refused texts, stop). With the [MCP Inspector](https://github.com/modelcontextprotocol/inspector)
 (`npx @modelcontextprotocol/inspector`), connect to `https://<hostname>/mcp` with "Streamable HTTP" and go through
 its OAuth flow.

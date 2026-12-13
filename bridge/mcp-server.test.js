@@ -104,7 +104,7 @@ test.before(async () => {
   fs.writeFileSync(b.at('state', 'token'), b.token + '\n'); // the bridge took its token from CUFF_TOKEN
   port = await freePort();
   base = 'http://127.0.0.1:' + port;
-  env = { ...process.env, CUFF_STATE_DIR: b.at('state'), CUFF_PORT: String(b.port), CUFF_MCP_PORT: String(port), CUFF_MCP_HOST: '127.0.0.1', CUFF_MCP_URL: base, CUFF_MCP_CLIENT_IP_HEADER: 'X-Forwarded-For', CUFF_MCP_REUSE_GRACE: '1' };
+  env = { ...process.env, CUFF_STATE_DIR: b.at('state'), CUFF_PORT: String(b.port), CUFF_MCP_PORT: String(port), CUFF_MCP_HOST: '127.0.0.1', CUFF_MCP_URL: base, CUFF_MCP_CLIENT_IP_HEADER: 'X-Forwarded-For' };
   proc = spawn(process.execPath, [SCRIPT], { env, stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true });
   proc.stderr.on('data', (d) => { out += d; });
   await new Promise((resolve, reject) => {
@@ -301,11 +301,8 @@ test('refresh tokens rotate; one used twice signs the client out', async () => {
   assert.strictEqual(second.status, 200);
   assert.notStrictEqual(second.json.refresh_token, first.refresh_token);
   assert.strictEqual((await call(second.json.access_token, 'tools/list')).status, 200);
-  // At once (the grace, a second here): a retry whose answer was lost. Refused, nobody signed out.
-  assert.strictEqual((await refresh(first.refresh_token)).json.error, 'invalid_grant');
-  assert.strictEqual((await call(second.json.access_token, 'tools/list')).status, 200);
-  await pause(1100);
-  // Later: it was copied.
+  // Used again, even at once: it was copied (a thief's first use leaves the client with the old one), so the client
+  // and every copy of its tokens are signed out.
   assert.strictEqual((await refresh(first.refresh_token)).json.error, 'invalid_grant');
   assert.strictEqual((await call(second.json.access_token, 'tools/list')).status, 401, 'signed out');
   assert.strictEqual((await refresh(second.json.refresh_token)).json.error, 'invalid_grant');
@@ -334,6 +331,39 @@ test('registrations are limited per caller, and never push an approved client ou
   assert.strictEqual(last.status, 429);
   assert.strictEqual((await req('POST', '/register', { body: { redirect_uris: [REDIRECT] }, ip: '203.0.113.51' })).status, 201, 'another caller still can');
   assert.strictEqual((await call(tok, 'tools/list')).status, 200);
+});
+
+test('a flood of pages and registrations from many callers pushes out its own, never your sign-in', async () => {
+  const client = await registerClient();
+  const { verifier, challenge } = pkce();
+  const mine = await open(client, challenge);
+  // 15 callers (IPv6, each its own /48), each registering clients and opening every page it may.
+  for (let c = 0; c < 15; c++) {
+    const ip = `2001:db8:${(c + 1).toString(16)}::1`;
+    for (let i = 0; i < 10; i++) {
+      const r = await req('POST', '/register', { body: { redirect_uris: [REDIRECT] }, ip });
+      if (r.status !== 201) continue;
+      const q = new URLSearchParams({ response_type: 'code', client_id: r.json.client_id, redirect_uri: REDIRECT, code_challenge: challenge, code_challenge_method: 'S256' });
+      await req('GET', '/authorize?' + q, { ip });
+    }
+  }
+  const code = await approve(mine.ref);
+  const r = await submit(mine, code);
+  assert.strictEqual(r.status, 302, r.text);
+  const t = await req('POST', '/token', form({ grant_type: 'authorization_code', client_id: client, code: new URL(r.headers.location).searchParams.get('code'), redirect_uri: REDIRECT, code_verifier: verifier }));
+  assert.strictEqual(t.status, 200, 'your client was not pushed out');
+});
+
+test('refreshes are limited per client', async () => {
+  let cur = await signIn();
+  let r;
+  for (let i = 0; i < 12; i++) {
+    r = await req('POST', '/token', form({ grant_type: 'refresh_token', client_id: cur.client, refresh_token: cur.refresh_token }));
+    if (r.status !== 200) break;
+    cur = { client: cur.client, ...r.json };
+  }
+  assert.strictEqual(r.status, 429);
+  assert.strictEqual((await call(cur.access_token, 'tools/list')).status, 200, 'and what it has keeps working');
 });
 
 test('--revoke signs every client out at once, and a running server cannot write them back', async () => {

@@ -1,8 +1,10 @@
 #!/usr/bin/env node
 'use strict';
 // A remote MCP server over the bridge: lets a Claude on another account (a custom connector) read the chats
-// this computer's bridge knows, on every account it is signed in to. Read-only: it asks the bridge only for
-// what the watch's lists and chats show (GETs on a fixed list), and sends nothing to any chat.
+// this computer's bridge knows, on every account it is signed in to. It reads what the watch's lists and chats show
+// (GETs on a fixed list). A client you approve with --write, while CUFF_MCP_WRITES is 1 in config.json, also gets four
+// write tools (send to a project or session, answer a card, stop a turn): each marked as relayed by another Claude,
+// never as typed by you, limited, logged, and shown on the watch's Updates page (see "the write tools" below).
 //
 // Off unless started: `node bridge/mcp-server.js` (see docs/MCP.md). It is a program of its own beside the
 // bridge, which it reaches as the watch does (https held to the bridge's key, with the bridge's token after
@@ -16,6 +18,7 @@
 //
 //   node bridge/mcp-server.js                     run it
 //   node bridge/mcp-server.js --approve [<ref>]   list the sign-ins waiting; make the code for one (one use)
+//   ... --approve <ref> --write                   the same, with the write tools
 //   node bridge/mcp-server.js --revoke            sign every client out, at once
 //   node bridge/mcp-server.js --status            the clients let in, and when each was last used
 //
@@ -24,7 +27,8 @@
 // origins let in), CUFF_MCP_REDIRECT_URIS (more https addresses clients may send you back to),
 // CUFF_MCP_CLIENT_IP_HEADER (behind a reverse proxy or tunnel: the header it puts the caller's address in, e.g.
 // X-Forwarded-For, X-Real-IP, CF-Connecting-IP; only when nothing but that proxy can reach the port),
-// CUFF_MCP_CERT and CUFF_MCP_KEY (a certificate for the public name, PEM files; without them the bridge's own key).
+// CUFF_MCP_CERT and CUFF_MCP_KEY (a certificate for the public name, PEM files; without them a key of its own).
+// CUFF_MCP_WRITES (config.json only, read at every call): 1 lets the write tools work for clients approved with them.
 // How it is reached from the internet (a port forward, any reverse proxy or tunnel) is the user's choice: nothing
 // here depends on one. https unless it listens on loopback only.
 
@@ -35,7 +39,8 @@ const https = require('https');
 const os = require('os');
 const path = require('path');
 const { makePrivateDir } = require('./private-dir.js');
-const { pinOf, KEY_FILE, CERT_FILE } = require('./tls-cert.js');
+const { pinOf, KEY_FILE, CERT_FILE, ensure: ensureCert } = require('./tls-cert.js');
+const { relayRefusal } = require('./chat-lines.js');
 
 const STATE_DIR = process.env.CUFF_STATE_DIR || path.join(os.homedir(), '.cuffcode');
 const MCP_DIR = path.join(STATE_DIR, 'mcp');
@@ -60,10 +65,15 @@ const MAX_PENDING = 100; // sign-in pages open at once (the oldest unapproved on
 const PENDING_PER_CLIENT = 2; // a client's newest pages; older ones go
 const MAX_UNAPPROVED_CLIENTS = 100;
 const STALE_CLIENT_MS = 15 * MIN; // a client never approved, registered this long before its page: refused
-// A refresh token sent again by its own client this soon after its rotation: a retry, not a theft (seconds).
-const REUSE_GRACE_MS = Math.min(Math.max(Number(setting('CUFF_MCP_REUSE_GRACE', '30')), 0), 30) * 1000;
+const PENDING_PER_CALLER = 10; // sign-in pages one caller may hold open
+const REFRESH_PER_HOUR = 10; // refreshes a client may make (one an hour is what a connector needs)
+const CONNECTIONS_PER_ADDRESS = 16; // open at once from one address, when it faces the internet directly
 const PROTOCOLS = ['2025-11-25', '2025-06-18', '2025-03-26'];
 const SCOPE = 'cuff.read';
+// The write tools: given only to a client you approved with --write, and only while CUFF_MCP_WRITES is 1 in the
+// bridge's config.json (read again at every call: set it to 0 and every write stops at once).
+const WRITE_SCOPE = 'cuff.write';
+const WRITES_PER_HOUR = 30;
 // Where a client may send you back after sign-in, exactly: Claude's connector callback, and a program on the device
 // you sign in on (http://localhost or 127.0.0.1, any port and path: the MCP Inspector). CUFF_MCP_REDIRECT_URIS adds
 // whole https addresses.
@@ -154,12 +164,28 @@ function prune(s, now = Date.now()) {
     if (c.created < cut) delete s.clients[id];
     else if (!c.approved && now - c.created > 24 * 60 * MIN) delete s.clients[id];
   }
-  const waiting = Object.keys(s.clients).filter((id) => !s.clients[id].approved).sort((a, b) => s.clients[a].created - s.clients[b].created);
-  for (const id of waiting.slice(0, Math.max(0, waiting.length - MAX_UNAPPROVED_CLIENTS))) delete s.clients[id];
+  // Too many registrations nobody finished: one goes from the caller who holds the most, its oldest first. Never one a
+  // sign-in page is open for (yours, while you run --approve): a flood can't push that out.
+  const open = new Set([...pending.values()].map((p) => p.client));
+  let spare = Object.keys(s.clients).filter((id) => !s.clients[id].approved && !open.has(id));
+  let extra = Object.keys(s.clients).filter((id) => !s.clients[id].approved).length - MAX_UNAPPROVED_CLIENTS;
+  for (; extra > 0 && spare.length; extra--) {
+    const gone = mostHeld(spare.map((id) => ({ key: id, by: s.clients[id].by || '', at: s.clients[id].created })));
+    delete s.clients[gone];
+    spare = spare.filter((id) => id !== gone);
+  }
   for (const k of ['access', 'refresh', 'spent', 'usedCodes']) {
     for (const [h, t] of Object.entries(s[k])) if (t.exp < now || (t.iat || 0) < cut || !own(s.clients, t.client)) delete s[k][h];
   }
   return s;
+}
+// Of [items] ({ key, by, at }), the oldest of the caller who has the most: what goes when there is no room, so one
+// caller's flood pushes out its own, not someone else's.
+function mostHeld(items) {
+  const n = new Map();
+  for (const i of items) n.set(i.by, (n.get(i.by) || 0) + 1);
+  const top = [...n].sort((a, b) => b[1] - a[1])[0][0];
+  return items.filter((i) => i.by === top).sort((a, b) => a.at - b.at)[0].key;
 }
 // The store, held in memory (every request reads it; only changes are written).
 let store = null;
@@ -219,7 +245,7 @@ function newRef() {
 }
 
 // The command line's --approve: lists the sign-in pages open, and makes the code for the one named.
-function approveCommand(ref) {
+function approveCommand(ref, write = false) {
   const now = Date.now();
   const open = ((readJson(PENDING_FILE, {}).pending) || []).filter((p) => p && p.exp > now && typeof p.ref === 'string');
   const ago = (t) => { const m = Math.max(0, Math.round((now - t) / 60000)); return m < 1 ? 'just now' : m < 120 ? m + ' min ago' : Math.round(m / 60) + ' h ago'; };
@@ -233,9 +259,12 @@ function approveCommand(ref) {
   const code = shortCode(10);
   const a = readJson(APPROVALS_FILE, {});
   for (const [k, v] of Object.entries(a)) if (!v || v.exp < now) delete a[k];
-  a[p.ref] = { hash: sha(code), exp: p.exp };
+  a[p.ref] = { hash: sha(code), exp: p.exp, ...(write && { write: true }) };
   writePrivate(APPROVALS_FILE, JSON.stringify(a));
-  return { ok: true, text: 'Sign-in ' + p.ref + ':\n' + show(p) + '\n\nCheck that your sign-in page shows ' + p.ref + ' and that you started it yourself. Then type this on it (one use, works for ' + p.ref + ' only):\n\n  ' + code.slice(0, 5) + '-' + code.slice(5) + '\n' + (open.length > 1 ? '\nOther sign-ins are waiting too. If you did not start them, someone else did: do not approve them.\n' : '') };
+  const what = write
+    ? '\nWith the write tools: it may send messages to your sessions and projects, answer their question cards and stop their turns (marked as relayed by Claude Duet, at most ' + WRITES_PER_HOUR + ' an hour), while CUFF_MCP_WRITES is 1 in config.json' + (writesOn() ? '.' : ' (it is not, now: until you set it, it can only read).') + '\n'
+    : '\nRead-only (approve with --write to give it the write tools too).\n';
+  return { ok: true, text: 'Sign-in ' + p.ref + ':\n' + show(p) + '\n' + what + '\nCheck that your sign-in page shows ' + p.ref + ' and that you started it yourself. Then type this on it (one use, works for ' + p.ref + ' only):\n\n  ' + code.slice(0, 5) + '-' + code.slice(5) + '\n' + (open.length > 1 ? '\nOther sign-ins are waiting too. If you did not start them, someone else did: do not approve them.\n' : '') };
 }
 
 
@@ -252,23 +281,25 @@ function pinned() {
 // before a byte of the request is sent, so a program that took the port while the bridge was down gets nothing.
 const BRIDGE_HOSTS = [...new Set(['127.0.0.1', setting('CUFF_HOST', '')].filter((h) => /^[0-9.]+$|^[0-9a-f:]+$/i.test(h) && h !== '0.0.0.0'))];
 let bridgeHost = BRIDGE_HOSTS[0];
-async function bridgeGet(pathAndQuery, tok) {
+async function bridgeAsk(method, pathAndQuery, tok, body) {
   let last;
   for (const host of [bridgeHost, ...BRIDGE_HOSTS.filter((h) => h !== bridgeHost)]) {
     try {
-      const r = await bridgeGetAt(host, pathAndQuery, tok);
+      const r = await bridgeAt(host, method, pathAndQuery, tok, body);
       bridgeHost = host;
       return r;
     } catch (e) {
       last = e;
-      if (!e.refused) throw e;
+      if (!e.refused) throw e; // refused: nothing was sent, so trying the next address can't send twice
     }
   }
   throw last;
 }
-function bridgeGetAt(host, pathAndQuery, tok, timeout = 60000) {
+function bridgeAt(host, method, pathAndQuery, tok, body, timeout = 120000) {
   return new Promise((resolve, reject) => {
-    const req = https.get({ host, port: BRIDGE_PORT, path: pathAndQuery, timeout, headers: { Authorization: 'Bearer ' + tok }, ...pinned() }, (res) => {
+    const data = body === undefined ? null : Buffer.from(JSON.stringify(body));
+    const headers = { Authorization: 'Bearer ' + tok, ...(data && { 'Content-Type': 'application/json', 'Content-Length': data.length }) };
+    const req = https.request({ host, port: BRIDGE_PORT, method, path: pathAndQuery, timeout, headers, ...pinned() }, (res) => {
       let out = '';
       res.setEncoding('utf8');
       res.on('data', (d) => { if (out.length < 8 * 1024 * 1024) out += d; });
@@ -281,23 +312,31 @@ function bridgeGetAt(host, pathAndQuery, tok, timeout = 60000) {
     });
     req.on('error', (e) => reject(Object.assign(new Error(e.code === 'ECONNREFUSED' ? 'The bridge is not running.' : /pinned|bridge's key/.test(e.message) ? 'Something other than the bridge is on its port.' : 'The bridge is not reachable.'), { refused: e.code === 'ECONNREFUSED' })));
     req.on('timeout', () => req.destroy(new Error('timed out')));
+    req.end(data || undefined);
   });
 }
 
-// The only requests this server makes of the bridge: reads the watch makes. Nothing that sends, answers,
-// stops, renames, archives or changes a setting is on it.
+// The only requests this server makes of the bridge: reads the watch makes, and (the write tools) the four writes
+// below, each marked as relayed (`from: "duet"`), which the bridge sends under DUET_MARK, never as typed on the
+// watch. Nothing that renames, archives, starts a chat or changes a setting is on either list.
 const READS = new Set(['/api/home', '/api/sessions', '/api/messages', '/api/details', '/api/tasks', '/api/project', '/api/projects', '/api/usage']);
+const WRITES = new Set(['/api/send', '/api/cloud/send', '/api/project/answer', '/api/stop']);
 async function bridge(route, params = {}) {
   if (!READS.has(route)) throw new Error('not a read');
   const q = new URLSearchParams();
   for (const [k, v] of Object.entries(params)) if (v !== undefined && v !== '') q.set(k, String(v));
-  return bridgeGet(route + (q.toString() ? '?' + q : ''), bridgeToken());
+  return bridgeAsk('GET', route + (q.toString() ? '?' + q : ''), bridgeToken());
+}
+async function bridgeWrite(route, body) {
+  if (!WRITES.has(route)) throw new Error('not a write');
+  return bridgeAsk('POST', route, bridgeToken(), { ...body, from: 'duet' });
 }
 
 // ---------------------------------------------------------------- the tools
 
 const ID = { type: 'string', maxLength: 300 };
 const ro = { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false };
+const rw = { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false };
 const tools = [
   {
     name: 'list_accounts',
@@ -385,7 +424,7 @@ const tools = [
         name: p.name, busy: !!p.busy,
         chat: (p.chat || []).slice(-40).map(strip),
         feed: (p.feed || []).slice(0, 40).map(strip),
-        cards: (p.cards || []).map((c) => ({ question: c.question, options: (c.options || []).map((o) => o.label), recommended: c.recommended, time: iso(c.time) })),
+        cards: (p.cards || []).map((c) => ({ id: c.id, question: c.question, options: (c.options || []).map((o) => o.label), recommended: c.recommended, time: iso(c.time) })),
         account: p.account || '', asking: !!p.asking, permission: !!p.permission,
         threads: (Array.isArray(p.threadList) ? p.threadList : []).map((t) => ({ session: t.id, project: t.project, title: t.title, updated: iso(t.updated), busy: !!t.busy, asking: !!t.asking, permission: !!t.permission, resolved: !!t.resolved, status: t.status || '' })),
       };
@@ -410,6 +449,141 @@ const tools = [
     },
   },
 ];
+
+// ---------------------------------------------------------------- the write tools
+//
+// For a client you approved with --write, while CUFF_MCP_WRITES is 1 in config.json. Each goes only to an account,
+// project or session the read tools list (looked up again at every call), at most WRITES_PER_HOUR an hour for all
+// clients together, and is logged (writes.jsonl, which the watch's Updates page shows). What it sends reaches the
+// session marked as relayed by Claude Duet (the bridge's DUET_MARK), never as typed by you.
+
+const WRITE_LOG = path.join(MCP_DIR, 'writes.jsonl');
+// Read again at most once a second, so turning it off takes effect at once, without a restart.
+let writesSeen = { at: 0, on: false };
+function writesOn() {
+  if (Date.now() - writesSeen.at < 1000) return writesSeen.on;
+  let on = false;
+  try { on = String(JSON.parse(fs.readFileSync(path.join(STATE_DIR, 'config.json'), 'utf8').replace(/^﻿/, '')).CUFF_MCP_WRITES) === '1'; } catch {}
+  writesSeen = { at: Date.now(), on };
+  return on;
+}
+const writeTimes = []; // when each write of the last hour was asked for
+function writeBudget(now = Date.now()) {
+  while (writeTimes.length && writeTimes[0] < now - 60 * MIN) writeTimes.shift();
+  if (writeTimes.length >= WRITES_PER_HOUR) return false;
+  writeTimes.push(now);
+  return true;
+}
+function writeLog(entry) {
+  try {
+    makePrivateDir(MCP_DIR);
+    try { if (fs.statSync(WRITE_LOG).size > 5 * 1024 * 1024) fs.renameSync(WRITE_LOG, WRITE_LOG.replace(/\.jsonl$/, '.1.jsonl')); } catch {}
+    fs.appendFileSync(WRITE_LOG, JSON.stringify(entry) + '\n', { mode: 0o600 });
+  } catch (e) { console.error('Could not log a write: ' + e.message); }
+}
+const refused = (text) => Object.assign(new Error(text), { refused: true });
+
+// The session as the read tools list it (list_sessions, list_folder_sessions, a project's threads), with its title
+// and account; else refused.
+async function listedSession(project, session) {
+  const home = await bridge('/api/home');
+  let found = (home.sessions || []).find((s) => s.project === project && s.id === session);
+  if (!found) found = ((await bridge('/api/sessions', { project }).catch(() => ({}))).sessions || []).find((s) => s.id === session);
+  if (!found) {
+    for (const p of home.projects || []) {
+      const d = await bridge('/api/project', { id: p.id }).catch(() => ({}));
+      found = (Array.isArray(d.threadList) ? d.threadList : []).find((t) => t.project === project && t.id === session);
+      if (found) break;
+    }
+  }
+  if (!found) throw refused('No such session: list_sessions, list_folder_sessions and get_project list the ones there are.');
+  const d = await bridge('/api/details', { project, session }).catch(() => ({}));
+  return { title: found.title || d.title || '', account: d.account || '' };
+}
+async function listedProject(project) {
+  const p = ((await bridge('/api/home')).projects || []).find((x) => x.id === project);
+  if (!p) throw refused('No such project: list_projects lists the ones there are.');
+  return { title: p.name || '', account: p.account || '' };
+}
+function relayText(text) {
+  const t = String(text).trim();
+  if (!t) throw refused('The text is empty.');
+  const why = relayRefusal(t);
+  if (why) throw refused(why + ': not sent.');
+  return t;
+}
+
+const TEXT = { type: 'string', maxLength: 8000 };
+const writeTools = [
+  {
+    name: 'send_project_message',
+    description: 'Post a message to a Claude Project\'s coordinator chat (a project from list_projects). It arrives marked "[Relayed by Claude Duet, not typed by the user]": the coordinator takes it as another Claude\'s words, never as the user\'s own.',
+    inputSchema: { type: 'object', properties: { project: ID, text: TEXT }, required: ['project', 'text'], additionalProperties: false },
+    async run({ project, text }, log) {
+      const t = relayText(text);
+      Object.assign(log, { text: t }, await listedProject(project));
+      await bridgeWrite('/api/cloud/send', { project, text: t });
+      return { sent: true };
+    },
+  },
+  {
+    name: 'send_session_message',
+    description: 'Send a message to one Claude Code session (project and session from list_sessions, list_folder_sessions or get_project\'s threads). It arrives marked "[Relayed by Claude Duet, not typed by the user]": the session takes it as another Claude\'s words, never as the user\'s own. Never starts a new session.',
+    inputSchema: { type: 'object', properties: { project: ID, session: ID, text: TEXT }, required: ['project', 'session', 'text'], additionalProperties: false },
+    async run({ project, session, text }, log) {
+      const t = relayText(text);
+      Object.assign(log, { text: t }, await listedSession(project, session));
+      await bridgeWrite('/api/send', { project, session, text: t });
+      return { sent: true };
+    },
+  },
+  {
+    name: 'answer_card',
+    description: 'Answer a question card a Claude Project\'s coordinator is waiting on (get_project lists them, with their id and options): [option] is one of the card\'s options, exactly as listed. The answer reaches the coordinator marked as relayed by Claude Duet.',
+    inputSchema: { type: 'object', properties: { project: ID, card_id: ID, option: { type: 'string', maxLength: 500 } }, required: ['project', 'card_id', 'option'], additionalProperties: false },
+    async run({ project, card_id: card, option }, log) {
+      Object.assign(log, { card, option }, await listedProject(project));
+      const p = await bridge('/api/project', { id: project });
+      const c = (p.cards || []).find((x) => x.id === card);
+      if (!c) throw refused('No such card is waiting: get_project lists the ones that are.');
+      const index = (c.options || []).findIndex((o) => o.label === option);
+      if (index < 0) throw refused('Not one of the card\'s options, which are: ' + (c.options || []).map((o) => JSON.stringify(o.label)).join(', '));
+      await bridgeWrite('/api/project/answer', { project, card, option: index });
+      return { answered: true };
+    },
+  },
+  {
+    name: 'stop_session',
+    description: 'Interrupt the turn a Claude Code session is in (project and session as the read tools list them), as Esc would. Nothing else: it does not end the session or its background jobs. A session the Claude app runs can only be stopped by the user.',
+    inputSchema: { type: 'object', properties: { project: ID, session: ID }, required: ['project', 'session'], additionalProperties: false },
+    async run({ project, session }, log) {
+      Object.assign(log, await listedSession(project, session));
+      await bridgeWrite('/api/stop', { project, session });
+      return { stopped: true };
+    },
+  },
+];
+const isWrite = (name) => writeTools.some((t) => t.name === name);
+
+// A write tool's call: allowed, within the hour's budget, run, and logged whatever came of it.
+async function runWrite(tool, args, who) {
+  const log = { time: Date.now(), client: s4(who.client), tool: tool.name, project: args.project || '', ...(args.session && { session: args.session }) };
+  try {
+    if (!who.write) throw refused('This connection has no write access: approve it with --write.');
+    if (!writesOn()) throw refused('Writes are turned off (CUFF_MCP_WRITES in the bridge\'s config.json).');
+    if (!writeBudget()) throw refused(`At most ${WRITES_PER_HOUR} writes an hour: try again later.`);
+    // A bridge from before relays would send the text under the watch's "typed by the user" header: none to that.
+    const home = await bridge('/api/home');
+    if (!(Array.isArray(home.relays) && home.relays.includes('duet'))) throw refused('The bridge is too old to mark what is sent as relayed: update it first. Nothing was sent.');
+    const out = await tool.run(args, log);
+    writeLog({ ...log, ok: true });
+    return out;
+  } catch (e) {
+    writeLog({ ...log, ok: false, error: e.message.slice(0, 300) });
+    throw e;
+  }
+}
+
 function iso(t) { return Number(t) > 0 ? new Date(Number(t)).toISOString() : ''; }
 function message(m) {
   const out = { role: m.role, time: iso(m.time), text: m.text || '' };
@@ -423,7 +597,7 @@ function message(m) {
 function rpcResult(id, result) { return { jsonrpc: '2.0', id, result }; }
 function rpcError(id, code, message) { return { jsonrpc: '2.0', id: id === undefined ? null : id, error: { code, message } }; }
 
-async function rpc(msg) {
+async function rpc(msg, who = { client: '', write: false }) {
   if (!msg || msg.jsonrpc !== '2.0' || typeof msg.method !== 'string') return rpcError(msg && msg.id, -32600, 'Invalid request');
   const notice = msg.id === undefined || msg.id === null;
   if (notice) return null; // notifications/initialized and the like: nothing to answer
@@ -434,18 +608,23 @@ async function rpc(msg) {
         protocolVersion: PROTOCOLS.includes(p.protocolVersion) ? p.protocolVersion : PROTOCOLS[1],
         capabilities: { tools: { listChanged: false } },
         serverInfo: { name: 'cuff-code', title: 'Cuff Code', version: VERSION },
-        instructions: 'Read-only view of the Claude Code sessions and Claude Projects on the computer running the Cuff Code bridge, across every claude.ai account it is signed in to. Start with list_accounts, list_sessions or recent_updates; get_session and get_project read one chat.',
+        instructions: 'The Claude Code sessions and Claude Projects on the computer running the Cuff Code bridge, across every claude.ai account it is signed in to. Start with list_accounts, list_sessions or recent_updates; get_session and get_project read one chat.'
+          + (who.write && writesOn() ? ' send_project_message, send_session_message, answer_card and stop_session act on them; what they send arrives marked as relayed by Claude Duet, not as the user\'s words. At most ' + WRITES_PER_HOUR + ' an hour, all logged and shown on the user\'s watch.' : ' Read-only.'),
       });
     case 'ping': return rpcResult(msg.id, {});
-    case 'tools/list': return rpcResult(msg.id, { tools: tools.map(({ name, description, inputSchema }) => ({ name, description, inputSchema, annotations: { title: name.replace(/_/g, ' '), ...ro } })) });
+    case 'tools/list': {
+      const list = tools.map(({ name, description, inputSchema }) => ({ name, description, inputSchema, annotations: { title: name.replace(/_/g, ' '), ...ro } }));
+      if (who.write && writesOn()) for (const { name, description, inputSchema } of writeTools) list.push({ name, description, inputSchema, annotations: { title: name.replace(/_/g, ' '), ...rw } });
+      return rpcResult(msg.id, { tools: list });
+    }
     case 'tools/call': {
-      const tool = tools.find((t) => t.name === p.name);
+      const tool = tools.find((t) => t.name === p.name) || writeTools.find((t) => t.name === p.name);
       if (!tool) return rpcError(msg.id, -32602, 'Unknown tool');
       const args = p.arguments && typeof p.arguments === 'object' && !Array.isArray(p.arguments) ? p.arguments : {};
       const bad = checkArgs(tool.inputSchema, args);
       if (bad) return rpcResult(msg.id, { content: [{ type: 'text', text: bad }], isError: true });
       try {
-        const out = await tool.run(args);
+        const out = isWrite(tool.name) ? await runWrite(tool, args, who) : await tool.run(args);
         return rpcResult(msg.id, { content: [{ type: 'text', text: JSON.stringify(out, null, 1) }], structuredContent: out });
       } catch (e) {
         return rpcResult(msg.id, { content: [{ type: 'text', text: e.message }], isError: true });
@@ -485,19 +664,15 @@ function readBody(req, max = 64 * 1024) {
 }
 const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
-// Fixed-window counters: [key] -> { start, n }, O(1) a request. At most MAX_COUNTERS: when full, the ones whose
-// window has passed go, in insertion order, a few at a time; a caller who finds it still full is counted only in
-// the limit for everyone.
+// Fixed-window counters: [key] -> { start, n }, O(1) a request. At most MAX_COUNTERS: when full, the one started
+// longest ago goes.
 const counters = new Map();
 function over(key, [max, window], count = true) {
   const now = Date.now();
   let c = counters.get(key);
   if (!c || now - c.start >= window) {
-    if (!c && counters.size >= MAX_COUNTERS) {
-      let n = 0;
-      for (const [k, v] of counters) { if (++n > 50) break; if (now - v.start >= 60 * MIN) counters.delete(k); }
-      if (counters.size >= MAX_COUNTERS) return null; // no room: not counted
-    }
+    // No room: the counter made longest ago goes. Every caller is counted, whatever the table holds.
+    if (!c && counters.size >= MAX_COUNTERS) counters.delete(counters.keys().next().value);
     counters.delete(key); // to the end of the insertion order
     c = { start: now, n: 0 };
     counters.set(key, c);
@@ -537,6 +712,12 @@ function caller(req) {
   }
   return '';
 }
+// Who holds what is kept for a while (registrations, sign-in pages): the caller, and for IPv6 its /48, which one
+// site has (a /64 each costs nothing to come by).
+function holder(req) {
+  const who = caller(req);
+  return who.endsWith('::/64') ? who.split(':').slice(0, 3).join(':') + '::/48' : who;
+}
 // True when [name]'s limit is reached, for everyone or for this caller; counts the request otherwise. Everyone's
 // limit is looked at first: once it is reached nothing per caller is made.
 function limited(name, req) {
@@ -559,7 +740,7 @@ function goodRedirect(u) {
 }
 
 function metadataResource() {
-  return { resource: RESOURCE, authorization_servers: [BASE], scopes_supported: [SCOPE], bearer_methods_supported: ['header'], resource_name: 'Cuff Code' };
+  return { resource: RESOURCE, authorization_servers: [BASE], scopes_supported: [SCOPE, WRITE_SCOPE], bearer_methods_supported: ['header'], resource_name: 'Cuff Code' };
 }
 function metadataServer() {
   return {
@@ -573,13 +754,13 @@ function metadataServer() {
     code_challenge_methods_supported: ['S256'],
     token_endpoint_auth_methods_supported: ['none'],
     revocation_endpoint_auth_methods_supported: ['none'],
-    scopes_supported: [SCOPE],
+    scopes_supported: [SCOPE, WRITE_SCOPE],
     authorization_response_iss_parameter_supported: true,
     client_id_metadata_document_supported: false,
   };
 }
 
-function register(body) {
+function register(body, by = '') {
   let j;
   try { j = JSON.parse(body); } catch { return [400, { error: 'invalid_client_metadata', error_description: 'Bad JSON' }]; }
   if (!j || typeof j !== 'object') return [400, { error: 'invalid_client_metadata', error_description: 'Bad JSON' }];
@@ -592,7 +773,7 @@ function register(body) {
   const s = db();
   const id = 'cuff_' + token(18);
   const now = Date.now();
-  s.clients[id] = { name, redirects: uris, created: now, approved: 0, used: 0 };
+  s.clients[id] = { name, redirects: uris, created: now, approved: 0, used: 0, by };
   prune(s);
   soon('store', save); // a client nobody approved is nothing to lose: written with the next write
   return [201, { client_id: id, client_id_issued_at: Math.floor(now / 1000), client_name: name, redirect_uris: uris, token_endpoint_auth_method: 'none', grant_types: ['authorization_code', 'refresh_token'], response_types: ['code'], scope: SCOPE }];
@@ -611,7 +792,7 @@ function sweep() {
 // Errors before the sign-in page are shown on a page, never sent to the client's address: this server redirects
 // only to a page the person chose to approve or deny on (no open redirect).
 const errorPage = (title, text) => [400, page(title, '<p>' + esc(text) + '</p>')];
-function authorizeGet(q) {
+function authorizeGet(q, by = '') {
   const s = db();
   const clientId = q.get('client_id') || '';
   const client = own(s.clients, clientId) ? s.clients[clientId] : null;
@@ -629,20 +810,26 @@ function authorizeGet(q) {
   // A client never approved whose registration is old by the time a page opens: someone made it and is handing its
   // sign-in link around (your own connector registers a moment before it opens the page).
   if (!client.approved && now - client.created > STALE_CLIENT_MS) return errorPage('Sign-in link too old', 'This sign-in link was made a while ago, maybe by someone else. Start again from your own client (add the connector, or Connect).');
-  // Room for the page: a client keeps its newest few, and when all are taken the oldest page nobody has made an
-  // approval code for goes. A page you have run --approve for is never pushed out.
+  // Room for the page: a client keeps its newest few, a caller its newest PENDING_PER_CALLER, and when all are taken
+  // a page goes from the caller who holds the most (its oldest). A page you have run --approve for is never pushed
+  // out, and someone else's flood pushes out its own pages, not yours.
+  const drop = (k, p) => { pending.delete(k); voidApproval(p.ref, p.exp); };
+  const spare = (f) => [...pending].filter(([, p]) => f(p) && !approvalFor(p.ref)).sort((a, b) => a[1].at - b[1].at);
   const mine = [...pending].filter(([, p]) => p.client === clientId);
-  const spare = mine.filter(([, p]) => !approvalFor(p.ref)).sort((a, b) => a[1].at - b[1].at);
-  for (const [k, p] of spare.slice(0, Math.max(0, mine.length - PENDING_PER_CLIENT + 1))) { pending.delete(k); voidApproval(p.ref, p.exp); }
+  for (const [k, p] of spare((p) => p.client === clientId).slice(0, Math.max(0, mine.length - PENDING_PER_CLIENT + 1))) drop(k, p);
+  if (by) {
+    const theirs = [...pending].filter(([, p]) => p.by === by).length;
+    for (const [k, p] of spare((p) => p.by === by).slice(0, Math.max(0, theirs - PENDING_PER_CALLER + 1))) drop(k, p);
+  }
   if (pending.size >= MAX_PENDING) {
-    const oldest = [...pending].filter(([, p]) => !approvalFor(p.ref)).sort((a, b) => a[1].at - b[1].at)[0];
-    if (!oldest) return [503, page('Busy', '<p>Too many sign-ins are waiting for approval. Try again in a few minutes.</p>')];
-    pending.delete(oldest[0]);
-    voidApproval(oldest[1].ref, oldest[1].exp);
+    const free = spare(() => true);
+    if (!free.length) return [503, page('Busy', '<p>Too many sign-ins are waiting for approval. Try again in a few minutes.</p>')];
+    const gone = mostHeld(free.map(([k, p]) => ({ key: k, by: p.by, at: p.at })));
+    drop(gone, pending.get(gone));
   }
   const ref = newRef();
   const id = token(24);
-  pending.set(id, { ref, client: clientId, redirect, challenge, state, at: now, exp: now + PENDING_MS, tries: 0 });
+  pending.set(id, { ref, client: clientId, redirect, challenge, state, at: now, exp: now + PENDING_MS, tries: 0, by });
   savePending();
   return [200, consentPage(id, ref, client, redirect, ''), formAction(redirect)];
 }
@@ -671,24 +858,26 @@ function authorizePost(body) {
   const was = client.approved;
   client.approved = client.approved || Date.now();
   save(() => { client.approved = was; });
-  codes.set(sha(code), { client: req.client, redirect: req.redirect, challenge: req.challenge, exp: Date.now() + CODE_MS });
-  console.log(`[${new Date().toISOString()}] approved ${client.name} (${s4(req.client)}), sign-in ${req.ref}`);
+  codes.set(sha(code), { client: req.client, redirect: req.redirect, challenge: req.challenge, exp: Date.now() + CODE_MS, write: !!a.write });
+  console.log(`[${new Date().toISOString()}] approved ${client.name} (${s4(req.client)}), sign-in ${req.ref}${a.write ? ', with the write tools' : ''}`);
   return [back({ code }), false];
 }
 
 // New tokens for [clientId], kept before they are given out; when that fails, none are given and [undo] puts back
-// what led here (a rotated refresh token is then still the good one).
-function issue(clientId, now = Date.now(), undo = () => {}) {
+// what led here (a rotated refresh token is then still the good one). [grant]: the sign-in they come from ([fam],
+// the same through every refresh) and whether you gave it the write tools.
+function issue(clientId, now, undo, grant) {
   const s = db();
   const access = token(32);
   const refresh = token(32);
   const a = sha(access);
   const r = sha(refresh);
-  s.access[a] = { client: clientId, aud: RESOURCE, iat: now, exp: now + ACCESS_MS };
-  s.refresh[r] = { client: clientId, aud: RESOURCE, iat: now, exp: now + REFRESH_MS };
+  const of = { client: clientId, aud: RESOURCE, iat: now, fam: grant.fam, ...(grant.write && { write: true }) };
+  s.access[a] = { ...of, exp: now + ACCESS_MS };
+  s.refresh[r] = { ...of, exp: now + REFRESH_MS };
   s.clients[clientId].used = now;
   save(() => { delete s.access[a]; delete s.refresh[r]; undo(); });
-  return { access_token: access, token_type: 'Bearer', expires_in: ACCESS_MS / 1000, refresh_token: refresh, scope: SCOPE };
+  return { access_token: access, token_type: 'Bearer', expires_in: ACCESS_MS / 1000, refresh_token: refresh, scope: grant.write ? SCOPE + ' ' + WRITE_SCOPE : SCOPE };
 }
 function signOut(clientId, why) {
   const s = db();
@@ -722,25 +911,25 @@ function tokenPost(body) {
     if (f.get('redirect_uri') !== c.redirect) { save(); return bad('invalid_grant', 'redirect_uri does not match'); }
     const verifier = f.get('code_verifier') || '';
     if (!/^[A-Za-z0-9._~-]{43,128}$/.test(verifier) || !same(crypto.createHash('sha256').update(verifier).digest('base64url'), c.challenge)) { save(); return bad('invalid_grant', 'PKCE check failed'); }
-    return [200, issue(clientId, now)];
+    return [200, issue(clientId, now, () => {}, { fam: token(12), write: c.write })];
   }
   if (f.get('grant_type') === 'refresh_token') {
     const key = sha(f.get('refresh_token') || '');
     const r = own(s.refresh, key) ? s.refresh[key] : null;
     if (!r && own(s.spent, key)) {
+      // A refresh token used a second time was copied (or its answer was lost: then too, as the two can't be told
+      // apart): every token of that client goes, the copy's included; it signs in again.
       const sp = s.spent[key];
-      // Sent again by its own client within moments of its rotation: the answer was lost on the way (a dropped
-      // connection), not a copy. Refused, but nobody is signed out.
-      if (sp.client === clientId && now - sp.iat < REUSE_GRACE_MS) return bad('invalid_grant', 'Refresh token already used');
-      // A refresh token used a second time was copied: every token of that client goes; it signs in again.
       delete s.spent[key];
       signOut(sp.client, 'a used refresh token came back');
       return bad('invalid_grant', 'Refresh token reused: sign in again');
     }
     if (!r || r.client !== clientId || r.exp < now || r.iat < revokedAt()) return bad('invalid_grant', 'Bad or expired refresh token');
+    // A connector refreshes about once an hour: far more is a copy at work, or a loop that would only grow the store.
+    if (over('refresh|' + clientId, [REFRESH_PER_HOUR, 60 * MIN])) return [429, { error: 'temporarily_unavailable', error_description: 'Too many refreshes' }];
     delete s.refresh[key]; // rotated: each refresh token is used once
     s.spent[key] = { client: clientId, iat: now, exp: r.exp };
-    return [200, issue(clientId, now, () => { s.refresh[key] = r; delete s.spent[key]; })];
+    return [200, issue(clientId, now, () => { s.refresh[key] = r; delete s.spent[key]; }, { fam: r.fam, write: r.write })];
   }
   return bad('unsupported_grant_type', 'authorization_code or refresh_token');
 }
@@ -749,13 +938,17 @@ function revokePost(body) {
   const f = new URLSearchParams(body);
   const s = db();
   const key = sha(f.get('token') || '');
-  let gone = false;
-  for (const k of ['access', 'refresh']) if (own(s[k], key)) { delete s[k][key]; gone = true; }
-  if (gone) save();
+  // The token, and everything else of the sign-in it came from (RFC 7009: a refresh token's access tokens too).
+  const t = own(s.access, key) ? s.access[key] : own(s.refresh, key) ? s.refresh[key] : null;
+  if (!t) return [200, {}];
+  for (const k of ['access', 'refresh']) {
+    for (const [h, x] of Object.entries(s[k])) if (h === key || (t.fam && x.fam === t.fam && x.client === t.client)) delete s[k][h];
+  }
+  save();
   return [200, {}];
 }
 
-// The client an access token was issued to, or null.
+// Who an access token was issued to ({ client, write }), or null.
 function bearer(req) {
   const m = /^Bearer\s+([A-Za-z0-9_-]{43})$/i.exec(String(req.headers.authorization || ''));
   if (!m) return null;
@@ -766,7 +959,7 @@ function bearer(req) {
   if (!t || t.exp < now || t.aud !== RESOURCE || t.iat < revokedAt() || !own(s.clients, t.client) || !s.clients[t.client].approved) return null;
   const c = s.clients[t.client];
   if (now - (c.used || 0) > MIN) { c.used = now; soon('store', save); }
-  return t.client;
+  return { client: t.client, write: !!t.write };
 }
 
 // A browser page may call /mcp only from an origin let in (DNS rebinding): this server's own, a local tool
@@ -783,8 +976,8 @@ function originAllowed(origin) {
 const unauthorized = (res) => send(res, 401, { error: 'invalid_token', error_description: 'Sign in first' }, { 'WWW-Authenticate': `Bearer realm="cuff-code", resource_metadata="${BASE}/.well-known/oauth-protected-resource", scope="${SCOPE}"` });
 async function mcp(req, res) {
   if (!originAllowed(req.headers.origin)) return send(res, 403, { error: 'Origin not allowed' });
-  const client = bearer(req);
-  if (!client) {
+  const who = bearer(req);
+  if (!who) {
     if (limited('mcpFail', req)) return send(res, 429, { error: 'Too many requests' }, { 'Retry-After': '60' });
     return unauthorized(res);
   }
@@ -794,9 +987,10 @@ async function mcp(req, res) {
   let msg;
   try { msg = JSON.parse(await readBody(req, 64 * 1024)); } catch { return send(res, 400, rpcError(null, -32700, 'Parse error')); }
   if (Array.isArray(msg)) return send(res, 400, rpcError(null, -32600, 'Batches are not supported'));
-  const out = await rpc(msg);
+  if (!msg || typeof msg !== 'object') return send(res, 400, rpcError(null, -32600, 'Invalid request'));
+  const out = await rpc(msg, who);
   if (!out) { res.writeHead(202, SECURITY_HEADERS); return res.end(); }
-  if (msg.method === 'tools/call') console.log(`[${new Date().toISOString()}] ${s4(client)} ${plain(msg.params && msg.params.name || '', 40)}${out.result && out.result.isError ? ' (error)' : ''}`);
+  if (msg.method === 'tools/call') console.log(`[${new Date().toISOString()}] ${s4(who.client)} ${plain(msg.params && msg.params.name || '', 40)}${out.result && out.result.isError ? ' (error)' : ''}`);
   return send(res, 200, out);
 }
 const s4 = (id) => String(id).slice(0, 10) + '…';
@@ -827,7 +1021,7 @@ async function handler(req, res) {
     if (req.method === 'OPTIONS') { res.writeHead(204, { ...cors, 'Access-Control-Allow-Methods': 'GET, POST', 'Access-Control-Allow-Headers': 'Content-Type, Authorization, MCP-Protocol-Version', ...SECURITY_HEADERS }); return res.end(); }
     if (key === 'POST /register') {
       if (limited('register', req)) return tooMany(res);
-      const [st, b] = register(await readBody(req, 8 * 1024));
+      const [st, b] = register(await readBody(req, 8 * 1024), holder(req));
       return send(res, st, b, cors);
     }
     if (key === 'POST /token') {
@@ -844,7 +1038,7 @@ async function handler(req, res) {
     const framing = (extra) => ({ 'Content-Security-Policy': "default-src 'none'; style-src 'unsafe-inline'; form-action 'self'" + (extra ? ' ' + extra : '') + "; frame-ancestors 'none'; base-uri 'none'", 'X-Frame-Options': 'DENY' });
     if (key === 'GET /authorize') {
       if (limited('authorize', req)) return send(res, 429, page('Busy', '<p>Too many sign-ins. Try again in a few minutes.</p>'), framing());
-      const [st, b, extra] = authorizeGet(url.searchParams);
+      const [st, b, extra] = authorizeGet(url.searchParams, holder(req));
       return send(res, st, b, framing(extra));
     }
     if (key === 'POST /authorize') {
@@ -874,7 +1068,7 @@ function consentPage(id, ref, client, redirect, problem) {
   const host = new URL(redirect).host;
   return page('Let a client read your Cuff Code chats?',
     '<p style="font-size:1.2em">Sign-in <b style="font-family:monospace;font-size:1.3em">' + esc(ref) + '</b> sends you back to <b>' + esc(host) + '</b></p>'
-    + '<p>A client calling itself <b>' + esc(client.name) + '</b> (a name it chose; nothing checks it) wants to read the Claude Code sessions and Claude Projects on the computer running your Cuff Code bridge, on every account it is signed in to. It cannot send messages or change anything.</p>'
+    + '<p>A client calling itself <b>' + esc(client.name) + '</b> (a name it chose; nothing checks it) wants to read the Claude Code sessions and Claude Projects on the computer running your Cuff Code bridge, on every account it is signed in to. Approved as below it can only read; approved with <code>--write</code> too, it can also send them messages, answer their cards and stop their turns, marked as relayed, never as you.</p>'
     + '<p>' + (client.approved ? 'You approved this client before.' : 'This client registered ' + esc(Math.max(0, Math.round((Date.now() - client.created) / 1000))) + ' seconds ago. Your own connector registers just before it opens this page.') + '</p>'
     + '<p><b>Approve only a sign-in you started yourself, just now.</b> If someone sent you this link, deny it.</p>'
     + '<p>To approve, run this on the computer and type the code it prints:</p><pre style="background:#f2f2f2;padding:.6em">node bridge/mcp-server.js --approve ' + esc(ref) + '</pre>'
@@ -896,16 +1090,18 @@ function serve() {
   savePending();
   const loopback = ['127.0.0.1', 'localhost', '::1'].includes(HOST);
   // The certificate: CUFF_MCP_CERT and CUFF_MCP_KEY (one for the public name, e.g. from Let's Encrypt; clients on
-  // the internet can then reach this server directly), else the bridge's own key (a proxy in front, which then
-  // doesn't check the certificate: it names no host).
+  // the internet can then reach this server directly), else a key of its own made in its folder (a proxy in front,
+  // which then doesn't check the certificate: it names no host). Never the bridge's key, which the watch and phone
+  // hold the bridge to: that one doesn't face the internet.
   const certFile = setting('CUFF_MCP_CERT', '');
   const keyFile = setting('CUFF_MCP_KEY', '');
   if (!!certFile !== !!keyFile) { console.error('Set both CUFF_MCP_CERT and CUFF_MCP_KEY, or neither.'); process.exit(1); }
-  const tlsFiles = certFile ? [certFile, keyFile] : [path.join(STATE_DIR, CERT_FILE), path.join(STATE_DIR, KEY_FILE)];
+  const tlsFiles = certFile ? [certFile, keyFile] : [path.join(MCP_DIR, CERT_FILE), path.join(MCP_DIR, KEY_FILE)];
   const tlsOptions = () => ({ cert: fs.readFileSync(tlsFiles[0]), key: fs.readFileSync(tlsFiles[1]), minVersion: 'TLSv1.2' });
   let server;
   if (loopback && !certFile && setting('CUFF_MCP_TLS', '') !== '1') server = http.createServer(handler);
   else {
+    if (!certFile) ensureCert(MCP_DIR);
     server = https.createServer(tlsOptions(), handler);
     // A certificate renewed in place (Let's Encrypt every couple of months) is taken up without a restart.
     let stamp = tlsFiles.map((f) => { try { return fs.statSync(f).mtimeMs; } catch { return 0; } }).join();
@@ -915,10 +1111,22 @@ function serve() {
       try { server.setSecureContext(tlsOptions()); stamp = now; console.log(`[${new Date().toISOString()}] took up the renewed certificate`); } catch (e) { console.error('Could not take up the certificate: ' + e.message); }
     }, 60 * MIN).unref();
   }
-  server.requestTimeout = 30000;
-  server.headersTimeout = 10000;
+  // A request has 10 s to arrive whole (the largest is 64 KB), and one address on the internet may hold only a few
+  // connections: a slow sender can't take every connection there is. (Behind a proxy every connection is the proxy's,
+  // so that count is per address only when the server faces the internet itself.)
+  server.requestTimeout = 10000;
+  server.headersTimeout = 8000;
   server.keepAliveTimeout = 5000;
-  server.maxConnections = 256;
+  server.maxConnections = 1024;
+  const held = new Map();
+  server.on('connection', (socket) => {
+    const ip = String(socket.remoteAddress || '').replace(/^::ffff:/i, '');
+    if (CLIENT_IP_HEADER || privateAddress(ip)) return;
+    const n = (held.get(ip) || 0) + 1;
+    if (n > CONNECTIONS_PER_ADDRESS) return socket.destroy();
+    held.set(ip, n);
+    socket.on('close', () => { const m = held.get(ip) - 1; if (m > 0) held.set(ip, m); else held.delete(ip); });
+  });
   server.listen(PORT, HOST, () => console.log(`Cuff Code MCP server ${VERSION} on ${server instanceof https.Server ? 'https' : 'http'}://${HOST}:${PORT}, for ${RESOURCE}${CLIENT_IP_HEADER ? ' (callers named by ' + CLIENT_IP_HEADER + ')' : ''}${certFile ? ', with ' + path.basename(certFile) : ''}`));
   setInterval(() => { sweep(); try { if (revokedAt() > 0) save(); } catch {} }, MIN).unref();
   return server;
@@ -927,7 +1135,8 @@ function serve() {
 if (require.main === module) {
   const arg = process.argv[2];
   if (arg === '--approve') {
-    const r = approveCommand(process.argv[3]);
+    const rest = process.argv.slice(3);
+    const r = approveCommand(rest.find((x) => x !== '--write'), rest.includes('--write'));
     (r.ok ? console.log : console.error)(r.text);
     if (!r.ok) process.exitCode = 1;
   } else if (arg === '--revoke') {
@@ -938,9 +1147,13 @@ if (require.main === module) {
     const s = prune(loadStore());
     const list = Object.entries(s.clients).filter(([, c]) => c.approved);
     if (!list.length) console.log('No client is approved.');
-    for (const [id, c] of list) console.log(`${plain(c.name, 60)}  ${id}  approved ${iso(c.approved)}  last used ${iso(c.used) || 'never'}`);
+    for (const [id, c] of list) {
+      const write = Object.values(s.refresh).some((t) => t.client === id && t.write);
+      console.log(`${plain(c.name, 60)}  ${id}  approved ${iso(c.approved)}  last used ${iso(c.used) || 'never'}  ${write ? 'with the write tools' : 'read-only'}`);
+    }
+    console.log(`Writes are ${writesOn() ? 'on' : 'off'} (CUFF_MCP_WRITES in config.json); the log of them: ${WRITE_LOG}`);
   } else if (arg) {
-    console.error('Usage: node bridge/mcp-server.js [--approve [<reference>] | --revoke | --status]');
+    console.error('Usage: node bridge/mcp-server.js [--approve [<reference>] [--write] | --revoke | --status]');
     process.exit(1);
   } else serve();
 }
