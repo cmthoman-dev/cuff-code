@@ -34,9 +34,9 @@ let caller = 0;
 function req(method, p, { body, headers = {}, host, ip } = {}) {
   return new Promise((resolve, reject) => {
     const data = body === undefined ? null : Buffer.from(typeof body === 'string' ? body : JSON.stringify(body));
-    // Each request comes from a caller of its own unless told (limits are per caller, as Cloudflare names them).
+    // Each request comes from a caller of its own unless told (limits are per caller, as the proxy names them (the last X-Forwarded-For entry)).
     const from = ip || '198.51.100.' + (++caller % 250);
-    const r = http.request({ host: '127.0.0.1', port, path: p, method, headers: { Host: host || '127.0.0.1:' + port, 'CF-Connecting-IP': from, ...(data && { 'Content-Length': data.length }), ...headers } }, (res) => {
+    const r = http.request({ host: '127.0.0.1', port, path: p, method, headers: { Host: host || '127.0.0.1:' + port, 'X-Forwarded-For': '192.0.2.99, ' + from, ...(data && { 'Content-Length': data.length }), ...headers } }, (res) => {
       let text = '';
       res.setEncoding('utf8');
       res.on('data', (d) => { text += d; });
@@ -104,7 +104,7 @@ test.before(async () => {
   fs.writeFileSync(b.at('state', 'token'), b.token + '\n'); // the bridge took its token from CUFF_TOKEN
   port = await freePort();
   base = 'http://127.0.0.1:' + port;
-  env = { ...process.env, CUFF_STATE_DIR: b.at('state'), CUFF_PORT: String(b.port), CUFF_MCP_PORT: String(port), CUFF_MCP_HOST: '127.0.0.1', CUFF_MCP_URL: base, CUFF_MCP_TRUST_CF: '1', CUFF_MCP_REUSE_GRACE: '1' };
+  env = { ...process.env, CUFF_STATE_DIR: b.at('state'), CUFF_PORT: String(b.port), CUFF_MCP_PORT: String(port), CUFF_MCP_HOST: '127.0.0.1', CUFF_MCP_URL: base, CUFF_MCP_CLIENT_IP_HEADER: 'X-Forwarded-For', CUFF_MCP_REUSE_GRACE: '1' };
   proc = spawn(process.execPath, [SCRIPT], { env, stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true });
   proc.stderr.on('data', (d) => { out += d; });
   await new Promise((resolve, reject) => {
@@ -348,4 +348,36 @@ test('--revoke signs every client out at once, and a running server cannot write
   assert.match(cli('--status').stdout, /No client is approved/);
   const fresh = await signIn(); // and a new sign-in works after it
   assert.strictEqual((await call(fresh.access_token, 'tools/list')).status, 200);
+});
+
+test('its own certificate, and no proxy header: https on the public name, and no per-caller limit made up', async () => {
+  // A certificate of its own (any PEM pair; here one made as the bridge makes its own), in a folder of its own.
+  const dir = fs.mkdtempSync(path.join(b.root, 'cert-'));
+  const { KEY_FILE, CERT_FILE, ensure } = require('./tls-cert.js');
+  ensure(dir);
+  const p2 = await freePort();
+  const base2 = 'https://localhost:' + p2;
+  const env2 = { ...env, CUFF_MCP_PORT: String(p2), CUFF_MCP_URL: base2, CUFF_MCP_CLIENT_IP_HEADER: '', CUFF_MCP_CERT: path.join(dir, CERT_FILE), CUFF_MCP_KEY: path.join(dir, KEY_FILE) };
+  const second = spawn(process.execPath, [SCRIPT], { env: env2, stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true });
+  try {
+    await new Promise((resolve, reject) => {
+      let o = '';
+      const t = setTimeout(() => reject(new Error('did not start: ' + o)), 10000);
+      second.stdout.on('data', (d) => { o += d; if (String(d).includes('MCP server')) { clearTimeout(t); resolve(); } });
+      second.stderr.on('data', (d) => { o += d; });
+    });
+    const https = require('https');
+    const get = (p, extra = {}) => new Promise((resolve, reject) => {
+      const data = extra.body ? Buffer.from(JSON.stringify(extra.body)) : null;
+      const r = https.request({ host: '127.0.0.1', port: p2, path: p, method: extra.method || 'GET', rejectUnauthorized: false, headers: { Host: 'localhost:' + p2, ...(data && { 'Content-Type': 'application/json', 'Content-Length': data.length }), ...(extra.headers || {}) } }, (res) => { let t = ''; res.on('data', (d) => { t += d; }); res.on('end', () => resolve({ status: res.statusCode, text: t })); });
+      r.on('error', reject);
+      r.end(data);
+    });
+    assert.strictEqual((await get('/mcp')).status, 401, 'served over https with that certificate');
+    // From this computer (a private address, so a proxy as far as the server can tell) with no header named, the
+    // registrations are not counted per caller: one caller can't use up a limit everyone shares.
+    for (let i = 0; i < 12; i++) assert.strictEqual((await get('/register', { method: 'POST', body: { redirect_uris: [REDIRECT] } })).status, 201, 'registration ' + i);
+    // And a header nobody named is not believed.
+    for (let i = 0; i < 3; i++) assert.strictEqual((await get('/register', { method: 'POST', body: { redirect_uris: [REDIRECT] }, headers: { 'X-Forwarded-For': '203.0.113.77' } })).status, 201);
+  } finally { second.kill(); }
 });

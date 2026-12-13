@@ -21,9 +21,12 @@
 //
 // Settings (environment, else the bridge's config.json): CUFF_MCP_URL (the public address, required, e.g.
 // https://mcp.example.com), CUFF_MCP_HOST (127.0.0.1), CUFF_MCP_PORT (8479), CUFF_MCP_ORIGINS (more browser
-// origins let in), CUFF_MCP_REDIRECT_URIS (more https addresses clients may send you back to), CUFF_MCP_TRUST_CF
-// (1: limits per caller by Cloudflare's CF-Connecting-IP; only with a firewall that lets just the tunnel in).
-// https with the bridge's own key unless it listens on loopback only.
+// origins let in), CUFF_MCP_REDIRECT_URIS (more https addresses clients may send you back to),
+// CUFF_MCP_CLIENT_IP_HEADER (behind a reverse proxy or tunnel: the header it puts the caller's address in, e.g.
+// X-Forwarded-For, X-Real-IP, CF-Connecting-IP; only when nothing but that proxy can reach the port),
+// CUFF_MCP_CERT and CUFF_MCP_KEY (a certificate for the public name, PEM files; without them the bridge's own key).
+// How it is reached from the internet (a port forward, any reverse proxy or tunnel) is the user's choice: nothing
+// here depends on one. https unless it listens on loopback only.
 
 const crypto = require('crypto');
 const fs = require('fs');
@@ -65,10 +68,15 @@ const SCOPE = 'cuff.read';
 // you sign in on (http://localhost or 127.0.0.1, any port and path: the MCP Inspector). CUFF_MCP_REDIRECT_URIS adds
 // whole https addresses.
 const REDIRECT_URIS = ['https://claude.ai/api/mcp/auth_callback', 'https://claude.com/api/mcp/auth_callback', ...setting('CUFF_MCP_REDIRECT_URIS', '').split(',').map((s) => s.trim()).filter((s) => /^https:\/\//.test(s))];
-// Behind Cloudflare, with only the tunnel let through to this port (a firewall rule): limits are per caller, by
-// the address Cloudflare names (CF-Connecting-IP, which it sets itself; an IPv6 address by its /64). Otherwise that
-// header could be made up, and the per-caller limits are off.
-const TRUST_CF = setting('CUFF_MCP_TRUST_CF', '') === '1';
+// Who a caller is, for the per-caller limits: the address the connection comes from, which is the caller's own when
+// the server faces the internet directly. Behind a reverse proxy or tunnel every connection comes from the proxy, so
+// CUFF_MCP_CLIENT_IP_HEADER names the header the proxy puts the caller's address in (of X-Forwarded-For, the last
+// entry: the one the proxy itself added). Only for a port nothing but the proxy can reach: anyone else could make the
+// header up. Without either, every caller shares one limit.
+const CLIENT_IP_HEADER = (() => {
+  const h = setting('CUFF_MCP_CLIENT_IP_HEADER', '').trim().toLowerCase();
+  return /^[a-z0-9-]{1,64}$/.test(h) ? h : '';
+})();
 // Limits on what is reachable before sign-in: [count, window] per caller, and for everyone together. A limit for
 // everyone is only on failures (a wrong code, a bad token, no token), so nobody can use it to stop your own
 // connector: a good grant or a good token is never refused. Opening sign-in pages and registering have no limit for
@@ -498,11 +506,27 @@ function over(key, [max, window], count = true) {
   if (count) c.n += 1;
   return false;
 }
-// Who is calling, as Cloudflare says (only trusted with TRUST_CF); an IPv6 address by its /64, as one network
-// hands out a /64 to a single device.
+// An address on a private network or this computer: a proxy in front, not a caller on the internet.
+function privateAddress(ip) {
+  const m = /^(\d+)\.(\d+)\./.exec(ip);
+  if (m) {
+    const [a, b] = [Number(m[1]), Number(m[2])];
+    return a === 10 || a === 127 || (a === 172 && b >= 16 && b <= 31) || (a === 192 && b === 168) || (a === 169 && b === 254) || (a === 100 && b >= 64 && b <= 127);
+  }
+  return /^(::1$|f[cd]|fe[89ab])/i.test(ip);
+}
+// Who is calling (see CLIENT_IP_HEADER): the address the proxy names, or the connection's own when that is on the
+// internet; '' when it can't be told (behind a proxy with no header named), which leaves the per-caller limits off.
+// An IPv6 address counts by its /64, as one network hands out a /64 to a single device.
 function caller(req) {
-  if (!TRUST_CF) return '';
-  const ip = String(req.headers['cf-connecting-ip'] || '').trim();
+  let ip;
+  if (CLIENT_IP_HEADER) {
+    const v = req.headers[CLIENT_IP_HEADER];
+    ip = (Array.isArray(v) ? v[v.length - 1] : String(v || '')).split(',').pop().trim();
+  } else {
+    ip = String(req.socket.remoteAddress || '').replace(/^::ffff:/i, '');
+    if (privateAddress(ip)) return '';
+  }
   if (/^[0-9.]{7,15}$/.test(ip)) return ip;
   if (/^[0-9A-Fa-f:]{2,39}$/.test(ip)) {
     const [head, tail = ''] = ip.toLowerCase().split('::');
@@ -871,19 +895,31 @@ function serve() {
   db();
   savePending();
   const loopback = ['127.0.0.1', 'localhost', '::1'].includes(HOST);
+  // The certificate: CUFF_MCP_CERT and CUFF_MCP_KEY (one for the public name, e.g. from Let's Encrypt; clients on
+  // the internet can then reach this server directly), else the bridge's own key (a proxy in front, which then
+  // doesn't check the certificate: it names no host).
+  const certFile = setting('CUFF_MCP_CERT', '');
+  const keyFile = setting('CUFF_MCP_KEY', '');
+  if (!!certFile !== !!keyFile) { console.error('Set both CUFF_MCP_CERT and CUFF_MCP_KEY, or neither.'); process.exit(1); }
+  const tlsFiles = certFile ? [certFile, keyFile] : [path.join(STATE_DIR, CERT_FILE), path.join(STATE_DIR, KEY_FILE)];
+  const tlsOptions = () => ({ cert: fs.readFileSync(tlsFiles[0]), key: fs.readFileSync(tlsFiles[1]), minVersion: 'TLSv1.2' });
   let server;
-  if (loopback && setting('CUFF_MCP_TLS', '') !== '1') server = http.createServer(handler);
+  if (loopback && !certFile && setting('CUFF_MCP_TLS', '') !== '1') server = http.createServer(handler);
   else {
-    // Off this computer: https, with the bridge's own key.
-    const key = fs.readFileSync(path.join(STATE_DIR, KEY_FILE));
-    const cert = fs.readFileSync(path.join(STATE_DIR, CERT_FILE));
-    server = https.createServer({ key, cert, minVersion: 'TLSv1.2' }, handler);
+    server = https.createServer(tlsOptions(), handler);
+    // A certificate renewed in place (Let's Encrypt every couple of months) is taken up without a restart.
+    let stamp = tlsFiles.map((f) => { try { return fs.statSync(f).mtimeMs; } catch { return 0; } }).join();
+    setInterval(() => {
+      const now = tlsFiles.map((f) => { try { return fs.statSync(f).mtimeMs; } catch { return 0; } }).join();
+      if (now === stamp) return;
+      try { server.setSecureContext(tlsOptions()); stamp = now; console.log(`[${new Date().toISOString()}] took up the renewed certificate`); } catch (e) { console.error('Could not take up the certificate: ' + e.message); }
+    }, 60 * MIN).unref();
   }
   server.requestTimeout = 30000;
   server.headersTimeout = 10000;
   server.keepAliveTimeout = 5000;
   server.maxConnections = 256;
-  server.listen(PORT, HOST, () => console.log(`Cuff Code MCP server ${VERSION} on ${server instanceof https.Server ? 'https' : 'http'}://${HOST}:${PORT}, for ${RESOURCE}${TRUST_CF ? ' (limits per Cloudflare caller)' : ''}`));
+  server.listen(PORT, HOST, () => console.log(`Cuff Code MCP server ${VERSION} on ${server instanceof https.Server ? 'https' : 'http'}://${HOST}:${PORT}, for ${RESOURCE}${CLIENT_IP_HEADER ? ' (callers named by ' + CLIENT_IP_HEADER + ')' : ''}${certFile ? ', with ' + path.basename(certFile) : ''}`));
   setInterval(() => { sweep(); try { if (revokedAt() > 0) save(); } catch {} }, MIN).unref();
   return server;
 }

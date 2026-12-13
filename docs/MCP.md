@@ -85,7 +85,8 @@ another one's code.
 - The sign-in page cannot be framed (`frame-ancestors 'none'`, `X-Frame-Options: DENY`), runs no script, and its form
   may go only to this server and the client's own address. A client's name is shown as one line of plain text, with
   control and direction-changing characters taken out.
-- Limits before sign-in. Per caller (only with `CUFF_MCP_TRUST_CF=1`, below; an IPv6 caller by its /64):
+- Limits before sign-in. Per caller (the connection's own address when it comes from the internet, or the one a
+  proxy names with `CUFF_MCP_CLIENT_IP_HEADER`, below; an IPv6 caller by its /64; off when neither can be told):
   registrations (10 an hour), sign-in pages (30 in 10 minutes), wrong approval codes, failed token requests, failed
   `/mcp` requests. For everyone together, only failures: wrong codes, failed token requests, failed `/mcp` requests.
   A good grant or token is never refused, so nobody's flood can stop your connector's refresh. Registering and opening
@@ -107,8 +108,9 @@ another one's code.
 | `CUFF_MCP_PORT` | `8479` | |
 | `CUFF_MCP_ORIGINS` | | More browser origins let in, comma-separated |
 | `CUFF_MCP_REDIRECT_URIS` | | More https addresses a client may send you back to, exactly, comma-separated |
-| `CUFF_MCP_TRUST_CF` | | `1`: limits per caller, by the `CF-Connecting-IP` Cloudflare sets. Only when a firewall lets nothing but the tunnel reach the port: anyone else could make that header up |
-| `CUFF_MCP_TLS` | | `1`: https on loopback too. Off loopback it is always https, with the bridge's own key |
+| `CUFF_MCP_CERT`, `CUFF_MCP_KEY` | | A certificate and its key for the public name (PEM files, e.g. from Let's Encrypt). Without them, the bridge's own key, which names no host: fine behind a proxy that doesn't check it, not for clients reaching the server directly. A renewed file is taken up within the hour |
+| `CUFF_MCP_CLIENT_IP_HEADER` | | Behind a reverse proxy or tunnel: the header it puts the caller's address in (`X-Forwarded-For`, of which the last entry counts; `X-Real-IP`; `CF-Connecting-IP`; ...). Only when nothing but that proxy can reach the port: anyone else could make the header up |
+| `CUFF_MCP_TLS` | | `1`: https on loopback too. Off loopback it is always https |
 
 Each is read from the environment, else from the bridge's `config.json`. Then:
 
@@ -118,19 +120,30 @@ node bridge/mcp-server.js
 
 The bridge must be running; the MCP server says so in a tool's answer when it is not.
 
-**Putting it on the internet** is your choice of route ([the bridge's own link](BRIDGE.md#https-on-the-home-network)
-is not affected). With a Cloudflare tunnel whose connector runs on another device (a router):
+**Putting it on the internet** is your choice of route, and nothing in the server depends on one: sign-in, tokens
+and limits are all its own ([the bridge's own link](BRIDGE.md#https-on-the-home-network) is not affected). What
+any route needs:
 
-1. Listen on the LAN: `CUFF_MCP_HOST` the computer's LAN address. It serves https with the bridge's own key.
-2. Let only the tunnel's device reach the port: a firewall rule for `CUFF_MCP_PORT` from that device's address
-   alone. Then set `CUFF_MCP_TRUST_CF=1`.
-3. In the tunnel, a public hostname whose service is `https://<computer's LAN address>:8479`, with **No TLS Verify**
-   on (the bridge's certificate names no host, so the tunnel can't check it; the hop is still encrypted). Leave the
-   `Host` header as it comes: the server answers only `CUFF_MCP_URL`'s host.
-4. `CUFF_MCP_URL` is `https://<that hostname>`.
+- A public name, set as `CUFF_MCP_URL` (`https://<name>`, no path). Requests reach the server with that name as
+  their `Host`: a proxy must pass it on as it comes (Caddy and most tunnels do; nginx needs `proxy_set_header Host
+  $host`). The server answers no other name.
+- https all the way. A proxy that ends TLS itself talks https to the server, which uses the bridge's own key unless
+  you give it a certificate (the proxy then must not check it, or check it against that key).
+- Only that route reaching the port: a firewall rule that lets in only the proxy's address (or only the internet,
+  for a port forward). With a proxy, set `CUFF_MCP_CLIENT_IP_HEADER` so the limits count each caller.
+- Never the bridge's port: the bridge's API has only its token and key pin, and is for the phone and watch.
 
-Point the tunnel at the MCP server only, never at the bridge's port: the bridge's API has only its token and
-key pin, and is for the phone and watch.
+For example:
+
+- **A port forward** on the router to `CUFF_MCP_HOST`:`CUFF_MCP_PORT`, with `CUFF_MCP_CERT` and `CUFF_MCP_KEY` a
+  certificate for the name (e.g. from Let's Encrypt, by DNS challenge). No proxy; each caller is its own address.
+- **A reverse proxy** (Caddy, nginx, Traefik) that has the certificate and forwards to
+  `https://<computer>:8479`, with `CUFF_MCP_CLIENT_IP_HEADER=X-Forwarded-For`.
+- **A tunnel** (Cloudflare Tunnel, ngrok, Tailscale Funnel and the like) whose public name forwards to
+  `https://<computer>:8479`. With Cloudflare Tunnel: turn on No TLS Verify for that route (the bridge's key names no
+  host; the hop is still encrypted), keep its Host header, and set `CUFF_MCP_CLIENT_IP_HEADER=CF-Connecting-IP`.
+  Behind NAT between the tunnel's connector and this computer (a router masquerading), the firewall rule must let in
+  the address the traffic arrives from, not the connector's own.
 
 ## Adding it to Claude
 
