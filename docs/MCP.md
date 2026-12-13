@@ -156,7 +156,15 @@ whether it has the write tools, and whether writes are on;
 | `CUFF_MCP_TLS` | | `1`: https on loopback too. Off loopback it is always https |
 | `CUFF_MCP_WRITES` | `0` | `1`: the [write tools](#write-tools) work for clients approved with `--write`. In `config.json` only, read at every call |
 
-Each (but `CUFF_MCP_WRITES`) is read from the environment, else from the bridge's `config.json`. Then:
+Each (but `CUFF_MCP_WRITES`) is read from the environment, else from the bridge's `config.json`.
+
+**Installing it** is optional, and nothing of it runs unless you ask: setup with `-McpUrl https://<name>`
+(`install.ps1 -McpUrl https://mcp.example.com`) saves `CUFF_MCP_URL` in `config.json`, and from then on the bridge's
+start script (`bridge/start.js`, `start.ps1`, the logon task, the plugin) starts the MCP server with the bridge,
+and `--stop` and `--restart` stop and restart it with it. Its output goes to `mcp.log` and `mcp.err.log` in the
+state folder. Setting `CUFF_MCP_URL` in `config.json` yourself does the same; taking it out (and restarting the
+bridge) turns it off. It listens on `127.0.0.1` until you set `CUFF_MCP_HOST`: nothing reaches it from the internet
+until you set up a route to it (below). To run it by hand instead:
 
 ```
 node bridge/mcp-server.js

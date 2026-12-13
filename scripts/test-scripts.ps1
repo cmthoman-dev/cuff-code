@@ -821,6 +821,18 @@ Test-Case 'unattended: found by itself where it is not on the PATH; not found, s
     Assert-That ($r.Code -eq 1 -and $r.Text.Contains('login and settings: not found') -and $r.Text.Contains('Claude Code is installed, but') -and -not $r.Text.Contains('Claude Code was not found')) $r.Text
     Assert-That (-not (Test-Path (Join-Path $bare 'state'))) 'made something'
 }
+Test-Case 'the MCP server only when asked for: -McpUrl saves its address; without it nothing of it; a wrong address fails' {
+    $r = Invoke-InstallIn -Profile $full -Arguments @('-Yes')
+    Assert-That ($r.Code -eq 0 -and -not $r.Text.Contains('CUFF_MCP_URL')) $r.Text
+    $r = Invoke-InstallIn -Profile $full -Arguments @('-Yes', '-McpUrl', 'https://mcp.example.com/')
+    $flat = $r.Text -replace '\s+', ' '
+    Assert-That ($r.Code -eq 0 -and $flat -match 'CUFF_MCP_URL = https://mcp\.example\.com[ ,.]') $r.Text
+    Assert-That ($flat.Contains('nothing reaches it from the internet until you set up a route')) $r.Text
+    foreach ($bad in 'http://mcp.example.com', 'https://mcp.example.com/mcp', 'mcp.example.com') {
+        $r = Invoke-InstallIn -Profile $full -Arguments @('-Yes', '-McpUrl', $bad)
+        Assert-That ($r.Code -eq 1 -and $r.Text.Contains('give the public address as https://<name>')) ($bad + ': ' + $r.Text)
+    }
+}
 Test-Case 'the places can be named with options or in a file; an option wins; a wrong one, or an unknown setting, fails' {
     $r = Invoke-InstallIn -Profile $bare -Arguments (@('-Yes') + $oddArgs)
     Assert-Equal $r.Code 0 $r.Text
