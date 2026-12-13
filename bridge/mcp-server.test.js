@@ -367,9 +367,10 @@ test('its own certificate, and no proxy header: https on the public name, and no
       second.stderr.on('data', (d) => { o += d; });
     });
     const https = require('https');
+    const { pinned } = require('./test-https.js'); // held to that certificate's key, as the watch holds the bridge's
     const get = (p, extra = {}) => new Promise((resolve, reject) => {
       const data = extra.body ? Buffer.from(JSON.stringify(extra.body)) : null;
-      const r = https.request({ host: '127.0.0.1', port: p2, path: p, method: extra.method || 'GET', rejectUnauthorized: false, headers: { Host: 'localhost:' + p2, ...(data && { 'Content-Type': 'application/json', 'Content-Length': data.length }), ...(extra.headers || {}) } }, (res) => { let t = ''; res.on('data', (d) => { t += d; }); res.on('end', () => resolve({ status: res.statusCode, text: t })); });
+      const r = https.request({ host: '127.0.0.1', port: p2, path: p, method: extra.method || 'GET', ...pinned(dir), headers: { Host: 'localhost:' + p2, ...(data && { 'Content-Type': 'application/json', 'Content-Length': data.length }), ...(extra.headers || {}) } }, (res) => { let t = ''; res.on('data', (d) => { t += d; }); res.on('end', () => resolve({ status: res.statusCode, text: t })); });
       r.on('error', reject);
       r.end(data);
     });
