@@ -938,6 +938,13 @@ plugin's hook can tell the bridge from another program on the port before it sen
 | `POST /api/send` | A message to a session (a new one without `session`). |
 | `POST /api/cloud/send` | A message to a coordinator or a project thread. |
 | `POST /api/stop` | Stops the turn a session is in. |
+
+These three (and `POST /api/project/answer`) also take `"from": "duet"`: a relay from another Claude, through the MCP
+server's write tools ([MCP.md](MCP.md#write-tools)). Its text then goes under the line
+`[Relayed by Claude Duet, not typed by the user]`, never the watch's "typed by the user" header; a text that holds
+either header, or a line starting "The watch is asking", is refused (400); `/api/send` needs a `session` (a relay
+never starts a chat); and `/api/stop` only interrupts a turn: it refuses (409) to ask a Watch relay thread, to clear
+a cut-off turn or to end a process.
 | `POST /api/compact` | Compacts a chat the bridge runs, as Claude Code's `/compact` does. Refused while it works, for a project's threads and for a session the Claude app runs. |
 | `GET /api/details`, `POST /api/rename` | A chat's details (name, folder, where it runs, model, account, started, last active), and a new name for it. |
 | `GET /api/wait` | Held until a session's turn has ended or stopped to ask you something, or a coordinator has replied or posted a question card (reply notifications). Says when the reply was written (`time`), so the watch shows it once. |
@@ -1124,6 +1131,10 @@ in it, when that chat was read in the last ten minutes):
   mid-turn, so its chat counts.
 - A coordinator with question cards waiting counts as a question that needs you
   ([above](#a-coordinators-question-cards)), whether or not it replied lately.
+- What another Claude did through the MCP server's write tools ([MCP.md](MCP.md#write-tools)) is a candidate too,
+  read from its log (`mcp/writes.jsonl`): each send, card answer or stop that went through, on the chat it went to,
+  `where` "Claude Duet" and `text` saying what it did ("Claude Duet sent: ..."). It is listed as any update is, so
+  the newer of it and the chat's own reply shows.
 - Each is `{project, id, title, where (the project's name, for a thread), updated, needs (`question`,
   `plan`, `permission` or empty), text, cloud, helpers, coordinator}`. `text` is what it waits on you
   for (the question, or `Allow <tool>? <what>`), else a snippet (140 characters) of its last reply, read from

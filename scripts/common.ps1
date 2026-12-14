@@ -13,6 +13,7 @@ $script:Links = @{
     Wsl    = 'https://learn.microsoft.com/windows/wsl/install'
     Dictation = 'https://github.com/cmthoman-dev/cuff-code/blob/main/docs/SETUP.md#6-optional-dictation-on-your-computer'
     Tontaube  = 'https://github.com/craitech/tontaube'
+    Mcp       = 'https://github.com/cmthoman-dev/cuff-code/blob/main/docs/MCP.md'
 }
 
 # ---- asking before each step ------------------------------------------------------------------------
@@ -506,6 +507,29 @@ function Read-Folder {
         $check = Test-InstallFolder -Path $answer -Ours $Ours
         if ($check.Ok) { return $check.Path }
         Write-Host ('  ' + $check.Reason + '.')
+    }
+}
+
+# The MCP server's public address as config.json keeps it: https and a host name (and a port), no path, no slash at
+# the end (it is the OAuth issuer, and the only name the server answers). '' when it is not one.
+function ConvertTo-McpUrl {
+    param([string]$Text = '')
+    $url = $Text.Trim().TrimEnd('/')
+    if ($url -match '^https://[A-Za-z0-9.-]+(:\d+)?$') { return $url }
+    return ''
+}
+
+# Asks for the MCP server's public address. Enter (or a window that cannot be asked) leaves it out, returned as ''.
+function Read-McpUrl {
+    param([Parameter(Mandatory)][string]$Question)
+    Write-Host ''
+    Write-Wrapped -Text $Question -Indent 2
+    while ($true) {
+        try { $answer = Read-Host '  Address (Enter for none)' } catch { return '' }
+        if ($null -eq $answer -or $answer.Trim() -eq '') { return '' }
+        $url = ConvertTo-McpUrl $answer
+        if ($url) { return $url }
+        Write-Host '  Give it as https://<name> (no path), e.g. https://mcp.example.com, or press Enter for none.'
     }
 }
 

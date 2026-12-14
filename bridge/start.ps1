@@ -97,8 +97,20 @@ function Stop-Bridge([int]$listener) {
     return $true
 }
 
+$node = $null
+if ($config -and $config.node) { $node = $config.node }
+if (-not $node) {
+    $found = Get-Command node -ErrorAction SilentlyContinue
+    if ($found) { $node = $found.Source }
+}
+$haveNode = $node -and (Test-Path $node)
+# The optional MCP server (docs/MCP.md): started and stopped with the bridge, by start.js, only when config.json sets
+# CUFF_MCP_URL (start.js does nothing otherwise).
+$mcpWanted = $haveNode -and (($config -and $config.CUFF_MCP_URL) -or $env:CUFF_MCP_URL)
+
 $running = Get-BridgeProcessId
 if ($Stop -or $Restart) {
+    if ($mcpWanted) { & $node (Join-Path $PSScriptRoot 'start.js') --mcp-stop }
     if ($running) {
         $stopped = Stop-Bridge $running
         if (-not $stopped) { exit 0 }
@@ -108,15 +120,9 @@ if ($Stop -or $Restart) {
     if ($Stop) { exit 0 }
     $running = $null
 }
-if ($running) { exit 0 }
+if ($running -and -not $mcpWanted) { exit 0 }
 
-$node = $null
-if ($config -and $config.node) { $node = $config.node }
-if (-not $node) {
-    $found = Get-Command node -ErrorAction SilentlyContinue
-    if ($found) { $node = $found.Source }
-}
-if (-not $node -or -not (Test-Path $node)) {
+if (-not $haveNode) {
     "$(Get-Date -Format s) Node.js not found: install it, or set ""node"" in $configFile" | Add-Content $log
     "Node.js not found. Install it, or set ""node"" in $configFile."
     exit 0
@@ -171,6 +177,9 @@ if (-not $Here -and $env:CUFF_HERE -notmatch '^(1|true|yes)$' -and $bridge -eq (
         }
     } catch { }
 }
-Start-Process -FilePath $node -ArgumentList "`"$bridge`"" -WorkingDirectory $state -WindowStyle Hidden `
-    -RedirectStandardOutput $log -RedirectStandardError (Join-Path $state 'bridge.err.log')
-"Started the bridge on port $port. Log: $log"
+if (-not $running) {
+    Start-Process -FilePath $node -ArgumentList "`"$bridge`"" -WorkingDirectory $state -WindowStyle Hidden `
+        -RedirectStandardOutput $log -RedirectStandardError (Join-Path $state 'bridge.err.log')
+    "Started the bridge on port $port. Log: $log"
+}
+if ($mcpWanted) { & $node (Join-Path $PSScriptRoot 'start.js') --mcp-start $bridge }

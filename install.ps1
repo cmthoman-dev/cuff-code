@@ -42,6 +42,11 @@
     Set up dictation on this computer (Python 3.12 environment; several GB).
 .PARAMETER Tts
     Set up the natural computer voice in WSL (several GB). Its model weights have their own licence: docs\MODELS.md.
+.PARAMETER McpUrl
+    Optional, and off without it: also run the MCP server (docs\MCP.md), which lets a Claude on another account read
+    your chats, at this public address (https://<name>). It is started with the bridge, listens on this computer only,
+    and is reached from the internet only through a route you set up yourself (docs\MCP.md); every client needs your
+    approval on this computer. Saved as CUFF_MCP_URL in config.json.
 .PARAMETER InstallMissing
     Install what is missing (Node.js, git; Python 3.12 with -Dictation; never Claude Code) with winget, at the pinned
     versions, without asking (and accepts their licences for you).
@@ -79,6 +84,8 @@
     powershell -NoProfile -ExecutionPolicy Bypass -File .\install.ps1 -WhatIf
 .EXAMPLE
     powershell -NoProfile -ExecutionPolicy Bypass -File .\install.ps1 -Yes -Lan -Plugin -Dictation
+.EXAMPLE
+    powershell -NoProfile -ExecutionPolicy Bypass -File .\install.ps1 -Plugin -McpUrl https://mcp.example.com
 #>
 [CmdletBinding(SupportsShouldProcess)]
 param(
@@ -88,6 +95,7 @@ param(
     [switch]$StartAtSignIn,
     [switch]$Dictation,
     [switch]$Tts,
+    [string]$McpUrl = '',
     [switch]$InstallMissing,
     [int]$Port = 0,
     [string]$StateDir = '',
@@ -131,7 +139,14 @@ $startJs = Join-Path $root 'bridge\start.js'
 
 # Guided: no option says what to set up, so the questions are asked. Any option that makes a choice (or -Yes)
 # means the caller has decided: nothing is asked but the go-ahead.
-$guided = -not ($Yes -or $Lan -or $Plugin -or $StartAtSignIn -or $Dictation -or $Tts)
+$guided = -not ($Yes -or $Lan -or $Plugin -or $StartAtSignIn -or $Dictation -or $Tts -or $McpUrl)
+# The MCP server's public address: https and a host name, nothing more (it is the OAuth issuer, and the only name it answers).
+if ($McpUrl -and -not (ConvertTo-McpUrl $McpUrl)) {
+    Write-Host ''
+    Write-Host ('  -McpUrl ' + $McpUrl.Trim() + ': give the public address as https://<name> (no path), e.g. https://mcp.example.com.')
+    exit 1
+}
+$McpUrl = ConvertTo-McpUrl $McpUrl
 
 $version = Get-ProductVersion -Root $root
 Write-Host ''
@@ -406,6 +421,11 @@ if ($guided) {
         if ($doDictation) { $toInstall += 'python' }
     }
     if ($wslOk) { $doTts = Read-YesNo -Question ('Set up Tontaube, the natural computer voice, in WSL? It needs about 20 GB. Learn more at: ' + $script:Links.Tontaube) -Default $false }
+    if (& $has 'CUFF_MCP_URL') { Write-Host ('  MCP server: config.json already sets its address (' + [string]$config.Data.CUFF_MCP_URL + '). Left as you have it.') }
+    elseif (Read-YesNo -Question ('Also run the MCP server? It lets Claude on another account (claude.ai, the Claude app) read your chats here, at a public https address that you route to this computer yourself (a tunnel or a reverse proxy). Every client needs your approval on this computer. Off unless you say yes. Learn more at: ' + $script:Links.Mcp) -Default $false) {
+        $McpUrl = Read-McpUrl -Question 'Its public address, as Claude will reach it (https://<name>, no path):'
+        if (-not $McpUrl) { Write-Host '  No address given: the MCP server is left off. install.ps1 -McpUrl <address> turns it on later.' }
+    }
     if ($toInstall.Count -gt 0 -and -not $ToolsDir -and @($toInstall | Where-Object { Get-ToolLocation -Key $_ -ToolsDir 'C:\x' }).Count -gt 0) {
         $movable = Format-Names @($toInstall | Where-Object { Get-ToolLocation -Key $_ -ToolsDir 'C:\x' })
         $ToolsDir = Read-Folder -Question ('Where should ' + $movable + ' be installed?') -Default 'Windows default'
@@ -490,6 +510,7 @@ if ($Port -gt 0 -and $Port -ne 8477) { $wanted['CUFF_PORT'] = $Port }
 if ($wantHost) { $wanted['CUFF_HOST'] = $wantHost }
 if ($doInstall -and $installRoot -ine (Join-Path $env:LOCALAPPDATA 'cuff-code')) { $wanted['CUFF_INSTALL_DIR'] = $installRoot }
 if ($sttMoved) { $wanted['CUFF_STT_HOME'] = $speechHome }
+if ($McpUrl) { $wanted['CUFF_MCP_URL'] = $McpUrl }
 $missing = Get-MissingSettings -Config $config -Wanted $wanted
 foreach ($k in $wanted.Keys) {
     if ($missing.Keys -notcontains $k -and [string]$config.Data.$k -ne [string]$wanted[$k]) {
@@ -504,6 +525,7 @@ if ($missing.Count -gt 0) {
     $lines = ($missing.Keys | ForEach-Object { $_ + ' = ' + $missing[$_] }) -join ', '
     $detail = $lines + $(if ($whatIf) { ' (' + $config.File + ')' } else { '' }) + '. Nothing already in config.json is changed.'
     if ($missing.Contains('CUFF_HOST')) { $detail += ' The bridge then answers your home network over https only; anyone there with the token could use it, so keep the token private.' }
+    if ($missing.Contains('CUFF_MCP_URL')) { $detail += ' The MCP server then starts with the bridge, on this computer only (127.0.0.1:8479): nothing reaches it from the internet until you set up a route to it (docs\MCP.md), and no client gets in without your approval here.' }
     Add-Step 'Save settings in config.json' $detail {
         Add-MissingSettings -Config (Read-ConfigFile -StateDir $state) -Missing $missing
         'saved'

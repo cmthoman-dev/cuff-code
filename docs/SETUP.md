@@ -198,6 +198,7 @@ unattended runs:
 | `-StartAtSignIn` | Adds the logon task "Cuff Code bridge". |
 | `-Dictation` | Makes the speech server's Python environment (several GB; in `%LOCALAPPDATA%\cuff-code\stt` for a release install, shared by every version so an update keeps it, or in `bridge\stt` of a clone) from the pinned package list, from pypi.org only (no extra index, none of your pip settings, ready-built packages only; every hash is checked when the repository has a hash-locked list). The speech models download the first time you dictate, at the exact versions in `bridge\stt\models.json`. |
 | `-Tts` | Sets up the natural computer voice in its own WSL distro (several GB) by running `bridge\tts\setup.sh` in it. The server's files belong to an unprivileged user in the distro, not root. |
+| `-McpUrl https://name` | Optional, off without it (a guided setup asks instead, and leaves it off unless you say yes): also runs the [MCP server](MCP.md), which lets a Claude on another account read your chats, at that public address (saved as `CUFF_MCP_URL`). It starts with the bridge on this computer only; reaching it from the internet needs a route you set up yourself, and every client needs your approval on this computer. |
 | `-ClaudePath`, `-ClaudeConfigDir`, `-ClaudeDesktopDir` | Where Claude Code's program (`claude.exe`, or its folder), Claude Code's own folder and the Claude desktop app's data are. Without them they are found automatically; a place that is named and is not right stops setup. |
 | `-ConfigFile places.json` | The same, from a file ([below](#naming-the-places-in-a-file)). |
 | `-InstallDir D:\cuff-code`, `-DataDir D:\cuff-data`, `-ToolsDir D:\tools` | The folders for Cuff Code itself (from an unpacked bundle), for dictation and the computer voice, and for Node.js, git and Python when setup installs them. Without them: the usual places. |
@@ -266,9 +267,10 @@ installed (`claude plugin list`), or the WSL distro.
 powershell -NoProfile -ExecutionPolicy Bypass -File .\uninstall.ps1 -WhatIf
 ```
 
-`uninstall.ps1` asks before each step: it stops the bridge, removes the firewall rule and the logon
+`uninstall.ps1` asks before each step: it stops the bridge (and the [MCP server](MCP.md), if you turned it on), removes the firewall rule and the logon
 task that carry this project's exact names (and no other), and deletes your data only behind its own
-question (`-RemoveState` the bridge folder with the token, voiceprint and logs; `-RemoveSpeech` the
+question (`-RemoveState` the bridge folder with the token, voiceprint and logs; `-RemoveMcp` only the MCP server's
+sign-ins, the clients you approved; `-RemoveSpeech` the
 speech environment and downloaded models; `-RemoveDistro` the WSL distro). It deletes only the exact
 folders it expects, never through a link, and leaves your Claude Code login alone. Each deletion is done
 on its own: one that fails (a file in use, say) is reported, the ones after it still run, and the script ends

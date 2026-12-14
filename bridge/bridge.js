@@ -25,9 +25,9 @@ const net = require('net');
 const { qrSvg } = require('./qr.js');
 const { tasksOf } = require('./tasks.js');
 const { staleBusy, turnMarks, noTurn } = require('./background.js');
-const { WATCH_MARK, WATCH_ACK, CARD_NOTE, unmark, chatLine, directLines } = require('./chat-lines.js');
+const { WATCH_MARK, WATCH_ACK, DUET_MARK, relayRefusal, CARD_NOTE, unmark, chatLine, directLines } = require('./chat-lines.js');
 const { DecisionBook, answerText } = require('./decisions.js');
-const { pickRecent, needsOf, permissionRows, WINDOW_MS } = require('./recent.js');
+const { pickRecent, needsOf, permissionRows, duetRows, WINDOW_MS } = require('./recent.js');
 const { askNote, coordinatorNote, foundAt } = require('./questions.js');
 const { createSetupGuard } = require('./setup-guard.js');
 const { withTelemetryOff } = require('./speech-env.js');
@@ -1844,12 +1844,12 @@ function openRemote(id) {
 }
 const remoteShut = new Map(); // session id -> when its open copy's Remote Control was found closed
 // Sends to the open copy, which then goes on with the chat alone. False: there is none to send to.
-async function sendOpen(id, text) {
+async function sendOpen(id, text, from) {
   const own = runs.get(id);
   if ((own && own.turn) || (rcRuns.get(id) || {}).turn) return false; // the bridge's own copy is at work
   const open = openRemote(id);
   if (!open || open.at <= (remoteShut.get(id) || 0)) return false;
-  try { await cloudSend({ session: open.cloud }, text); } catch (e) {
+  try { await cloudSend({ session: open.cloud }, text, from); } catch (e) {
     if (!/archived|cannot accept|not found|40[134]/i.test(e.message)) throw e; // it may have arrived
     remoteShut.set(id, Date.now());
     return false;
@@ -1858,21 +1858,23 @@ async function sendOpen(id, text) {
   else if (rcSaved[id]) await rcStopSession(id);
   return true;
 }
-// A message to a chat, wherever it runs. Resolves with its session id.
-async function sendChat(project, session, text, account) {
+// A message to a chat, wherever it runs. Resolves with its session id. [from] 'duet': relayed by another Claude
+// (the MCP server's write tools), marked so wherever it lands (DUET_MARK), never as typed on the watch.
+async function sendChat(project, session, text, account, from = '') {
+  const plain = from === 'duet' ? DUET_MARK + '\n' + text : text; // a run of the bridge's own: the mark is in the prompt
   if (session) lentSending.add(session);
   try {
-    if (session && await sendOpen(session, text)) return session;
+    if (session && await sendOpen(session, text, from)) return session;
     const cloud = await sendRoute(session);
-    if (!cloud) return await send(project, session, text, account);
-    try { await cloudSend({ session: cloud }, text); } catch (e) {
+    if (!cloud) return await send(project, session, plain, account);
+    try { await cloudSend({ session: cloud }, text, from); } catch (e) {
       // Nothing in the app has it open any more (it was signed out of the account and back in): the
       // bridge runs it, until it is opened there.
       const r = appChat(session);
       if (!/archived|cannot accept/i.test(e.message) || !r || !accountOf(r.org)) throw e;
       lent[session] = { at: Date.now(), closed: r.cloud, closedAt: Date.now() };
       lentSave();
-      return await send(project, session, text, account);
+      return await send(project, session, plain, account);
     }
     return session;
   } finally { lentSending.delete(session); }
@@ -2398,7 +2400,10 @@ function listHome() {
     .sort((a, b) => (a.id === OTHER) - (b.id === OTHER) || b.updated - a.updated);
   return { sessions: sessions.slice(0, 40), projects, recent: recentUpdates(idx, sessions), quick: sessionFiles(QUICK_ID).filter((s) => !hidden(s.id)).length, quickId: QUICK_ID, usage: usageNow(appAccount() || defaultAccount()), accounts: accountList(),
     // Logins that are signed in to an account an earlier one already has: the watch says why it lists fewer.
-    sameLogins: [...accountDupes].filter(([, v]) => !v.standby).map(([d, v]) => ({ name: path.basename(d), of: v.of })) };
+    sameLogins: [...accountDupes].filter(([, v]) => !v.standby).map(([d, v]) => ({ name: path.basename(d), of: v.of })),
+    // The relays this bridge marks as such (`"from"` on a send, relayFrom): the MCP server writes only to a bridge
+    // that says so, as an older one would send a relay under the watch's "typed by the user" header.
+    relays: ['duet'] };
 }
 
 // What lately replied, finished a turn or needs you: the watch's Updates page (a swipe from any
@@ -2406,6 +2411,25 @@ function listHome() {
 // chat was read lately, as picked by recent.js, each with a snippet of what it last said or what it
 // waits on you for. Cheap: a snippet is read once per change of a chat (see [snippets]).
 const snippets = new Map(); // session -> { updated, text }
+// The MCP server's log of its write tools (mcp/writes.jsonl, written only by it): the last day's, read again only
+// when the file changes. Its tail is enough (at most 30 writes an hour).
+const DUET_LOG = path.join(STATE_DIR, 'mcp', 'writes.jsonl');
+let duetSeen = { key: '', list: [] };
+function duetWrites() {
+  let st;
+  try { st = fs.statSync(DUET_LOG); } catch { return []; }
+  const key = st.size + ':' + st.mtimeMs;
+  if (key === duetSeen.key) return duetSeen.list;
+  const list = [];
+  try {
+    const from = Math.max(0, st.size - 256 * 1024);
+    for (const line of readChunk(DUET_LOG, from, st.size - from).split('\n')) {
+      try { const e = JSON.parse(line); if (e && typeof e === 'object') list.push(e); } catch {}
+    }
+  } catch {}
+  duetSeen = { key, list };
+  return list;
+}
 function snippetOf(project, id, updated) {
   const hit = snippets.get(id);
   if (hit && hit.updated === updated) return hit.text;
@@ -2453,6 +2477,10 @@ function recentUpdates(idx, sessions) {
     }
     // A prompt from a chat none of the lists above has (a background worker's, one archived): listed all the same.
     cands.push(...permissionRows([...waiting.values()], new Set(cands.map((c) => c.id)), (s) => oneLine(s).slice(0, 140)));
+    // What another Claude sent, answered or stopped through the MCP server's write tools.
+    const titles = new Map(cands.map((c) => [c.id, c.title]));
+    for (const [id, p] of idx.projects) titles.set(id, p.name);
+    cands.push(...duetRows(duetWrites(), now, (id) => titles.get(id)));
     // What it waits on you for, else what it last said.
     return pickRecent(cands, now).map((c) => {
       const out = { project: c.project, id: c.id, title: c.title, where: c.where, updated: c.updated, needs: c.needs, text: c.text !== undefined ? c.text : snippetOf(c.project, c.id, c.updated) };
@@ -3560,16 +3588,18 @@ async function coordinatorSend(project, text) {
   return { ok: !!r.ok, error: r.error || '', session: target };
 }
 
-async function cloudSend({ project, session }, text) {
+async function cloudSend({ project, session }, text, from = '') {
   let target = session;
   let r;
+  // Typed on the watch (the header your CLAUDE.md's rule names), or relayed by another Claude (DUET_MARK).
+  const head = from === 'duet' ? DUET_MARK : WATCH_MARK + '\n' + WATCH_ACK;
   if (project) {
-    r = await coordinatorSend(project, WATCH_MARK + '\n' + WATCH_ACK + '\n' + text);
+    r = await coordinatorSend(project, head + '\n' + text);
     target = r.session;
     if (!target) throw httpError(404, r.error);
   } else {
     if (!CLOUD_ID_RE.test(target || '')) throw httpError(400, 'Bad session');
-    r = await cloudSendRetry(target, WATCH_MARK + '\n' + WATCH_ACK + '\n' + text);
+    r = await cloudSendRetry(target, head + '\n' + text);
   }
   if (r.ok && project) {
     // The send itself shows the watch is on this chat.
@@ -3579,7 +3609,7 @@ async function cloudSend({ project, session }, text) {
     if (!directOf(project)) relayFollow(project, Date.now() - 5000).catch(() => {});
   }
   // (An answer to a question card ends with the card's id for the coordinator; the chat's log leaves it out, as chat-lines.js does.)
-  const record = { target: project || target, session: target, text: text.replace(CARD_NOTE, ''), time: Date.now(), ok: !!r.ok };
+  const record = { target: project || target, session: target, text: text.replace(CARD_NOTE, ''), time: Date.now(), ok: !!r.ok, ...(from === 'duet' && { from }) };
   try { fs.appendFileSync(SENT_LOG, JSON.stringify(record) + '\n'); } catch {}
   console.log(`[${new Date().toISOString()}] cloud ${target} ${r.ok ? 'sent' : 'failed: ' + r.error}`);
   if (!r.ok) throw httpError(502, String(r.error || 'Not sent').slice(0, 300));
@@ -4150,9 +4180,22 @@ function runExit(run, code, spawnErr) {
 
 // Stops the turn a chat of the bridge's own is in: asks the CLI to interrupt it (the process and
 // the conversation stay), and ends the process if it hasn't within a few seconds.
-async function stopTurn(project, session) {
+// Who a send, card answer or stop comes from: '' (the watch or phone, as always) or 'duet' (`"from": "duet"`,
+// another Claude through the MCP server's write tools). A relay's [text] may not carry a header that would make it
+// read as yours (chat-lines.js relayRefusal).
+function relayFrom(body, text = '') {
+  if (body.from === undefined || body.from === '') return '';
+  if (body.from !== 'duet') throw httpError(400, 'Bad from');
+  const why = relayRefusal(text);
+  if (why) throw httpError(400, why);
+  return 'duet';
+}
+
+async function stopTurn(project, session, from = '') {
   if (rcSaved[session] && rcLive.has(session)) return rcStopTurn(session);
   const run = runs.get(session);
+  // A relay only interrupts a turn: it never ends a process (and the background jobs it started) outright.
+  if (from === 'duet' && run && run.turn && !run.input) throw httpError(409, 'This turn can only be stopped by ending its process: only you can do that, on the watch.');
   if (run && run.turn && !run.input) {
     // Carried over a restart, or closing: it takes no more input, so it is ended outright.
     run.stopped = true;
@@ -4166,7 +4209,7 @@ async function stopTurn(project, session) {
     const rec = idx.all.find((r) => r.id === session);
     if (!(rec && rec.cloud) || bridgeRuns(session)) {
       // Nothing runs it, yet its transcript reads mid-turn: what ran it was cut off. Clear that.
-      if (project && sessionInTurn(project, session)) {
+      if (from !== 'duet' && project && sessionInTurn(project, session)) {
         if (activeElsewhere(project, session)) throw httpError(409, 'This thread is busy in another app');
         cutOff.set(session, Date.now());
         runsSave();
@@ -4175,6 +4218,8 @@ async function stopTurn(project, session) {
       }
       throw httpError(409, 'Nothing is running here');
     }
+    // The relay thread is asked as for your own tap on the watch (the rule in your CLAUDE.md): not for a relay.
+    if (from === 'duet') throw httpError(409, 'The Claude app runs this session: only you can stop it, in the app or on the watch.');
     const helper = modelHelper(idx, rec);
     if (!helper) throw httpError(409, 'The Claude app runs this session, and there is no other Watch relay thread to stop it. Stop it in the app.');
     const r = await cloudSendRetry(helper.cloud, 'The watch is asking, for the user: stop the turn the session "' + noteText(rec.title || 'untitled')
@@ -4186,7 +4231,8 @@ async function stopTurn(project, session) {
   }
   run.stopped = true;
   try { run.input.write(JSON.stringify({ type: 'control_request', request_id: crypto.randomUUID(), request: { subtype: 'interrupt' } }) + '\n'); } catch {}
-  setTimeout(() => { if (run.turn && run.stopped) liveEnd(run, true); }, 4000);
+  // Still in the turn a few seconds on: the watch's Stop ends the process; a relay's leaves it be.
+  if (from !== 'duet') setTimeout(() => { if (run.turn && run.stopped) liveEnd(run, true); }, 4000);
   return { ok: true };
 }
 
@@ -4896,11 +4942,12 @@ async function route(req) {
     if (!card) throw httpError(409, 'That question is no longer waiting for an answer');
     const index = Number(body.option);
     if (!Number.isInteger(index) || !card.options[index]) throw httpError(400, 'Unknown option');
+    const from = relayFrom(body);
     const at = Date.now(); // the watch's wait for the coordinator's reply counts from here, as for a message
     const book = directOf(project).book;
     book.answer(card.id); // gone from the list at once (a second tap on it must not send twice)
     try {
-      await cloudSend({ project }, answerText(card, index));
+      await cloudSend({ project }, answerText(card, index), from);
     } catch (e) {
       book.restore(card.id);
       throw e;
@@ -4912,12 +4959,13 @@ async function route(req) {
     const body = await readBody(req);
     const text = String(body.text || '').trim();
     if (!text) throw httpError(400, 'Empty message');
+    const from = relayFrom(body, text);
     const at = Date.now();
     // A watch that has the Remote Control id of a chat of the app's sends to that: the same chat.
     const tail = (id) => String(id || '').replace(/^[a-z]+_/, '');
     const chat = !body.project && body.session ? [...sessionIndex().chats.values()].find((r) => tail(r.cloud) === tail(body.session)) : null;
-    if (chat) { await sendChat(chat.project, chat.id, text, ''); return { ok: true, session: body.session, at }; }
-    return { ...(await cloudSend({ project: body.project, session: body.session }, text)), at };
+    if (chat) { await sendChat(chat.project, chat.id, text, '', from); return { ok: true, session: body.session, at }; }
+    return { ...(await cloudSend({ project: body.project, session: body.session }, text, from)), at };
   }
   if (key === 'GET /api/projects') return { projects: listProjects() };
   if (key === 'POST /api/relay/setup') return relaySetup(String((await readBody(req)).project || ''));
@@ -4925,7 +4973,7 @@ async function route(req) {
     const body = await readBody(req);
     checkIds(body.project, body.session);
     if (!body.session) throw httpError(400, 'Bad session');
-    return await stopTurn(body.project, body.session);
+    return await stopTurn(body.project, body.session, relayFrom(body));
   }
   if (key === 'GET /api/archived') return { sessions: archivedList() };
   if (key === 'POST /api/archive') {
@@ -5164,12 +5212,15 @@ async function route(req) {
     checkIds(body.project, body.session);
     const text = String(body.text || '').trim();
     if (!text) throw httpError(400, 'Empty message');
+    const from = relayFrom(body, text);
+    // A relay goes only to a chat that is there: it never starts one.
+    if (from && !body.session) throw httpError(400, 'Bad session');
     // A session the desktop app holds takes the message there: a second copy started here would
     // answer on its own, without the app's tools or anyone to approve its commands.
     // (Unless the app is on another account than the session's: see sendRoute.)
     // [at]: this clock when the message came in, for telling the reply from what was there before.
     const at = Date.now();
-    return { session: await sendChat(body.project, body.session || '', text, String(body.account || '')), at };
+    return { session: await sendChat(body.project, body.session || '', text, String(body.account || ''), from), at };
   }
   throw httpError(404, 'Not found');
 }
