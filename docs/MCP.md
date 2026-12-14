@@ -160,12 +160,15 @@ included; a client signed out has to be added and approved again.
 
 Each (but `CUFF_MCP_WRITES`) is read from the environment, else from the bridge's `config.json`.
 
-**Installing it** is optional, and nothing of it runs unless you ask: setup with `-McpUrl https://<name>`
-(`install.ps1 -McpUrl https://mcp.example.com`) saves `CUFF_MCP_URL` in `config.json`, and from then on the bridge's
+**Installing it** is optional, and nothing of it runs unless you ask: a guided setup (`install.ps1` with no options)
+asks whether to run it and, on a yes, for its public address; setup with `-McpUrl https://<name>`
+(`install.ps1 -McpUrl https://mcp.example.com`) does the same without asking. Either saves `CUFF_MCP_URL` in `config.json`, and from then on the bridge's
 start script (`bridge/start.js`, `start.ps1`, the logon task, the plugin) starts the MCP server with the bridge,
 and `--stop` and `--restart` stop and restart it with it. Its output goes to `mcp.log` and `mcp.err.log` in the
 state folder. Setting `CUFF_MCP_URL` in `config.json` yourself does the same; taking it out (and restarting the
-bridge) turns it off. It listens on `127.0.0.1` until you set `CUFF_MCP_HOST`: nothing reaches it from the internet
+bridge) turns it off. `uninstall.ps1` stops it, and deletes its sign-ins (the `mcp` folder: the clients you approved)
+with `-RemoveMcp` or with the whole bridge folder (`-RemoveState`); the route you set up to it and the connector in
+Claude are yours to remove. It listens on `127.0.0.1` until you set `CUFF_MCP_HOST`: nothing reaches it from the internet
 until you set up a route to it (below). To run it by hand instead:
 
 ```

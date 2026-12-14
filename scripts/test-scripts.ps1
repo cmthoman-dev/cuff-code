@@ -853,6 +853,7 @@ Test-Case 'the places can be named with options or in a file; an option wins; a 
 Test-Case 'asked: what is found is confirmed, picked anew, or setup is cancelled' {
     $r = Invoke-InstallIn -Profile $full -Arguments @() -Answers @('1')
     Assert-That ($r.Code -eq 0 -and $r.Text.Contains('Are these right?') -and $r.Text.Contains('The plan')) $r.Text
+    Assert-That ($r.Text.Contains('Also run the MCP server?') -and -not $r.Text.Contains('CUFF_MCP_URL')) ('the MCP server is not asked about, or is on unasked: ' + $r.Text)
     $r = Invoke-InstallIn -Profile $full -Arguments @() -Answers @('3')
     Assert-That ($r.Code -eq 1 -and $r.Text.Contains('Setup was cancelled') -and -not $r.Text.Contains('The plan')) $r.Text
     $r = Invoke-InstallIn -Profile $full -Arguments @() -Answers @('2', 'C:\no\such', (Join-Path $odd 'bin'), (Join-Path $odd 'cfg'), '', '1')
@@ -868,6 +869,10 @@ Test-Case 'asked: a wrong answer is asked again, however often, and never answer
     Assert-Equal (Read-Folder -Question 'q' -Default 'C:\usual') (Join-Path $tmp 'made-later')
     foreach ($a in @('maybe', 'x', '1', '2', 'n')) { $answers.Enqueue($a) }
     Assert-Equal (Read-YesNo -Question 'q' -Default $true) $false
+    foreach ($a in @('mcp.example.com', 'http://mcp.example.com', 'https://mcp.example.com/mcp', ' https://mcp.example.com/ ')) { $answers.Enqueue($a) }
+    Assert-Equal (Read-McpUrl -Question 'q') 'https://mcp.example.com'
+    $answers.Enqueue('')
+    Assert-Equal (Read-McpUrl -Question 'q') ''
 }
 Test-Case 'the networks are named for a person' {
     Assert-Equal (Format-Networks @([pscustomobject]@{ Network = 'Home'; Alias = 'Wi-Fi'; Address = '192.168.1.2' }, [pscustomobject]@{ Network = ''; Alias = 'vEthernet'; Address = '172.20.0.1' })) 'Home (192.168.1.2), vEthernet (172.20.0.1)'
@@ -997,6 +1002,22 @@ Test-Case 'with -Yes alone nothing is deleted; with -RemoveState the folder goes
     Assert-That (-not (Test-Path $state)) 'the folder is still there'
     Assert-That ((Get-Content (Join-Path $victim 'chat.jsonl')) -eq 'precious') 'the link target lost its file'
     Assert-That ($r2.Text.Contains('removed the link')) $r2.Text
+}
+Test-Case 'the MCP server: its sign-ins go only with -RemoveMcp (or -RemoveState), and its route is left for you' {
+    $ms = Join-Path $tmp 'state-mcp'; New-Item -ItemType Directory (Join-Path $ms 'mcp') -Force | Out-Null
+    Set-Content (Join-Path $ms 'token') 'x'
+    Set-Content (Join-Path $ms 'mcp\store.json') '{}'
+    [IO.File]::WriteAllText((Join-Path $ms 'config.json'), ('{ "CUFF_MCP_URL": "https://mcp.example.com", "CUFF_MCP_PORT": "' + ($port + 3) + '" }'))
+    $base = @('-StateDir', $ms, '-DistroName', 'cw-test-no-such-distro', '-NodePath', $node.Path, '-KeepFirewallRule', '-KeepTask')
+    $r = Invoke-Script -Script 'uninstall.ps1' -Arguments (@('-WhatIf', '-RemoveMcp') + $base) -State $ms
+    Assert-Equal $r.Code 0 $r.Text
+    foreach ($want in 'The MCP server is not running', 'Delete the MCP server''s sign-ins', 'https://mcp.example.com', 'Connectors') { Assert-That ($r.Text.Contains($want)) ('missing: ' + $want + "`n" + $r.Text) }
+    $r = Invoke-Script -Script 'uninstall.ps1' -Arguments (@('-Yes') + $base) -State $ms
+    Assert-That ($r.Code -eq 0 -and $r.Text.Contains('add -RemoveMcp') -and (Test-Path (Join-Path $ms 'mcp\store.json'))) ('deleted without its switch: ' + $r.Text)
+    $r = Invoke-Script -Script 'uninstall.ps1' -Arguments (@('-Yes', '-RemoveMcp') + $base) -State $ms
+    Assert-Equal $r.Code 0 $r.Text
+    Assert-That (-not (Test-Path (Join-Path $ms 'mcp')) -and (Test-Path (Join-Path $ms 'token'))) ('not just the sign-ins went: ' + $r.Text)
+    Remove-Item -Recurse -Force $ms
 }
 Test-Case 'a folder that does not look like the bridge''s is not deleted even when asked' {
     $other = Join-Path $tmp 'documents'; New-Item -ItemType Directory $other | Out-Null

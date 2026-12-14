@@ -5,18 +5,22 @@
 
 .DESCRIPTION
     In this order, each its own question:
-      1. stops the bridge (its own stop: only the process named in the bridge folder's bridge.pid), and the
-         speech server it started, when that is this repository's;
+      1. stops the bridge (its own stop: only the process named in the bridge folder's bridge.pid), the MCP server
+         if you turned it on (only the process named in mcp.pid), and the speech server it started, when that is
+         this repository's;
       2. removes the firewall rule "Cuff Code bridge (LAN)" (by that exact name; needs an administrator:
          when this is not one, the command to run elevated is printed instead);
       3. removes the scheduled task "Cuff Code bridge", if you made one from the docs (that exact name);
       4. deletes data, only when asked for with its own switch (with -Yes nothing is deleted unless its
          switch is given; without -Yes you are asked for each, switch or not):
+           -RemoveMcp     the MCP server's sign-ins (the mcp folder in the bridge folder: approved clients, their
+                          tokens, its certificate); every client must be approved again. -RemoveState includes it
            -RemoveState   the bridge folder: token, voiceprint, logs, setup key, saved logins
            -RemoveSpeech  the speech server's Python environment, the downloaded speaker model and the
                           Hugging Face models listed in bridge\stt\models.json (other programs may use those)
            -RemoveDistro  the WSL distro of the computer voice, and everything in it
-      5. tells you how to uninstall the two apps and the plugin.
+      5. tells you how to uninstall the two apps and the plugin, and what of the MCP server is yours to remove
+         (the public route to it, the connector in Claude).
 
     It deletes only the exact folders it expects (full real paths are compared; no wildcards; never a drive
     root, your profile or a system folder; a link on the way is refused; links inside a folder are removed
@@ -41,6 +45,7 @@
 param(
     [switch]$Yes,
     [switch]$RemoveState,
+    [switch]$RemoveMcp,
     [switch]$RemoveSpeech,
     [switch]$RemoveDistro,
     [switch]$KeepFirewallRule,
@@ -78,6 +83,12 @@ if ($env:CUFF_PORT) { $port = [int]$env:CUFF_PORT }
 $sttPort = 8791
 if (& $cfgGet 'CUFF_STT_PORT') { $sttPort = [int](& $cfgGet 'CUFF_STT_PORT') }
 if ($env:CUFF_STT_PORT) { $sttPort = [int]$env:CUFF_STT_PORT }
+# The MCP server (docs\MCP.md): optional, on only when config.json sets CUFF_MCP_URL.
+$mcpUrl = & $cfgGet 'CUFF_MCP_URL'
+$mcpPort = 8479
+if (& $cfgGet 'CUFF_MCP_PORT') { $mcpPort = [int](& $cfgGet 'CUFF_MCP_PORT') }
+if ($env:CUFF_MCP_PORT) { $mcpPort = [int]$env:CUFF_MCP_PORT }
+$mcpDir = Join-Path $state 'mcp'
 if (-not $DistroName) { $DistroName = if ($env:CUFF_TTS_DISTRO) { $env:CUFF_TTS_DISTRO } elseif (& $cfgGet 'CUFF_TTS_DISTRO') { & $cfgGet 'CUFF_TTS_DISTRO' } else { 'tontaube' } }
 
 Write-Host 'Cuff Code uninstall'
@@ -127,6 +138,19 @@ if (-not $bridgeUp) {
 } elseif (Confirm-Step -Title 'Stop the bridge' -Why ('Ends the bridge on port ' + $port + ' with its own stop (node bridge\start.js --stop): only the process named in ' + (Join-Path $state 'bridge.pid') + '. Claude chats it started carry on by themselves.') -Command 'node bridge\start.js --stop') {
     & $node.Path $startJs --stop
     Complete-Step
+}
+
+# The MCP server stops with the bridge; this is for one still running without it (started by hand, or the bridge
+# was already gone). Only the process start.js noted in mcp.pid, and only while it holds the port.
+if ($mcpUrl -and (Test-Port -Port $mcpPort)) {
+    if (-not $node) {
+        Write-Problem ('The MCP server is running on port ' + $mcpPort + ' but Node.js was not found to stop it with. Stop it yourself (node bridge\start.js --mcp-stop), then run this again.')
+    } elseif (Confirm-Step -Title 'Stop the MCP server' -Why ('Ends the MCP server on port ' + $mcpPort + ' (node bridge\start.js --mcp-stop): only the process named in ' + (Join-Path $state 'mcp.pid') + '. Claude on other accounts can no longer reach your chats through it.') -Command 'node bridge\start.js --mcp-stop') {
+        & $node.Path $startJs --mcp-stop
+        Complete-Step
+    }
+} elseif ($mcpUrl) {
+    Write-Done ('The MCP server is not running (nothing on port ' + $mcpPort + ').')
 }
 
 $sttPid = 0
@@ -193,6 +217,18 @@ if ($KeepTask) {
 }
 
 # ---- 4. data ---------------------------------------------------------------------------------------------------------------
+# The MCP server's sign-ins, on their own (the bridge folder, if it is deleted below, takes them with it anyway)
+if (Test-Path -LiteralPath $mcpDir) {
+    $check = Test-SafeDeletePath -Path $mcpDir -Expected (Join-Path $state 'mcp')
+    if (-not $check.Ok) { Write-Problem ('The MCP server''s sign-ins are not deleted: ' + $check.Reason) }
+    elseif (Confirm-Deletion -Title 'Delete the MCP server''s sign-ins' -Why ("Deletes $mcpDir`: the clients you approved, their tokens and the MCP server's own certificate. Every Claude that connects must be approved again.`nThis cannot be undone.") -Switch ([bool]($RemoveMcp -or $RemoveState)) -SwitchName '-RemoveMcp') {
+        Invoke-Deletion 'Delete the MCP server''s sign-ins' {
+            Write-Removed (Remove-OwnedFolder -Path $mcpDir -Expected (Join-Path $state 'mcp'))
+            Complete-Step
+        }
+    }
+}
+
 # The bridge folder
 $stateCheck = Test-SafeDeletePath -Path $state -Expected $state
 $hasMarker = (Test-Path -LiteralPath (Join-Path $state 'token')) -or (Test-Path -LiteralPath (Join-Path $state 'config.json')) -or (Test-Path -LiteralPath (Join-Path $state 'setup-key')) -or (Test-Path -LiteralPath (Join-Path $state 'bridge.pid'))
@@ -316,6 +352,10 @@ Write-Host 'Still yours to remove, if you installed them:'
 Write-Host '  - the Cuff Code app on the phone (Settings > Apps > Cuff Code > Uninstall) and on the watch (its Settings > Apps, or: adb uninstall dev.cuffcode)'
 Write-Host '  - the Claude Code plugin:  claude plugin uninstall cuff-code@cuff-code   (cuff-code-pre@cuff-code if you installed the pre-release one)'
 Write-Host '  - Windows'' own firewall rules for node.exe, if Windows asked you and you allowed it (Windows Defender Firewall > Inbound rules); this script does not touch rules it did not make'
+if ($mcpUrl) {
+    Write-Host ('  - the public route to the MCP server (' + $mcpUrl + '): the tunnel, reverse proxy or DNS name you set up for it')
+    Write-Host '  - the Cuff Code connector in Claude on the accounts you connected (Settings > Connectors)'
+}
 Write-Host 'Your Claude Code login (%USERPROFILE%\.claude) is not touched.'
 if ($emptyLeft.Count -gt 0) {
     Write-Host ''

@@ -141,12 +141,12 @@ $startJs = Join-Path $root 'bridge\start.js'
 # means the caller has decided: nothing is asked but the go-ahead.
 $guided = -not ($Yes -or $Lan -or $Plugin -or $StartAtSignIn -or $Dictation -or $Tts -or $McpUrl)
 # The MCP server's public address: https and a host name, nothing more (it is the OAuth issuer, and the only name it answers).
-$McpUrl = $McpUrl.Trim().TrimEnd('/')
-if ($McpUrl -and $McpUrl -notmatch '^https://[A-Za-z0-9.-]+(:\d+)?$') {
+if ($McpUrl -and -not (ConvertTo-McpUrl $McpUrl)) {
     Write-Host ''
-    Write-Host ('  -McpUrl ' + $McpUrl + ': give the public address as https://<name> (no path), e.g. https://mcp.example.com.')
+    Write-Host ('  -McpUrl ' + $McpUrl.Trim() + ': give the public address as https://<name> (no path), e.g. https://mcp.example.com.')
     exit 1
 }
+$McpUrl = ConvertTo-McpUrl $McpUrl
 
 $version = Get-ProductVersion -Root $root
 Write-Host ''
@@ -421,6 +421,11 @@ if ($guided) {
         if ($doDictation) { $toInstall += 'python' }
     }
     if ($wslOk) { $doTts = Read-YesNo -Question ('Set up Tontaube, the natural computer voice, in WSL? It needs about 20 GB. Learn more at: ' + $script:Links.Tontaube) -Default $false }
+    if (& $has 'CUFF_MCP_URL') { Write-Host ('  MCP server: config.json already sets its address (' + [string]$config.Data.CUFF_MCP_URL + '). Left as you have it.') }
+    elseif (Read-YesNo -Question ('Also run the MCP server? It lets Claude on another account (claude.ai, the Claude app) read your chats here, at a public https address that you route to this computer yourself (a tunnel or a reverse proxy). Every client needs your approval on this computer. Off unless you say yes. Learn more at: ' + $script:Links.Mcp) -Default $false) {
+        $McpUrl = Read-McpUrl -Question 'Its public address, as Claude will reach it (https://<name>, no path):'
+        if (-not $McpUrl) { Write-Host '  No address given: the MCP server is left off. install.ps1 -McpUrl <address> turns it on later.' }
+    }
     if ($toInstall.Count -gt 0 -and -not $ToolsDir -and @($toInstall | Where-Object { Get-ToolLocation -Key $_ -ToolsDir 'C:\x' }).Count -gt 0) {
         $movable = Format-Names @($toInstall | Where-Object { Get-ToolLocation -Key $_ -ToolsDir 'C:\x' })
         $ToolsDir = Read-Folder -Question ('Where should ' + $movable + ' be installed?') -Default 'Windows default'
