@@ -285,7 +285,7 @@ function create({ notify = () => {}, approval, permission = () => null, project 
     return { messages: messages(data.reverse()).slice(-n), busy: working, context: -1,
       model: [thread.model || job.model, thread.reasoningEffort || job.effort].filter(Boolean).join(' / ') };
   }
-  async function history(threadId, n) {
+  async function history(threadId, n, includeQueueError = true) {
     const t = await info(threadId);
     const { data } = await call('thread/turns/list', { threadId, limit: n, sortDirection: 'desc', itemsView: 'summary' });
     const last = data[0], done = finished.get(threadId);
@@ -296,10 +296,12 @@ function create({ notify = () => {}, approval, permission = () => null, project 
       items.at(-1).time = done.time;
     }
     const [m, usage] = await Promise.all([stats.info(t), stats.figures()]);
+    const turnError = last?.error?.message || (done && done.id === last?.id ? done.error : '');
+    const queueError = includeQueueError && queueErrors.get(threadId);
     const desktop = !loaded.has(threadId) && (waiting.has(threadId) || t.status?.type === 'active' || last?.status === 'inProgress');
     return { messages: items, ...activity.question(threadId), permission: permission(threadId), queued: queued.get(threadId)?.length || 0,
       desktop, canQueue: (desktop || (turns.has(threadId) && interactive.has(threadId))) && !permission(threadId) && !activity.question(threadId).ask, busy: busy(t) || last?.status === 'inProgress', context: m.context, model: m.line, effort: m.effort, usage,
-      queueFailed: queueErrors.has(threadId), error: queueErrors.get(threadId) || last?.error?.message || (done && done.id === last?.id ? done.error : '') };
+      queueFailed: !!queueError, error: [turnError, queueError].filter(Boolean).join(' ') };
   }
   // A desktop writer owns its turn. Retry only before turn/start, never after an
   // ambiguous response. Keep the first input in the FIFO until resume succeeds.
@@ -343,10 +345,11 @@ function create({ notify = () => {}, approval, permission = () => null, project 
     }
     if (id && ((!pending && waiting.has(id)) || draining.has(id) || sending.has(id) || turns.has(id))) throw fail(409, 'Codex is working');
     const key = id || Symbol();
+    const watch = mark === WATCH_MARK && !compact;
+    if (watch && id) queueErrors.delete(id);
     sending.add(key);
     try {
       await requireAccount();
-      const watch = mark === WATCH_MARK && !compact;
       // The CLI otherwise rejects request_user_input outside Plan mode. Scope this to
       // this app-server thread, without changing any desktop profile's config.
       const options = { sandbox: 'read-only', approvalPolicy: watch && approval ? 'on-request' : 'never',
@@ -388,7 +391,7 @@ function create({ notify = () => {}, approval, permission = () => null, project 
         await call('thread/compact/start', { threadId }).catch(e => { release(threadId); throw e; });
         return { ok: true };
       }
-      if (watch) { queueErrors.delete(threadId); interactive.add(threadId); }
+      if (watch) interactive.add(threadId);
       const choice = stats.preference(id);
       const model = choice?.model || t?.model;
       const effort = choice ? choice.effort : t?.reasoningEffort;
@@ -422,7 +425,8 @@ function create({ notify = () => {}, approval, permission = () => null, project 
     return { ok: true };
   }
   async function reply(id, since) {
-    const h = await history(id, 4);
+    // A previous watch queue failure stays on screen, but is not this turn's result.
+    const h = await history(id, 4, false);
     if (h.ask && h.askedAt > since) return { time: h.askedAt, text: h.ask };
     if (h.busy) return;
     const last = h.messages.at(-1);

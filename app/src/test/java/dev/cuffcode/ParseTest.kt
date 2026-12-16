@@ -54,6 +54,16 @@ class ParseTest {
         assertEquals(-1, ChatRef().apply { project = Paths.CODEX }.weekly())
     }
 
+    @Test fun codexVoiceWaitsForTheNewWatchMessageButReadsUnreadHistory() {
+        val older = listOf(Message(true, "retry", time = 1), Message(false, "Desktop answer", time = 2))
+        assertEquals(older, codexAnswer(older, "", null, true))
+        assertTrue(codexAnswer(older, "retry", 1L, true).isEmpty())
+        assertTrue(codexAnswer(older, "retry", 1L, false).isEmpty())
+        assertTrue(codexAnswer(older, "new question", null, false).isEmpty())
+        val answer = Message(false, "Watch answer", time = 4)
+        assertEquals(listOf(answer), codexAnswer(older + Message(true, "retry", time = 3) + answer, "retry", 1L, false))
+    }
+
     @Test fun reportedEffortDoesNotSetThePicker() {
         val m = Parse.model(json("""{"model":"claude-opus-5-5","effort":"","reportedEffort":"medium"}"""))
         assertEquals("medium", m.reportedEffort)

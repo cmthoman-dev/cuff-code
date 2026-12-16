@@ -2641,12 +2641,12 @@ fun ChatScreen(api: Api, chat: Screen.Chat, go: (Screen) -> Unit) {
     // the bridge restarted, would otherwise have the last twenty messages read out as new.)
     var turnText by remember { mutableStateOf("") }
     var turnAt by remember { androidx.compose.runtime.mutableLongStateOf(0L) }
+    var previousMatch by remember { mutableStateOf<Long?>(null) }
     fun answerOf(all: List<Message>, waitingForDesktop: Boolean = desktop): List<Message> {
-        if (waitingForDesktop && voiceTurn && !follow) return emptyList()
         if (follow || turnText.isEmpty()) return all
+        if (codex) return codexAnswer(all, turnText, previousMatch, waitingForDesktop)
         val mine = turnText.take(60)
         val i = all.indexOfLast { it.fromUser && it.text.contains(mine) }
-        // Not in the transcript yet (or relayed under another label): by time, with room for the clocks.
         return if (i >= 0) all.drop(i + 1) else all.filter { it.time >= turnAt - 30_000 }
     }
     SideEffect {
@@ -2687,7 +2687,13 @@ fun ChatScreen(api: Api, chat: Screen.Chat, go: (Screen) -> Unit) {
             owner.awaitFront()
             var failed = false
             try {
+                val beforeSend = sends
                 val thread = api.thread(chat.project, id, chat.agent)
+                // A refresh started before a resend can still carry the previous queue failure.
+                if (codex && (sending || sends != beforeSend)) {
+                    while (sending) delay(100)
+                    continue
+                }
                 messages = thread.messages
                 val replies = thread.messages.filter { !it.fromUser && it.text.isNotBlank() }.map { it.text }
                 Heard.markCut(replies, read)
@@ -2730,7 +2736,7 @@ fun ChatScreen(api: Api, chat: Screen.Chat, go: (Screen) -> Unit) {
                         }
                     }
                 }
-                if (thread.queueFailed && (voiceTurn || pending != null)) {
+                if (thread.queueFailed && pending != null) {
                     voiceTurn = false
                     pending = null
                     watching = false
@@ -2841,6 +2847,7 @@ fun ChatScreen(api: Api, chat: Screen.Chat, go: (Screen) -> Unit) {
         watching = false
         voiceTurn = true
         turnText = text.trim()
+        previousMatch = messages.lastOrNull { it.fromUser && it.text.trim() == turnText }?.time
         turnAt = System.currentTimeMillis()
         turnDone = false
         spoke = false
@@ -3564,6 +3571,15 @@ fun ModelScreen(api: Api, screen: Screen.Model, go: (Screen) -> Unit) {
     }
 }
 
+
+// Opening a chat reads its unread replies. A new watch turn, however, must
+// appear in the transcript before we speak anything as its answer.
+internal fun codexAnswer(all: List<Message>, text: String, previous: Long?, desktop: Boolean): List<Message> {
+    if (text.isEmpty()) return all
+    if (desktop) return emptyList()
+    val sent = all.indexOfLast { it.fromUser && it.text.trim() == text && (previous == null || it.time > previous) }
+    return if (sent < 0) emptyList() else all.drop(sent + 1)
+}
 
 internal fun badgeName(line: String): String {
     val name = line.substringBefore(" \u00b7 ").substringBefore(" / ").trim()

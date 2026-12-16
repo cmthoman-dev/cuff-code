@@ -63,6 +63,9 @@ function fake() {
         }
         if (typeof p.config?.['features.default_mode_request_user_input'] !== 'boolean') throw Error('Questions were not configured');
         if (p.sandbox !== 'read-only' || !['never', 'on-request'].includes(p.approvalPolicy)) throw Error('Unexpected permissions');
+        if (process.env.TEST_SLOW_RESUME && locked < -1) {
+          return setTimeout(() => send({ thread: threads.find(t => t.id === threadId) }), 800);
+        }
         return send({ thread: threads.find(t => t.id === threadId) });
       case 'thread/goal/get': return send({ goal: null });
       case 'thread/backgroundTerminals/list': return send({ data: history.get(threadId)?.[0]?.status !== 'inProgress' ? [] : [{ itemId: 'term', command: 'npm test', processId: '12' }] });
@@ -109,7 +112,8 @@ function fake() {
         }
         if (text.endsWith('queue first')) {
           setTimeout(() => {
-            turn.status = 'completed';
+            turn.status = process.env.TEST_TURN_ERROR ? 'failed' : 'completed';
+            if (process.env.TEST_TURN_ERROR) turn.error = { message: 'Usage limit' };
             write({ method: 'turn/completed', params: { threadId, turn } });
           }, 800);
           return;

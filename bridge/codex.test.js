@@ -330,7 +330,37 @@ test('a failed queued start stays visible until the next send, without replay', 
   await b.until('queue error', async () => (await chat()).queueFailed);
   assert.match((await chat()).error, /Failed to start/);
   assert.equal((await chat()).queued, 0);
-  assert.equal((await send('retry')).status, 200);
+  const since = Date.now() - 10;
+  assert.equal((await b.ask('POST', '/api/send', { project, session, text: 'relay', from: 'duet' })).status, 200);
+  const wait = await b.ask('GET', '/api/wait?' + new URLSearchParams({ project, session, since }));
+  assert.equal(wait.json.text, 'Hello Claude');
+  assert.equal((await chat()).queueFailed, true);
+  assert.equal(inputs(b).length, 1);
+});
+
+test('a watch retry clears stale failure before the slow resume completes', async t => {
+  const b = make();
+  t.after(() => b.stop());
+  await b.start({ ...fixture(b), TEST_WRITER: '1', TEST_START_FAIL: '1', TEST_SLOW_RESUME: '1' });
+  const send = text => b.ask('POST', '/api/send', { project, session, text });
+  const chat = async () => (await b.ask('GET', '/api/messages?' + new URLSearchParams({ project, session }))).json;
+  await send('fail me');
+  await b.until('failure', async () => (await chat()).queueFailed);
+  const retry = send('retry');
+  await b.until('resuming', async () => (await chat()).busy);
+  assert.equal((await chat()).queueFailed, false);
+  assert.equal((await retry).status, 200);
   assert.equal((await chat()).error, '');
   assert.equal(inputs(b).length, 1);
+});
+
+test('failed turn reports its cause alongside undelivered queued messages', async t => {
+  const b = make();
+  t.after(() => b.stop());
+  await b.start({ ...fixture(b), TEST_TURN_ERROR: '1' });
+  const chat = async () => (await b.ask('GET', '/api/messages?' + new URLSearchParams({ project, session }))).json;
+  await b.ask('POST', '/api/send', { project, session, text: 'queue first' });
+  await b.ask('POST', '/api/send', { project, session, text: 'later', queue: true });
+  await b.until('failed turn', async () => (await chat()).queueFailed);
+  assert.match((await chat()).error, /Usage limit.*Queued messages were not sent/);
 });
