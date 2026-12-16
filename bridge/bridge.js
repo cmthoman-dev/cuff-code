@@ -91,15 +91,38 @@ const claudeHome = claudeEnabled ? process.env.CLAUDE_CONFIG_DIR || path.join(os
 const { profiles, isCodex } = require('./codex-profiles.js');
 const codex = process.env.CUFF_CODEX === '1' ? profiles(STATE_DIR, {
   notify: codexNotify,
+  autoSteer: process.env.CUFF_CODEX_AUTO_STEER === '1',
+  desktopQueue: process.env.CUFF_CODEX_DESKTOP_QUEUE === '1',
   approval: process.env.CUFF_CODEX_APPROVALS === '1' ? codexApproval : null,
   permission: sessionPermission,
 }) : null;
+// A trusted local startup hook touches this file. Never consume a path or
+// command from a session. A failed check retries once after the CLI cooldown.
+if (codex) {
+  let checking = false;
+  fs.watchFile(path.join(STATE_DIR, 'codex-check'), { interval: 1000, persistent: false }, async (now, before) => {
+    if (checking || !now.nlink || now.mtimeMs === before.mtimeMs) return;
+    checking = true;
+    try {
+      const profile = codex.get('openai.codex');
+      try { await profile.probe(); }
+      catch (e) {
+        if (e.status === 409) throw e;
+        await new Promise(resolve => setTimeout(resolve, 10500));
+        await profile.probe();
+      }
+      console.log('Codex startup check passed.');
+    } catch (e) {
+      console.warn(e.status === 409 ? 'Codex needs sign-in.' : 'Codex startup check failed. Check the Codex CLI.');
+    } finally { checking = false; }
+  });
+}
 function openCodex(project) {
   if (!codex) throw httpError(404, 'Codex is disabled');
   return codex.get(project);
 }
-async function codexSessions(project) {
-  const list = await (project ? openCodex(project) : codex).sessions();
+async function codexSessions(project, includeClaudeRuns = true) {
+  const list = await (project ? openCodex(project) : codex).sessions(includeClaudeRuns);
   return list.filter(s => !hidden(s.id));
 }
 
@@ -2412,7 +2435,7 @@ async function archiveSet(project, session, on) {
   return { sessions: archivedList() };
 }
 
-async function listHome() {
+async function listHome(includeClaudeRuns = false) {
   const idx = sessionIndex();
   const known = new Set(idx.all.map((r) => r.id));
   for (const r of desktopRecords()) known.add(r.id); // archived ones too
@@ -2422,7 +2445,7 @@ async function listHome() {
   // cannot exhaust the watch's Home timeout. Keep any results already ready.
   const deadline = codex && new Promise(resolve => setTimeout(() => resolve([]), 4000).unref());
   const withinBudget = work => Promise.race([work, deadline]);
-  const [extra, profiles] = codex ? await Promise.all([withinBudget(codexSessions()), withinBudget(codex.rows())]) : [[], []];
+  const [extra, profiles] = codex ? await Promise.all([withinBudget(codexSessions(undefined, includeClaudeRuns)), withinBudget(codex.rows())]) : [[], []];
   sessions.push(...extra);
   sessions.sort((a, b) => b.updated - a.updated);
   const projects = [...idx.projects.values()].map(projectSummary)
@@ -2979,7 +3002,7 @@ async function news(since) {
   for (const s of sessionFiles(QUICK_ID).slice(0, 20)) all.push({ project: QUICK_ID, id: s.id, title: '', updated: Math.round(s.stat.mtimeMs) });
   const items = [];
   if (codex) {
-    const chats = await codexSessions().catch(() => []);
+    const chats = await codexSessions(undefined, false).catch(() => []);
     for (const c of chats) {
       const update = openCodex(c.project).update(c.id);
       if (update?.time > since) items.push({ project: c.project, session: c.id, title: c.title, ...update });
@@ -5000,7 +5023,7 @@ async function route(req) {
   const key = req.method + ' ' + url.pathname;
   if (key === 'GET /api/home') {
     try { relayPrefetch(); } catch {}
-    return listHome();
+    return listHome(q.get('includeClaudeRuns') === '1');
   }
   if (key === 'GET /api/usage') {
     // What the rings show: weekly usage no older than `max` seconds, and a chat's context use.
@@ -5334,12 +5357,23 @@ async function route(req) {
     await sendRc(project, session, '/compact', '', true);
     return { ok: true, how: 'bridge' };
   }
-  if (key === 'POST /api/send') {
+  if (key === 'POST /api/send' || key === 'POST /api/steer') {
     const body = await readBody(req);
     checkIds(body.project, body.session);
     const text = String(body.text || '').trim();
     if (!text) throw httpError(400, 'Empty message');
     const from = relayFrom(body, text);
+    const command = key === 'POST /api/send' && !from && isCodex(body.project) && /^\/steer(?:\s|$)/i.test(text);
+    if (command || key === 'POST /api/steer') {
+      if (from || !isCodex(body.project) || !body.session || (!command && (typeof body.turn !== 'string' || !body.turn)))
+        throw httpError(400, 'Choose an active Codex turn on the watch.');
+      const at = Date.now();
+      const message = command ? text.slice(6).trim() : text;
+      if (!message) throw httpError(400, 'Add a message after /steer.');
+      await openCodex(body.project).steer(body.session, command ? null : body.turn, message);
+      snippets.delete(body.session);
+      return { session: body.session, at };
+    }
     // A relay goes only to a chat that is there: it never starts one.
     if (from && !body.session) throw httpError(400, 'Bad session');
     // A session the desktop app holds takes the message there: a second copy started here would
@@ -5382,6 +5416,8 @@ const SETUP_KEYS = [
   ['CUFF_RELAY_RENEW', '', "Set to 1 to request a new Watch relay thread when the current one reaches its token limit."],
   ['CUFF_RELAY_RENEW_AT', '500000', 'Token limit for renewing a Watch relay thread.'],
   ['CUFF_CODEX', '0', '1 enables Codex chats. Paired devices and all approved MCP readers can read them. Restart after changing.'],
+  ['CUFF_CODEX_AUTO_STEER', '0', 'Set to 1 to steer a running watch turn with a spoken or typed reply. Use /queue to wait for the next turn. Restart the bridge after changing this setting.', { label: 'Steer with watch replies' }],
+  ['CUFF_CODEX_DESKTOP_QUEUE', '0', 'Set to 1 to send watch messages to open Codex chats. These messages use the desktop chat’s permissions and approval settings, including any edit access. Restart the bridge after changing this setting.', { label: 'Send to open Codex chats' }],
   ['CUFF_CODEX_APPROVALS', '0', '1 enables one-time command approvals and the per-chat workspace edit switch on the watch. Review the command before allowing it. Restart after changing.'],
   ['CUFF_CODEX_BIN', 'codex', 'Path to the Codex executable.'],
   ['CUFF_CODEX_CWD', '', 'Folder for new Codex chats (default: your home folder).'],

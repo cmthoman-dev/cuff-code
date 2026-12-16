@@ -753,6 +753,10 @@ class GuideScreens {
         }
     }
 
+    @Test fun codexSteer() {
+        shot("codex-steer", Screen.Home, Screen.Chat(Paths.CODEX, "s-steer", "Review changes"), ready = "Steer")
+    }
+
     @Test fun codexBar() {
         check(badgeName("Claude Fable 5") == "C\u00b7FA")
         check(badgeName("gpt-5.5-mini") == "G\u00b7MI")
@@ -1340,7 +1344,10 @@ class GuideScreens {
                 "relay" to true, "relayThread" to true, "relayAsked" to 0, "direct" to true, "relayAt" to ago(1), "checking" to false,
             )
             "/api/picture" -> obj("data" to picture)
-            "/api/messages" -> if ("agent=ag2" in query) obj(
+            "/api/messages" -> if ("s-steer" in query) obj(
+                "messages" to arr(obj("role" to "user", "time" to ago(10), "text" to "Check the tests.")),
+                "busy" to true, "canQueue" to true, "steerTurn" to "active", "model" to "GPT-6.3 Astra", "context" to 46
+            ) else if ("agent=ag2" in query) obj(
                 "messages" to arr(
                     obj("role" to "user", "label" to "", "time" to 0, "text" to "Review the new download button: tap targets, the progress ring and the error states."),
                     obj("role" to "assistant", "label" to "", "time" to 0, "text" to "The button is easy to hit, and the progress ring updates. One thing to fix: a failed download shows no message."),

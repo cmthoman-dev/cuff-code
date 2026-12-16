@@ -12,7 +12,8 @@ test('Claude and watch messages reach Codex, replies reach chat, wait and phone 
   const b = make();
   t.after(() => b.stop());
   b.fake({});
-  await b.start(fixture(b));
+  // Keep notification checks independent of which desktop window is focused.
+  await b.start({ ...fixture(b), CUFF_IDLE_SEC: '0' });
   const get = async path => (await b.ask('GET', '/api/' + path)).json;
   const post = body => b.ask('POST', '/api/send', { project, ...body });
   const q = '?project=' + project + '&session=' + session;
@@ -32,6 +33,7 @@ test('Claude and watch messages reach Codex, replies reach chat, wait and phone 
   assert.equal((await get('wait' + q + '&since=' + since)).text, 'Hello Claude');
   assert.equal((await get('news?since=' + since)).items[0].session, session);
   assert.equal((await post({ text: 'wait' })).json.session, next);
+  assert.ok((await get('home')).sessions.some(s => s.id === next));
   const watch = await get('messages' + q.replace(session, next));
   assert.equal(watch.messages[0].text, 'wait');
   assert.equal(watch.busy, true);
@@ -275,7 +277,7 @@ const inputs = b => fs.readFileSync(b.at('fake', 'inputs.jsonl'), 'utf8').trim()
 test('desktop queue survives a temporary read error and delivers once in order', async t => {
   const b = make();
   t.after(() => b.stop());
-  await b.start({ ...fixture(b), TEST_WRITER: '1', TEST_TRANSIENT: '1' });
+  await b.start({ ...fixture(b), TEST_WRITER: '1', TEST_TRANSIENT: '1', CUFF_CODEX_DESKTOP_QUEUE: '1' });
   const send = args => b.ask('POST', '/api/send', { project, session, ...args });
   const chat = async () => (await b.ask('GET', '/api/messages?' + new URLSearchParams({ project, session }))).json;
   assert.equal((await send({ text: 'first' })).status, 200);
@@ -430,4 +432,126 @@ test('a clipped relay prompt has no watch voice boundary', async t => {
   const { json } = await b.ask('GET', '/api/messages?' + new URLSearchParams({ project, session, n: 30 }));
   assert.equal(json.messages.length, 30);
   assert.equal(json.clippedPrompt, undefined);
+});
+
+for (const active of [true, false]) test('watch delivers to the native Codex queue while desktop is ' + (active ? 'active' : 'idle'), async t => {
+  const b = make();
+  t.after(() => b.stop());
+  await b.start({ ...fixture(b), TEST_WRITER: '99', TEST_ACTIVE: active ? '1' : '', TEST_NATIVE: '1', CUFF_CODEX_DESKTOP_QUEUE: '1', CUFF_CODEX_AUTO_STEER: '1' });
+  const send = args => b.ask('POST', '/api/send', { project, session, ...args });
+  const chat = async () => (await b.ask('GET', '/api/messages?' + new URLSearchParams({ project, session }))).json;
+  const clear = from => b.ask('POST', '/api/stop', { project, session, queueOnly: true, from });
+  assert.equal((await send({ text: 'relay', from: 'duet' })).status, 409);
+  assert.equal((await send({ text: 'first', queue: active })).status, 200);
+  assert.equal((await send({ text: 'second', queue: true })).status, 200);
+  const entries = fs.readFileSync(b.at('fake', 'native.jsonl'), 'utf8').trim().split('\n').map(line => JSON.parse(line));
+  assert.deepEqual(entries.map(x => x.input[0].text), ['first','second'].map(text => require('./chat-lines.js').WATCH_MARK + '\n' + text));
+  assert.notEqual(entries[0].clientUserMessageId, entries[1].clientUserMessageId);
+  assert.equal((await chat()).queued, 2);
+  assert.equal((await clear('duet')).status, 409);
+  if (active) assert.equal((await clear('')).status, 200);
+  else fs.writeFileSync(b.at('fake', 'consumed'), '');
+  const after = await chat();
+  assert.equal(after.queued, 0);
+  assert.equal(after.busy, active);
+  assert.equal(fs.existsSync(b.at('fake', 'inputs.jsonl')), false);
+});
+
+test('unknown desktop queue delivery is never replayed', async t => {
+  const b = make();
+  t.after(() => b.stop());
+  await b.start({ ...fixture(b), TEST_WRITER: '1', TEST_NATIVE: 'ambiguous', CUFF_CODEX_DESKTOP_QUEUE: '1' });
+  const result = await b.ask('POST', '/api/send', { project, session, text: 'once' });
+  assert.equal(result.status, 502);
+  const chat = await b.ask('GET', '/api/messages?' + new URLSearchParams({ project, session }));
+  assert.equal(chat.json.queued, 0);
+  assert.equal(chat.json.busy, false);
+});
+
+test('a startup check reconnects a failed Codex process without restarting the bridge', async t => {
+  const b = make();
+  t.after(() => b.stop());
+  await b.start({ ...fixture(b), TEST_CHECK_HOOK: '1' });
+  await b.until('bridge ready', () => fs.existsSync(b.at('state', 'bridge.pid')));
+  const pid = fs.readFileSync(b.at('state', 'bridge.pid'), 'utf8');
+  fs.writeFileSync(b.at('state', 'codex-check'), '');
+  await b.until('startup check recovered', () => b.out.includes('Codex startup check passed.'), 20000);
+  assert.equal(fs.readFileSync(b.at('fake', 'checks'), 'utf8'), 'check\ncheck\n');
+  assert.equal(fs.readFileSync(b.at('state', 'bridge.pid'), 'utf8'), pid);
+  const r = await b.ask('GET', '/api/sessions?project=' + project);
+  assert.equal(r.json.sessions[0].id, session);
+});
+
+test('Home hides only exec runs inside Claude worktrees and preserves folder and MCP history', async t => {
+  const b = make();
+  t.after(() => b.stop());
+  await b.start({ ...fixture(b), TEST_REVIEW: '1' });
+  const get = async path => (await b.ask('GET', '/api/' + path)).json;
+  for (const path of ['home?includeClaudeRuns=1', 'home', 'sessions?project=' + project, 'home']) {
+    const list = await get(path);
+    assert.ok(list.sessions.some(s => s.id === session));
+    assert.ok(list.sessions.some(s => s.id === next.slice(0, -1) + '5'));
+    for (const id of [next, next.slice(0, -1) + '4']) assert.equal(list.sessions.some(s => s.id === id), path !== 'home');
+    if (path === 'home') assert.ok(!list.recent.some(s => s.id === next));
+  }
+});
+
+test('watch steers the exact running turn once and preserves its queue', async t => {
+  const b = make();
+  t.after(() => b.stop());
+  await b.start(fixture(b));
+  const post = (path, body) => b.ask('POST', '/api/' + path, { project, session, ...body });
+  const get = async () => (await b.ask('GET', '/api/messages?project=' + project + '&session=' + session)).json;
+  const update = { text: 'Change direction', turn: 'stale' };
+  assert.equal((await post('steer', update)).status, 409);
+  assert.equal((await post('send', { text: 'wait' })).status, 200);
+  const turn = (await get()).steerTurn;
+  assert.ok(turn);
+  assert.equal((await post('send', { text: 'later', queue: true })).status, 200);
+  assert.equal((await post('steer', update)).status, 409);
+  assert.equal((await post('steer', { ...update, turn, from: 'duet' })).status, 400);
+  assert.equal((await post('steer', { ...update, turn })).status, 200);
+  const current = await get();
+  assert.equal(current.steerTurn, turn);
+  assert.equal(current.queued, 1);
+  assert.deepEqual(current.messages.map(m => m.text), ['wait', update.text]);
+  await post('stop', {});
+  assert.equal((await post('steer', { ...update, turn })).status, 409);
+});
+
+test('RC3 /steer goes directly to a watch turn and never queues or starts a new turn', async t => {
+  const b = make();
+  t.after(() => b.stop());
+  await b.start(fixture(b));
+  const send = (text, extra = {}) => b.ask('POST', '/api/send', { project, session, text, queue: true, ...extra });
+  assert.equal((await send('/steer too early')).status, 409);
+  assert.equal((await send('wait')).status, 200);
+  assert.equal((await send('/steer')).status, 400);
+  assert.equal((await send('/steer no', { from: 'duet' })).status, 409);
+  assert.equal((await send('/steer focus on tests')).status, 200);
+  const h = (await b.ask('GET', '/api/messages?project=' + project + '&session=' + session)).json;
+  assert.equal(h.queued, 0);
+  assert.ok(h.steerTurn);
+  assert.deepEqual(h.messages.map(m => m.text), ['wait', 'focus on tests']);
+});
+
+test('ordinary RC3 conversation replies steer immediately and explicit /queue waits', async t => {
+  const b = make();
+  t.after(() => b.stop());
+  await b.start({ ...fixture(b), CUFF_CODEX_AUTO_STEER: '1' });
+  const send = (text, extra = {}) => b.ask('POST', '/api/send', { project, session, text, queue: true, ...extra });
+  const get = async () => (await b.ask('GET', '/api/messages?project=' + project + '&session=' + session)).json;
+  assert.equal((await send('wait', { queue: false })).status, 200);
+  const turn = (await get()).steerTurn;
+  assert.ok(turn);
+  assert.equal((await send('change plans')).status, 200);
+  assert.equal((await send('also check this', { queue: false })).status, 200);
+  assert.equal((await send('relay', { from: 'duet' })).status, 409);
+  assert.equal((await get()).queued, 0);
+  assert.equal((await send('/queue later')).status, 200);
+  const current = await get();
+  assert.equal(current.steerTurn, turn);
+  assert.equal(current.queued, 1);
+  assert.equal(current.autoSteer, true);
+  assert.deepEqual(current.messages.map(m => m.text), ['wait', 'change plans', 'also check this']);
 });

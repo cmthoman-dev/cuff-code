@@ -12,7 +12,16 @@ function fake() {
   const session = work ? first.slice(0, -1) + '3' : first;
   const window = { usedPercent: work ? 73 : 25, resetsAt: 2100000000, windowDurationMins: 10080 };
   const threads = [{ id: session, name: 'Existing', model: 'gpt-a', reasoningEffort: 'low', updatedAt: Date.now() / 1000, cwd: 'work' }];
+  if (process.env.TEST_REVIEW) {
+    threads[0].source = 'vscode';
+    threads[0].cwd = 'C:/repo/.claude/worktrees/project';
+    threads[0].name = 'Review my code';
+    const job = { ...threads[0], id: next, name: 'Automated task', source: 'exec' };
+    threads.push(job, { ...job, id: next.slice(0, -1) + '4', cwd: 'D:\\repo\\.claude\\worktrees\\job\\sub' },
+      { ...job, id: next.slice(0, -1) + '5', cwd: 'D:\\repo' });
+  }
   const history = new Map();
+  const desktopQueue = [{ id: 'desktop', clientUserMessageId: 'other' }];
   let transient = false;
   let locked = Number(process.env.TEST_WRITER || 0);
   if (process.env.TEST_ACTIVE) threads[0].status = { type: 'active' };
@@ -49,13 +58,38 @@ function fake() {
         model: 'gpt-' + key, displayName: 'GPT-' + key, defaultReasoningEffort: key === 'a' ? 'low' : 'high',
         supportedReasoningEfforts: (key === 'a' ? ['low', 'medium'] : ['high', 'xhigh']).map(reasoningEffort => ({ reasoningEffort })),
       })) });
-      case 'thread/list': if (process.env.TEST_STALL_LIST) return; return send({ data: threads });
+      case 'thread/list':
+        if (process.env.TEST_CHECK_HOOK) {
+          const file = require('node:path').join(process.env.FAKE_DIR, 'checks');
+          const files = require('node:fs');
+          files.appendFileSync(file, 'check\n');
+          if (files.readFileSync(file, 'utf8') === 'check\n') process.exit(1);
+        }
+        if (process.env.TEST_STALL_LIST) return;
+        return send({ data: threads.filter(t => !t.source || p.sourceKinds.includes(t.source)) });
       case 'thread/name/set':
         threads.find(t => t.id === threadId).name = p.name;
         return send({});
       case 'thread/start':
-        threads.unshift({ id: next, preview: 'New', updatedAt: Date.now() / 1000 });
+        threads.unshift({ id: next, source: 'appServer', cwd: '/repo/.claude/worktrees/job', preview: 'New', updatedAt: Date.now() / 1000 });
         return send({ thread: threads[0] });
+      case 'thread/queue/list':
+        if (!process.env.TEST_NATIVE) return write({ id, error: { code: -32601, message: 'Method not found' } });
+        if (require('node:fs').existsSync(require('node:path').join(process.env.FAKE_DIR, 'consumed'))) desktopQueue.splice(1);
+        return send({ data: desktopQueue, nextCursor: null });
+      case 'thread/queue/add': {
+        const entry = { ...p, id: 'watch-' + desktopQueue.length };
+        desktopQueue.push(entry);
+        require('node:fs').appendFileSync(require('node:path').join(process.env.FAKE_DIR, 'native.jsonl'), JSON.stringify(entry) + '\n');
+        if (process.env.TEST_NATIVE === 'ambiguous') return send({});
+        return send({ queuedSubmission: entry });
+      }
+      case 'thread/queue/delete': {
+        if (p.queuedSubmissionId === 'desktop') throw Error('Tried to clear a desktop submission');
+        const i = desktopQueue.findIndex(x => x.id === p.queuedSubmissionId);
+        if (i >= 0) desktopQueue.splice(i, 1);
+        return send({ deleted: i >= 0 });
+      }
       case 'thread/resume':
         if (locked-- > 0) {
           transient = !!process.env.TEST_TRANSIENT;
@@ -81,11 +115,19 @@ function fake() {
           const items = [{ type: 'userMessage', content }, ...Array.from({ length: count }, (_, i) => ({ type: 'agentMessage', text: 'Reply ' + i }))];
           return send({ data: [{ startedAt: 1, status: 'completed', items }] });
         }
-        return send({ data: history.get(threadId) || [] });
+        const rows = history.get(threadId) || [];
+        return send({ data: p.itemsView === 'full' ? rows : rows.map(t => ({ ...t, items: t.items.filter(i => !i.steered) })) });
       case 'thread/compact/start':
         send({});
         write({ method: 'turn/started', params: { threadId, turn: { id: 'compact' } } });
         return write({ method: 'turn/completed', params: { threadId, turn: { id: 'compact' } } });
+      case 'turn/steer': {
+        const turn = history.get(threadId)?.[0];
+        if (turn?.status !== 'inProgress' || turn.id !== p.expectedTurnId)
+          return write({ id, error: { message: 'Wrong turn' } });
+        turn.items.push({ type: 'userMessage', content: p.input, steered: true });
+        return send({ turnId: turn.id });
+      }
       case 'turn/start': {
         if (process.env.TEST_START_FAIL && p.input[0].text.endsWith('fail me')) {
           return write({ id, error: { message: 'Failed to start' } });

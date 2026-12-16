@@ -439,6 +439,7 @@ Restart the bridge after a change.
 | `CUFF_TOKEN` | generated | Overrides the access token. At least 16 characters: a shorter one stops the bridge from starting, with a message saying so. The permission hook reads the token from `token` in the state folder, not from this variable, so keep that file in step with it if you set this. |
 | `CUFF_CLAUDE` | `1` | Set to `0` to skip Claude logins and history. Restart the bridge after changing providers. |
 | `CUFF_CODEX` | `0` | Set to `1` to share Codex chats with paired watches and approved MCP readers. |
+| `CUFF_CODEX_DESKTOP_QUEUE` | `0` | Set to `1` to [send watch messages to open Codex chats](OPENAI.md#messages-and-notifications) using the desktop chat’s permissions. Restart the bridge after changing this setting. |
 | `CUFF_CLAUDE_BIN` | `claude` | The Claude Code CLI to run. |
 | `CUFF_MODEL` | Claude Code's default | Model for bridge-run sessions that have no choice of their own. Chats started from the watch always have one. |
 | `CUFF_PERMISSION_MODE` | Claude Code's default | e.g. `acceptEdits`. Tools that need approval are refused unless you allow them here or in your Claude Code settings, or a prompt a session raises is answered on the watch (see [Permission prompts](#permission-prompts)). |

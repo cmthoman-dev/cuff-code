@@ -24,7 +24,11 @@ test('Codex startup hook uses the chosen bridge and state, without sharing setti
   assert.equal(hook.matcher, 'startup|resume');
   const run = flag => execSync(hook.hooks[0].command, { cwd: root, env: { ...process.env, CUFF_FROM_BRIDGE: flag } });
   run('0');
+  const marker = path.join(state, 'codex-check');
+  assert.equal(fs.readFileSync(marker, 'utf8'), '');
+  fs.unlinkSync(marker);
   run('1');
+  assert.equal(fs.existsSync(marker), false);
   assert.equal(fs.readFileSync(path.join(state, 'calls'), 'utf8'), state + '\n');
   assert.equal(fs.existsSync(path.join(state, 'config.json')), false);
 });

@@ -40,8 +40,8 @@ function profiles(state, hooks = {}) {
     }));
     return rows.filter(Boolean);
   }
-  async function sessions() {
-    const lists = await Promise.all([...clients.values()].map(c => c.sessions().catch(() => [])));
+  async function sessions(includeClaudeRuns = true) {
+    const lists = await Promise.all([...clients.values()].map(c => c.sessions(includeClaudeRuns).catch(() => [])));
     return lists.flat().sort((a, b) => b.updated - a.updated);
   }
   async function manage(action, body) {

@@ -170,6 +170,12 @@ project's threads are chats like any other, with their own tasks page and update
 
 ## Chats
 
+### Change direction while Codex works
+
+<img src="guide/screens/codex-steer.png" width="260" alt="Steer and Stop in a running Codex chat">
+
+Tap **Steer** to add instructions to a running watch turn. **Queue** saves a message for the next turn. If you enable **Steer with watch replies** in bridge setup, tap **Reply** or speak as usual to steer. Type `/queue` before a message to save it for later. If the desktop app is running the turn, **Queue** sends your message after it finishes.
+
 <img src="guide/annotated/chat-top.png" width="340" alt="Top of a chat">
 
 1. **Model badge**: the provider initial, a short model name and effort bars. Tap to change them
