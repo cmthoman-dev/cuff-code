@@ -141,7 +141,7 @@ class DoneListener : WearableListenerService() {
         if (time > 0 && time <= seen.getLong(session, 0)) return
         seen.edit().putLong(session, maxOf(time, System.currentTimeMillis())).apply()
         val manager = getSystemService(NotificationManager::class.java)
-        manager.createNotificationChannel(NotificationChannel(CHANNEL, "Claude's replies", NotificationManager.IMPORTANCE_DEFAULT))
+        manager.createNotificationChannel(NotificationChannel(CHANNEL, "Chat replies", NotificationManager.IMPORTANCE_DEFAULT))
         // A project's coordinator answered: the wait's session is the project's own id.
         val coordinator = session.startsWith("chan_") && session == note.optString("project")
         val open = Intent(this, MainActivity::class.java)
@@ -150,13 +150,13 @@ class DoneListener : WearableListenerService() {
             .putExtra("id", session)
             .putExtra("project", note.optString("project"))
             .putExtra("session", session)
-            .putExtra("title", note.optString("title").ifEmpty { "Claude" })
+            .putExtra("title", note.optString("title").ifEmpty { assistant(note) })
             .putExtra("readFrom", note.optLong("since").toString())
         val tap = PendingIntent.getActivity(this, id(session), open, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
-        val text = note.optString("text").ifEmpty { "Claude replied" }
+        val text = note.optString("text").ifEmpty { assistant(note) + " replied" }
         val shown = Notification.Builder(this, CHANNEL)
             .setSmallIcon(R.drawable.ic_launcher)
-            .setContentTitle(note.optString("title").ifEmpty { "Claude" })
+            .setContentTitle(note.optString("title").ifEmpty { assistant(note) })
             .setContentText(text)
             .setStyle(Notification.BigTextStyle().bigText(text))
             // What Claude wrote is for you, not for the lock screen: it says only that a chat replied.
@@ -174,6 +174,8 @@ class DoneListener : WearableListenerService() {
      * the reply. Android only lets a background app do that through a full-screen notification, which
      * opens the app straight away while the screen is off. False if that isn't allowed here.
      */
+    private fun assistant(note: JSONObject) = if (Paths.isCodex(note.optString("project"))) "Codex" else "Claude"
+
     private fun wake(session: String, note: JSONObject): Boolean {
         val manager = getSystemService(NotificationManager::class.java)
         if (android.os.Build.VERSION.SDK_INT >= 34 && !manager.canUseFullScreenIntent()) return false
@@ -183,7 +185,7 @@ class DoneListener : WearableListenerService() {
         val pending = PendingIntent.getActivity(this, WAKE_ID, front, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
         val shown = Notification.Builder(this, WAKE_CHANNEL)
             .setSmallIcon(R.drawable.ic_launcher)
-            .setContentTitle(note.optString("title").ifEmpty { "Claude" })
+            .setContentTitle(note.optString("title").ifEmpty { assistant(note) })
             .setContentText("Reading the reply")
             // The chat's name is not for the lock screen either.
             .setVisibility(Notification.VISIBILITY_PRIVATE)

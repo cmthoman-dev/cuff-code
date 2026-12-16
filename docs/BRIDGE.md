@@ -6,6 +6,8 @@ files there, and runs the `claude` CLI for what the watch sends. How it fits wit
 phone and the speech servers: [ARCHITECTURE.md](ARCHITECTURE.md). Installing it:
 [SETUP.md](SETUP.md).
 
+For optional ChatGPT accounts, enable `CUFF_CODEX` and restart. See [Codex setup and profile storage](OPENAI.md#local-codex-chats-on-watch-phone-and-mcp) for the CLI path, new chat directory and access granted to paired devices and MCP readers.
+
 ## Contents
 
 - [Starting and stopping](#starting-and-stopping)

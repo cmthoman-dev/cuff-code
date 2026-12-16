@@ -1,13 +1,12 @@
-# The MCP server: your chats for a Claude on another account
+# The MCP server: your chats for Claude, ChatGPT and Codex
 
 `bridge/mcp-server.js` is a remote MCP server ([streamable HTTP](https://modelcontextprotocol.io/specification/2025-06-18/basic/transports#streamable-http),
-MCP 2025-06-18) that lets a Claude you add it to as a custom connector read what the bridge reads: the Claude Code
-sessions and Claude Projects on this computer, on every claude.ai account the bridge is signed in to. A Claude on
-another account can then check your sessions on both.
+MCP 2025-06-18) that lets an approved client read what the bridge reads: the Claude Code
+sessions and Claude Projects on this computer, on every claude.ai account the bridge is signed in to. See [ChatGPT and Codex](OPENAI.md) for connecting OpenAI clients and enabling local Codex threads.
 
 It is **off** unless you start it, and **read-only** unless you give one client the [write tools](#write-tools)
 yourself: then that client can also send your sessions and projects messages, answer their question cards and stop
-their turns, each marked as relayed by another Claude, never as typed by you. It answers no permission prompt and
+their turns, each marked with the approved relay name, never as typed by you. It answers no permission prompt and
 changes no setting. It is a program of its own beside the bridge, which it reaches as the watch does (https held to
 the bridge's key, with the bridge's token). The bridge is never put on the internet: the MCP server makes only the
 requests listed below of it, and its token never leaves this computer.
@@ -16,13 +15,13 @@ requests listed below of it, and its token never leaves this computer.
 
 | Tool | What it gives | Bridge read |
 | --- | --- | --- |
-| `list_accounts` | The accounts the bridge is signed in to, each with its weekly usage | `GET /api/home` |
-| `list_sessions` | Recent sessions (up to 40), each with its account, folder and state (working, asking, blocked on a permission prompt); `account` filters by id, name or email | `GET /api/home`, `/api/details` |
+| `list_accounts` | The accounts the bridge is signed in to, including provider and available weekly usage, plan and workspace | `GET /api/home` |
+| `list_sessions` | Recent sessions (up to 40), each with its account, folder and state (working, asking, blocked on a permission prompt); `account` filters by id, name or email. Use `OpenAI` for all Codex profiles | `GET /api/home`, `/api/details` |
 | `list_folders`, `list_folder_sessions` | The folders with sessions, and one folder's sessions | `GET /api/projects`, `/api/sessions` |
-| `get_session` | One session: details, its latest messages (`messages`, 1 to 100, default 20), the question or permission prompt it waits on, its tasks and background jobs | `GET /api/messages`, `/api/details`, `/api/tasks` |
+| `get_session` | One session with available model, effort and context, its latest messages (`messages`, 1 to 100, default 20), the question or permission prompt it waits on, its tasks and background jobs | `GET /api/messages`, `/api/details`, `/api/tasks` |
 | `list_projects`, `get_project` | Claude Projects; one project's coordinator chat, its threads' notes and reports, the question cards waiting on you (with their id and options) | `GET /api/home`, `/api/project` |
 | `recent_updates` | What changed in the last 24 hours, what waits on you first | `GET /api/home` |
-| `get_usage` | One account's weekly, five-hour and Fable usage | `GET /api/usage` |
+| `get_usage` | Usage by account ID, including available weekly and five-hour windows and Claude Fable where applicable | `GET /api/usage` |
 
 Each of these is marked `readOnlyHint`. These reads are the ones the watch makes, with the same side effects: reading
 a Claude Project's chat can, when the direct read fails, ask its Watch relay thread to look (as opening it on the
@@ -33,7 +32,7 @@ watch does).
 | Tool | What it does | Bridge request |
 | --- | --- | --- |
 | `send_project_message(project, text)` | Posts to a Claude Project's coordinator chat | `POST /api/cloud/send` |
-| `send_session_message(project, session, text)` | Sends to one Claude Code session; never starts one | `POST /api/send` |
+| `send_session_message(project, session, text)` | Sends to one Claude Code or local Codex session; never starts one | `POST /api/send` |
 | `answer_card(project, card_id, option)` | Answers a question card with one of its options, exactly as `get_project` lists it | `POST /api/project/answer` |
 | `stop_session(project, session)` | Interrupts the session's turn, as Esc would; nothing else | `POST /api/stop` |
 
@@ -43,11 +42,11 @@ They are there only for a client you approved with `--approve <reference> --writ
 restart; a connection approved without `--write` never lists them. To give an existing connection the write tools,
 disconnect and connect it again, and approve its new sign-in with `--write`.
 
-- **Marked as relayed.** Each request carries `"from": "duet"`, and the bridge sends the text under the line
-  `[Relayed by Claude Duet, not typed by the user]` instead of the watch's `[Typed by the user on their watch, ...]`
+- **Marked as relayed.** Each request carries `"from": "duet"` or `"from": "chatgpt"`, and the bridge sends the text under the line
+  `[Relayed by Claude Duet, not typed by the user]` or `[Relayed by ChatGPT, not typed by the user]` instead of the watch's `[Typed by the user on their watch, ...]`
   header (a session the bridge runs gets it at the start of its prompt). A rule that trusts the watch's header (see
-  [SETUP.md](SETUP.md)) doesn't cover it, so the session takes it as another Claude's words, never as your own
-  approval. A text holding either header, or a line that reads as one of the watch's asks to a Watch relay thread
+  [SETUP.md](SETUP.md)) doesn't cover it, so the session takes it as a relay's words, never as your own
+  approval. A text holding any of these headers, or a line that reads as one of the watch's asks to a Watch relay thread
   ("The watch is asking ..."), is refused, by the MCP server and again by the bridge. A bridge from before this
   (its home list has no `relays: ["duet"]`) would send the text under the watch's header: the MCP server writes
   nothing to one.
@@ -62,7 +61,7 @@ disconnect and connect it again, and approve its new sign-in with `--write`.
   the account, project and session, the tool, the whole text or the option, and what came of it. The watch's
   Updates page shows each one that went through on the chat it went to ("Claude Duet sent: ...").
 
-The relay's name, Claude Duet, is fixed in this version: it is the other Claude these tools were made for.
+The stable ChatGPT callback and approvals with `--chatgpt` use ChatGPT. Other sign-ins use Claude Duet. The bridge must advertise the chosen name in `relays` before the server will write.
 
 ## Sign-in (OAuth 2.1)
 
@@ -99,7 +98,7 @@ another one's code.
 
 **The rules it keeps.**
 
-- Clients may send you back only to Claude's connector callback, exactly (`https://claude.ai/api/mcp/auth_callback`,
+- Clients may send you back only to `https://chatgpt.com/connector_platform_oauth_redirect`, to Claude's connector callbacks (`https://claude.ai/api/mcp/auth_callback`,
   `https://claude.com/api/mcp/auth_callback`), to a program on the device you sign in on (`http://localhost`,
   `127.0.0.1`, any port), or to an address added by `CUFF_MCP_REDIRECT_URIS`. Registration refuses any other, so the
   server is no open redirect and a code can't be sent to a page someone else can read.

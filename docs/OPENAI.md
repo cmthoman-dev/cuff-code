@@ -1,0 +1,71 @@
+# ChatGPT, Codex and Claude
+
+There are two independent connections. Use the first to ask ChatGPT to talk to Claude. Add the second for a local Codex chat you can reach from Claude or your watch. Neither connection requires changing your Claude login.
+
+## ChatGPT as an MCP client
+
+1. Start the [optional MCP server](MCP.md#running-it) with its own HTTPS address. Keep the bridge itself private.
+2. In ChatGPT, add an MCP app with the URL `https://<hostname>/mcp`, OAuth and dynamic client registration. Choose the public client flow with PKCE. The server accepts [OpenAI's stable callback](https://developers.openai.com/apps-sdk/build/auth/) `https://chatgpt.com/connector_platform_oauth_redirect`. If the management page shows a different callback, add only that exact HTTPS address to `CUFF_MCP_REDIRECT_URIS` and restart the MCP server.
+3. Start the connection yourself and check the reference and callback. For reads, run `node bridge/mcp-server.js --approve REF` on the computer. To also send messages, enable `"CUFF_MCP_WRITES": "1"` in the bridge's `config.json` and run `node bridge/mcp-server.js --approve REF --write --chatgpt`. Enter the one-use code on the sign-in page. This grants [all four write tools](MCP.md#write-tools), including answering Claude project cards and interrupting supported turns. The switch affects every client already approved for writes.
+4. Ask ChatGPT to list sessions, identify the intended Claude chat, call `send_session_message` with its project and session, then read `get_session` again after Claude finishes. Sending acknowledges delivery. Replies are read on demand. A browser ChatGPT conversation does not become a bridge session.
+
+For a local Codex client, run `codex mcp add cuff-code --url https://<hostname>/mcp` and `codex mcp login cuff-code` if sign-in is still needed. Use `--chatgpt` on the **approval command** for a loopback or custom callback. The stable ChatGPT callback selects that label automatically. Other connections default to Claude Duet. The label belongs to the approved sign-in and survives refresh. It is a label, not proof of who wrote the message. Reconnect previously approved clients to change it.
+
+## Local Codex chats on watch, phone and MCP
+
+Install a current Codex CLI with [app-server support](https://developers.openai.com/codex/app-server/) and sign in as the computer user who runs the bridge. Check that `codex --version` works there. Add the following key to the existing bridge configuration and restart the bridge when idle.
+
+```json
+{ "CUFF_CODEX": "1" }
+```
+
+- `CUFF_CODEX_BIN` optionally names the executable. On Windows use the full path to `codex.exe` if the bridge cannot find it. Do not include command arguments.
+- `CUFF_CODEX_CWD` optionally sets the working directory for new watch chats. It defaults to your home directory. Existing threads keep their own folder.
+
+**Check who can read your chats before enabling Codex.** Paired devices and all existing MCP readers gain access to recent chat text, folder details, model settings and account information across enabled profiles. Review approved clients with `node bridge/mcp-server.js --status`. Set `CUFF_CODEX` to `0` and restart to disable the integration.
+
+### Accounts
+
+The default profile uses the bridge user's `CODEX_HOME` or `~/.codex`. For another ChatGPT account, open the bridge's local setup page and go to **Accounts > ChatGPT through Codex**.
+
+1. Enter a short profile name such as `work` and select **Add ChatGPT account**.
+2. Select **Continue sign-in with ChatGPT** and choose the intended account in the browser. Return to setup and press **Refresh**. Check the email before sending a message.
+3. On the watch, open **New chat > OpenAI**. If several Codex profiles are signed in, tap **Switch account** to cycle through them. The watch remembers this choice separately from Claude. Opening an existing conversation always uses its own profile.
+
+<img src="guide/screens/codex-switch.png" width="240" alt="Switching the account for a new Codex chat"> <img src="guide/screens/codex-account.png" width="240" alt="ChatGPT account and usage details">
+
+Each added profile gets a separate Codex home under `codex-accounts/<name>` in bridge state. Its settings, sign-in and history are separate from the default profile. Finish any active turns before choosing **Remove**. This signs out the added profile and moves its folder into `removed-codex-accounts`, preserving local history. Manage the default profile with the Codex CLI.
+
+### Conversations and usage
+
+Select **New chat > OpenAI > Codex** or open a recent chat from Home or Folders. The bridge looks up the latest 40 threads per profile and Home shows up to 40 recent sessions across accounts. Archiving in Cuff Code leaves Codex history intact. The paired phone handles requests and reply notifications.
+
+Tap the model badge in an idle chat, choose a model and reasoning effort offered by that account and tap **Apply**. This schedules the change for the next message sent through the bridge. Until Codex reports the selection, the model screen also shows the previous settings. Once Codex confirms the change, later desktop changes take precedence. If the effort is unavailable, the screen labels a model default when one is known.
+
+<img src="guide/screens/codex-model.png" width="240" alt="Choosing a Codex model and reasoning effort">
+
+Context uses the latest available token count divided by the model context window. Use **Compact** to ask Codex to summarize a long conversation. Account usage and reset times come from Codex. Some plans report only a weekly window. A missing five-hour reading does not mean zero usage.
+
+### Tasks and background work
+
+Swipe left from a Codex conversation to **Tasks**. Swipe once more for **Updates**. A goal appears with its current status. If Codex shares a plan while the bridge is connected, the steps show pending, working or complete. Some CLI versions provide goals without step-by-step plans.
+
+<img src="guide/screens/codex-tasks.png" width="240" alt="Codex plan steps followed by background jobs">
+
+The jobs list combines commands and helper activity from the last eight turns with live events and available background terminals. Tap a linked helper to read its chat. The bridge verifies that the helper belongs to the parent chat. Live plan steps and queued messages are held in memory. Restarting the bridge clears them. Terminals from other app-server processes may be invisible. Claude worker limits do not control Codex.
+
+### Messages and notifications
+
+While a watch-started turn runs, **Queue** saves up to ten follow-ups for that conversation. Each starts after the previous turn completes. Stop clears waiting messages. Interrupting a turn, a failed turn or disconnecting also cancels pending sends. Answer any outstanding question or permission prompt before queuing more. Relay clients cannot add to this queue.
+
+Replies, pending questions and background completions can appear in **Updates** and through the phone's **Push new replies** link. Enable **Reply notifications** on the watch and allow notifications. The phone's backup check can pick up missed replies. A chat already open on the watch suppresses duplicate reply alerts.
+
+### Interactive requests
+
+A watch-started chat can present supported Codex questions as buttons or take a typed or dictated answer. Secret questions are excluded. For one-time command approvals, enable `CUFF_CODEX_APPROVALS` in the bridge settings by setting it to `1` and restart. This lets Codex request permission to run a command outside its read-only sandbox. **Review the entire command and folder before allowing it.** No answer within five minutes declines the request. Network policy changes, session-wide grants, file-change approvals and additional permission requests are unsupported. MCP relays do not receive interactive approvals.
+
+### From Claude
+
+Connect the same [MCP server](MCP.md#adding-it-to-claude) with write approval. Use `list_accounts` and `get_usage` with the account ID. Try `list_sessions(account="OpenAI")` for all Codex profiles or use a profile ID such as `openai.codex` or `openai.codex.work`. Use the returned project and session with `send_session_message` and `get_session`. MCP cannot start chats or change models. Each relay carries its own header and cannot grant watch approval.
+
+Bridge turns start in the read-only filesystem sandbox. Review local tool connections before enabling remote sends. Claude Projects and their coordinator cards remain specific to Claude. If another process has the thread open for writing, close it there before retrying. The bridge releases its writer when turns and tracked background terminals finish.

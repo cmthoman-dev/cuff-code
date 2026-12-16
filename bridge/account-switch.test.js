@@ -35,9 +35,10 @@ test.before(async () => {
   chat(B, ORG_B, 'shut', ids.shut);
   chat(C, ORG_C, 'none', ids.none);
   b.app(B);
-  fake();
+  fake({ plan: "Max" });
   await b.start({ CUFF_LENT_MS: '300' });
   await b.until('both accounts known', async () => (await b.ask('GET', '/api/home')).json.accounts.length === 2);
+  assert.strictEqual((await b.ask("GET", "/api/home")).json.accounts[0].plan, "Max");
 });
 test.after(() => b.stop());
 test.beforeEach(() => { b.clearCalls(); fake(); });
