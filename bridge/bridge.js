@@ -5076,7 +5076,7 @@ async function route(req) {
     checkIds(body.project, body.session);
     if (!body.session) throw httpError(400, 'Bad session');
     const from = relayFrom(body);
-    if (isCodex(body.project)) return openCodex(body.project).stop(body.session, body.queueOnly === true);
+    if (isCodex(body.project)) return openCodex(body.project).stop(body.session, body.queueOnly === true, from);
     return await stopTurn(body.project, body.session, from);
   }
   if (key === 'GET /api/archived') return { sessions: archivedList() };

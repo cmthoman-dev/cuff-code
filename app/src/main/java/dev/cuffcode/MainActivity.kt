@@ -2641,12 +2641,13 @@ fun ChatScreen(api: Api, chat: Screen.Chat, go: (Screen) -> Unit) {
     // the bridge restarted, would otherwise have the last twenty messages read out as new.)
     var turnText by remember { mutableStateOf("") }
     var turnAt by remember { androidx.compose.runtime.mutableLongStateOf(0L) }
+    var clippedPrompt by remember { mutableStateOf(kept?.clippedPrompt) }
     var prompts by remember { mutableStateOf(CodexPrompts()) }
     LaunchedEffect(Voice.on) { if (!Voice.on) prompts = prompts.closed() }
     var sentAt by remember { androidx.compose.runtime.mutableLongStateOf(0L) }
     fun answerOf(all: List<Message>, waitingForDesktop: Boolean = desktop): List<Message> {
         if (follow || turnText.isEmpty()) return all
-        if (codex) return prompts.answers(all, waitingForDesktop)
+        if (codex) return prompts.answers(all, waitingForDesktop, clippedPrompt)
         val mine = turnText.take(60)
         val i = all.indexOfLast { it.fromUser && it.text.contains(mine) }
         return if (i >= 0) all.drop(i + 1) else all.filter { it.time >= turnAt - 30_000 }
@@ -2704,6 +2705,7 @@ fun ChatScreen(api: Api, chat: Screen.Chat, go: (Screen) -> Unit) {
                 }
                 refresh = false
                 messages = thread.messages
+                clippedPrompt = thread.clippedPrompt
                 val replies = thread.messages.filter { !it.fromUser && it.text.isNotBlank() }.map { it.text }
                 Heard.markCut(replies, read)
                 // First look: what you heard here before counts as read. In conversation mode, the rest is read
@@ -2755,7 +2757,7 @@ fun ChatScreen(api: Api, chat: Screen.Chat, go: (Screen) -> Unit) {
                 // A desktop response skipped while queuing must not become an unread
                 // reply when the watch turn finishes.
                 if (codex && prompts.open && !thread.desktop) {
-                    for (m in prompts.before(messages)) if (!m.fromUser) read.addAll(paragraphs(m.text))
+                    for (m in prompts.before(messages, clippedPrompt)) if (!m.fromUser) read.addAll(paragraphs(m.text))
                 }
                 // Conversation mode reads each part of the reply as it arrives.
                 if ((Voice.on && voiceTurn || follow) && !listening && Showing.resumed) {
@@ -2870,7 +2872,7 @@ fun ChatScreen(api: Api, chat: Screen.Chat, go: (Screen) -> Unit) {
         watching = false
         voiceTurn = true
         turnText = text.trim()
-        if (codex && turnText.isNotEmpty()) prompts = prompts.add(turnText, messages)
+        if (codex && turnText.isNotEmpty()) prompts = prompts.add(turnText, messages, clippedPrompt)
         turnAt = System.currentTimeMillis()
         turnDone = false
         spoke = false
@@ -3610,32 +3612,43 @@ fun ModelScreen(api: Api, screen: Screen.Model, go: (Screen) -> Unit) {
 
 internal fun staleQueueFailure(failedAt: Long, sentAt: Long) = failedAt > 0 && failedAt < sentAt
 
-internal data class CodexPrompt(val text: String, val previous: Long?) {
-    fun indexIn(all: List<Message>) = all.indexOfFirst {
-        it.fromUser && it.text.trim() == text && (previous == null || it.time > previous)
-    }
+internal data class CodexPrompt(val text: String, val hash: String, val previous: Long?) {
+    fun newer(time: Long) = previous == null || time > previous
 }
 
+// Keep the 30 visible rows plus one starting turn and up to ten queued sends.
 // Closing ends carry-over, but keeps the boundaries for resuming interrupted speech.
-internal data class CodexPrompts(val first: CodexPrompt? = null, val latest: CodexPrompt? = null, val open: Boolean = false) {
-    fun add(text: String, all: List<Message>): CodexPrompts {
-        val prompt = CodexPrompt(text, all.lastOrNull { it.fromUser && it.text.trim() == text }?.time)
-        return CodexPrompts(if (open) first else prompt, prompt, true)
+internal data class CodexPrompts(private val active: List<CodexPrompt> = emptyList(), val open: Boolean = false) {
+    val latest get() = active.lastOrNull()
+
+    fun add(text: String, all: List<Message>, clipped: ClippedPrompt? = null): CodexPrompts {
+        val clean = text.trim()
+        val hash = java.util.Base64.getUrlEncoder().withoutPadding().encodeToString(
+            java.security.MessageDigest.getInstance("SHA-256").digest(clean.toByteArray(Charsets.UTF_8))
+        )
+        val previous = all.lastOrNull { it.fromUser && it.text.trim() == clean }?.time
+            ?: clipped?.takeIf { it.hash == hash }?.time
+        val prompt = CodexPrompt(clean, hash, previous)
+        return CodexPrompts(if (open) active.takeLast(40) + prompt else listOf(prompt), true)
     }
 
     fun closed() = copy(open = false)
     fun settled(listening: Boolean) = if (listening) this else closed()
 
-    private fun boundary(all: List<Message>): Int =
-        first?.indexIn(all)?.takeIf { it >= 0 } ?: latest?.indexIn(all) ?: -1
+    private fun answerStart(all: List<Message>, clipped: ClippedPrompt?): Int? {
+        if (clipped != null && active.any { it.hash == clipped.hash && it.newer(clipped.time) }) return 0
+        val index = all.indexOfFirst { row ->
+            row.fromUser && active.any { it.text == row.text.trim() && it.newer(row.time) }
+        }
+        return if (index < 0) null else index + 1
+    }
 
-    fun before(all: List<Message>): List<Message> = all.take(boundary(all).coerceAtLeast(0))
+    fun before(all: List<Message>, clipped: ClippedPrompt? = null) = all.take(((answerStart(all, clipped) ?: 0) - 1).coerceAtLeast(0))
 
-    fun answers(all: List<Message>, desktop: Boolean): List<Message> {
-        if (first == null) return all
+    fun answers(all: List<Message>, desktop: Boolean, clipped: ClippedPrompt? = null): List<Message> {
+        if (active.isEmpty()) return all
         if (desktop) return emptyList()
-        val index = boundary(all)
-        return if (index < 0) emptyList() else all.drop(index + 1)
+        return all.drop(answerStart(all, clipped) ?: return emptyList())
     }
 }
 

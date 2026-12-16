@@ -89,6 +89,8 @@ data class ModelInfo(
     fun effortFor(id: String, selected: String): String =
         selected.takeIf { it in levels(id) } ?: defaultEfforts[id] ?: levels(id).firstOrNull().orEmpty()
 }
+data class ClippedPrompt(val hash: String, val time: Long)
+
 /**
  * [cloud] is the session's Remote Control id when the desktop app has it open. [context] is how
  * full its context window is, in percent, or -1 when the bridge can't tell.
@@ -114,6 +116,7 @@ data class Thread(
     val desktop: Boolean = false,
     val queueFailed: Boolean = false,
     val queueFailedAt: Long = 0,
+    val clippedPrompt: ClippedPrompt? = null,
 )
 
 /**
@@ -434,6 +437,11 @@ inline fun <T> readReply(read: () -> T): T = try {
 }
 
 object Parse {
+    fun clippedPrompt(o: JSONObject): ClippedPrompt? = o.optJSONObject("clippedPrompt")?.let {
+        val hash = it.optString("hash")
+        if (hash.isEmpty() || !it.has("time")) null else ClippedPrompt(hash, it.optLong("time"))
+    }
+
     private fun JSONArray.objects() = List(length()) { getJSONObject(it) }
     private fun JSONArray?.strings() = if (this == null) emptyList() else List(length()) { optString(it) }
 
@@ -783,7 +791,7 @@ class Api(private val settings: Settings, private val context: Context) {
         val messages = List(a.length()) { a.getJSONObject(it) }.map {
             Message(it.getString("role") == "user", it.getString("text"), it.optString("label"), it.optLong("time"), Parse.cards(it.optJSONArray("cards")))
         }
-        Thread(messages, o.getBoolean("busy"), o.optString("error"), o.optString("cloud"), o.optInt("context", -1), o.optString("ask"), o.optString("model"), Parse.pending(o.optJSONObject("pending")), Parse.permission(o.optJSONObject("permission")), o.optJSONObject("usage")?.let(::usageOf), o.optInt("queued"), o.optBoolean("canQueue"), o.optBoolean("desktop"), o.optBoolean("queueFailed"), o.optLong("queueFailedAt"))
+        Thread(messages, o.getBoolean("busy"), o.optString("error"), o.optString("cloud"), o.optInt("context", -1), o.optString("ask"), o.optString("model"), Parse.pending(o.optJSONObject("pending")), Parse.permission(o.optJSONObject("permission")), o.optJSONObject("usage")?.let(::usageOf), o.optInt("queued"), o.optBoolean("canQueue"), o.optBoolean("desktop"), o.optBoolean("queueFailed"), o.optLong("queueFailedAt"), Parse.clippedPrompt(o))
     }
 
     /** A chat's task list and the background jobs it started (the chat's second page). */

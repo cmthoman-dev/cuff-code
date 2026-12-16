@@ -88,6 +88,44 @@ class ParseTest {
         assertEquals(listOf("First", "Second"), prompts.closed().answers(both, false).filterNot { it.fromUser }.map { it.text })
     }
 
+    @Test fun clippedVoicePromptPrecedesVisibleRepeatsAndExpires() {
+        val text = "Caf\u00e9 \uD83D\uDE00"
+        val clipped = Parse.clippedPrompt(json("""{"clippedPrompt":{"hash":"OyYTXPUfgEW5243P-h8wI3LeFwDDEZUow447rzhgLZ4","time":3}}"""))!!
+        val rows = List(30) { Message(false, "Answer $it") }
+        val first = CodexPrompts().add(" $text ", emptyList())
+        assertEquals(rows, first.answers(rows, false, clipped))
+        assertTrue(first.answers(rows, true, clipped).isEmpty())
+        assertTrue(first.answers(rows, false, Parse.clippedPrompt(json("{}"))).isEmpty())
+        assertTrue(first.answers(rows, false, clipped.copy(hash = "other")).isEmpty())
+        val repeated = rows.take(28) + Message(true, text, time = 5) + Message(false, "Second")
+        for (next in listOf(text, "Other")) {
+            val both = first.add(next, rows, clipped)
+            assertTrue(both.before(repeated, clipped).isEmpty())
+            assertEquals(repeated, both.answers(repeated, false, clipped))
+        }
+        val retry = first.closed().add(text, rows, clipped)
+        assertTrue(retry.answers(rows, false, clipped).isEmpty())
+        assertEquals(listOf(repeated.last()), retry.answers(repeated, false, clipped))
+        assertEquals(rows, retry.answers(rows, false, clipped.copy(time = 6)))
+    }
+
+    @Test fun voiceFollowsAReplenishedQueuePastTheHistoryLimit() {
+        var prompts = CodexPrompts()
+        val history = mutableListOf<Message>()
+        val heard = linkedSetOf<String>()
+        for (i in 1..65) {
+            prompts = prompts.add("Send $i", history.takeLast(30))
+            if (i <= 10) continue
+            val turn = i - 10
+            history.add(Message(true, "Send $turn"))
+            history.add(Message(false, "Answer $turn"))
+            val rows = history.takeLast(30)
+            for (m in prompts.answers(rows, false)) if (!m.fromUser) heard.add(m.text)
+            assertEquals((1..turn).map { "Answer $it" }, heard.toList())
+        }
+        assertTrue(prompts.answers(history.take(2), false).isEmpty())
+    }
+
     @Test fun onlyOlderQueueFailuresAreStale() {
         assertTrue(staleQueueFailure(10, 11))
         for ((failed, sent) in listOf(11L to 10L, 0L to 10L, 10L to 0L, 10L to 10L)) {

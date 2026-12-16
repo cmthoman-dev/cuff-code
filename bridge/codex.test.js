@@ -282,6 +282,12 @@ test('desktop queue survives a temporary read error and delivers once in order',
   assert.equal((await chat()).queued, 1);
   assert.equal((await chat()).busy, true);
   assert.equal((await send({ text: 'relay', from: 'duet' })).status, 409);
+  for (const from of ['duet', 'chatgpt']) {
+    for (const queueOnly of [true, false]) {
+      assert.equal((await b.ask('POST', '/api/stop', { project, session, from, queueOnly })).status, 409);
+    }
+  }
+  assert.equal((await chat()).queued, 1);
   assert.equal((await send({ text: 'second', queue: true })).status, 200);
   await b.until('desktop writer released', async () => (await chat()).messages[0]?.text === 'second');
   assert.deepEqual(inputs(b).map(i => i.text.split('\n').at(-1)), ['first', 'second']);
@@ -367,4 +373,61 @@ test('failed turn reports its cause alongside undelivered queued messages', asyn
   await b.ask('POST', '/api/send', { project, session, text: 'later', queue: true });
   await b.until('failed turn', async () => (await chat()).queueFailed);
   assert.match((await chat()).error, /Usage limit.*Queued messages were not sent/);
+});
+
+for (const from of ['duet', 'chatgpt', '']) test('queued watch delivery after stop by ' + (from || 'watch'), async t => {
+  const b = make();
+  t.after(() => b.stop());
+  await b.start(fixture(b));
+  const boot = (await b.ask('GET', '/api/push')).json.boot;
+  const send = args => b.ask('POST', '/api/send', { project, session, ...args });
+  const stop = queueOnly => b.ask('POST', '/api/stop', { project, session, from, queueOnly });
+  const chat = async () => (await b.ask('GET', '/api/messages?' + new URLSearchParams({ project, session }))).json;
+  assert.equal((await send({ text: 'wait' })).status, 200);
+  assert.equal((await send({ text: 'later', queue: true })).status, 200);
+  assert.equal((await stop(true)).status, 409);
+  assert.equal((await chat()).queued, 1);
+  assert.equal((await stop(false)).status, 200);
+  const result = await chat();
+  assert.equal(result.queued, 0);
+  assert.equal(result.queueFailed, !!from);
+  assert.equal(inputs(b).length, 1);
+  if (from) {
+    assert.match(result.error, /Queued messages were not sent/);
+    const pushed = await b.ask('GET', '/api/push?boot=' + boot);
+    assert.ok(pushed.json.items.some(i => i.session === session && i.text === result.error));
+  }
+});
+
+test('clipped watch prompt survives a rolling sync without changing reused rows', async t => {
+  const b = make();
+  t.after(() => b.stop());
+  await b.start({ ...fixture(b), TEST_WINDOW: require('./chat-lines.js').WATCH_MARK + '\n Caf\u00e9 \u{1f600} ' });
+  const path = '/api/messages?' + new URLSearchParams({ project, session, n: 30 });
+  const sync = async (count, v = '') => {
+    fs.writeFileSync(b.at('fake', 'count'), String(count));
+    return (await b.ask('POST', '/api/sync', { focus: [{ path, v }], hold: 5 })).json.changed[0];
+  };
+  const initial = await sync(29);
+  assert.equal(initial.data.messages.length, 30);
+  assert.equal(initial.data.clippedPrompt, undefined);
+  let v = initial.v;
+  for (const count of [30, 31]) {
+    const update = await sync(count, v);
+    assert.deepEqual(update.data.clippedPrompt, { hash: 'OyYTXPUfgEW5243P-h8wI3LeFwDDEZUow447rzhgLZ4', time: 1000 });
+    assert.equal(update.messages.keep, 29);
+    assert.equal(update.messages.tail.length, 1);
+    v = update.v;
+  }
+  assert.equal((await sync(29, v)).data.clippedPrompt, undefined);
+});
+
+test('a clipped relay prompt has no watch voice boundary', async t => {
+  const b = make();
+  t.after(() => b.stop());
+  await b.start({ ...fixture(b), TEST_WINDOW: DUET_MARK + '\ncontinue' });
+  fs.writeFileSync(b.at('fake', 'count'), '31');
+  const { json } = await b.ask('GET', '/api/messages?' + new URLSearchParams({ project, session, n: 30 }));
+  assert.equal(json.messages.length, 30);
+  assert.equal(json.clippedPrompt, undefined);
 });

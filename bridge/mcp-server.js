@@ -565,7 +565,7 @@ const writeTools = [
   },
   {
     name: 'stop_session',
-    description: 'Interrupt the turn a Claude Code or Codex session is in (project and session as the read tools list them), as Esc would. Nothing else: it does not end the session or its background jobs. A session the Claude app runs can only be stopped by the user.',
+    description: 'Interrupt the turn a Claude Code or Codex session is in (project and session as the read tools list them), as Esc would. This leaves the session and its background jobs running. Interrupting Codex cancels queued messages and warns the watch. Only the watch can clear messages waiting for desktop Codex. A session the Claude app runs can only be stopped by the user.',
     inputSchema: { type: 'object', properties: { project: ID, session: ID }, required: ['project', 'session'], additionalProperties: false },
     async run({ project, session }, log) {
       Object.assign(log, await listedSession(project, session));

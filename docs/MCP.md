@@ -37,7 +37,7 @@ watch does).
 | `send_project_message(project, text)` | Posts to a Claude Project's coordinator chat | `POST /api/cloud/send` |
 | `send_session_message(project, session, text)` | Sends to one Claude Code or local Codex session; never starts one | `POST /api/send` |
 | `answer_card(project, card_id, option)` | Answers a question card with one of its options, exactly as `get_project` lists it | `POST /api/project/answer` |
-| `stop_session(project, session)` | Interrupts the session's turn, as Esc would; nothing else | `POST /api/stop` |
+| `stop_session(project, session)` | Interrupts the session's turn, as Esc would | `POST /api/stop` |
 
 They are there only for a client you approved with `--approve <reference> --write` (its tokens carry the scope
 `cuff.write` as well as `cuff.read`, through every refresh), and only while `CUFF_MCP_WRITES` is `1` in the bridge's
@@ -56,7 +56,7 @@ disconnect and connect it again, and approve its new sign-in with `--write`.
 - **Only to what the read tools list.** The project must be one `list_projects` lists, the session one
   `list_sessions`, `list_folder_sessions` or a project's threads list, looked up again at every call; a card one
   `get_project` lists, answered only with one of its options, character for character.
-- **Stop only interrupts.** It never ends a session, its process or its background jobs. A session the Claude app runs
+- **Stop only interrupts.** It never ends a session, its process or its background jobs. If a Codex turn is interrupted, the watch reports any queued messages that were not sent. Only the watch can clear messages waiting for desktop Codex. A session the Claude app runs
   can be stopped only through a Watch relay thread, which takes the request as your tap on the watch: that is refused,
   as is a turn that can only be ended by ending its process.
 - **At most 30 writes an hour**, for all clients together, refused ones included.

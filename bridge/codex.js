@@ -3,6 +3,7 @@
 // One local Codex app-server per profile. Only public chat items cross the device boundary.
 // No shell, no HTTP listener, and only explicit watch decisions for opt-in commands.
 const { spawn } = require('node:child_process');
+const { createHash } = require('node:crypto');
 const readline = require('node:readline');
 const os = require('node:os');
 const path = require('node:path');
@@ -90,19 +91,28 @@ function connect(bin, home, event, closed, incoming) {
   return request;
 }
 
-function messages(turns) {
+function messagePage(turns, n) {
   const result = [];
   for (const turn of turns) {
+    let prompt;
     for (const item of turn.items) {
       if (item.type === 'userMessage') {
         const text = item.content.filter(c => c.type === 'text').map(c => c.text).join('\n');
-        if (text) result.push({ role: 'user', text: unmark(text), time: item.startedAtMs || millis(turn.startedAt) });
+        const row = { role: 'user', text: unmark(text), time: item.startedAtMs || millis(turn.startedAt) };
+        prompt = text.startsWith(WATCH_MARK + '\n') ? row : null;
+        if (text) result.push(row);
       } else if (item.type === 'agentMessage' && item.text) {
-        result.push({ role: 'assistant', label: 'Codex', text: item.text, time: item.completedAtMs || millis(turn.completedAt || turn.startedAt) });
+        result.push({ role: 'assistant', label: 'Codex', text: item.text, time: item.completedAtMs || millis(turn.completedAt || turn.startedAt), prompt });
       }
     }
   }
-  return result;
+  // Keep the voice boundary outside the rows so sync can reuse them as the window moves.
+  const rows = result.slice(-n);
+  const clipped = rows[0]?.prompt;
+  const messages = rows.map(({ prompt, ...row }) => row);
+  if (!clipped) return { messages };
+  const hash = createHash('sha256').update(clipped.text.trim()).digest('base64url');
+  return { messages, clippedPrompt: { hash, time: clipped.time } };
 }
 
 function create({ notify = () => {}, approval, permission = () => null, project = PROJECT, name = 'ChatGPT', state, home = process.env.CODEX_HOME || path.join(os.homedir(), '.codex'),
@@ -283,24 +293,24 @@ function create({ notify = () => {}, approval, permission = () => null, project 
     if (thread.parentThreadId !== threadId) throw fail(404, 'Unknown Codex helper');
     const { data } = await call('thread/turns/list', { threadId: agent, limit: n, sortDirection: 'desc', itemsView: 'summary' });
     const working = data[0] ? data[0].status === 'inProgress' : job.state === 'running';
-    return { messages: messages(data.reverse()).slice(-n), busy: working, context: -1,
+    return { messages: messagePage(data.reverse(), n).messages, busy: working, context: -1,
       model: [thread.model || job.model, thread.reasoningEffort || job.effort].filter(Boolean).join(' / ') };
   }
   async function history(threadId, n, includeQueueError = true) {
     const t = await info(threadId);
     const { data } = await call('thread/turns/list', { threadId, limit: n, sortDirection: 'desc', itemsView: 'summary' });
     const last = data[0], done = finished.get(threadId);
-    const items = messages(data.reverse()).slice(-n);
+    const page = messagePage(data.reverse(), n);
     // Codex turn timestamps have second precision. Use the local completion time for a fast reply to a watch send.
     const tail = last?.items.at(-1);
     if (done && done.id === last?.id && tail?.type === 'agentMessage' && !tail.completedAtMs && tail.text) {
-      items.at(-1).time = done.time;
+      page.messages.at(-1).time = done.time;
     }
     const [m, usage] = await Promise.all([stats.info(t), stats.figures()]);
     const turnError = last?.error?.message || (done && done.id === last?.id ? done.error : '');
     const queueError = includeQueueError && queueErrors.get(threadId);
     const desktop = !loaded.has(threadId) && (waiting.has(threadId) || t.status?.type === 'active' || last?.status === 'inProgress');
-    return { messages: items, ...activity.question(threadId), permission: permission(threadId), queued: queued.get(threadId)?.length || 0,
+    return { ...page, ...activity.question(threadId), permission: permission(threadId), queued: queued.get(threadId)?.length || 0,
       desktop, canQueue: (desktop || (turns.has(threadId) && interactive.has(threadId))) && !permission(threadId) && !activity.question(threadId).ask, busy: busy(t) || last?.status === 'inProgress', context: m.context, model: m.line, effort: m.effort, usage,
       queueFailed: !!queueError, queueFailedAt: queueError?.time || 0, error: [turnError, queueError?.text].filter(Boolean).join(' ') };
   }
@@ -411,7 +421,8 @@ function create({ notify = () => {}, approval, permission = () => null, project 
     expires = 0;
     return details(threadId);
   }
-  async function stop(threadId, queueOnly = false) {
+  async function stop(threadId, queueOnly = false, from = '') {
+    if (from && (queueOnly || waiting.has(threadId))) throw fail(409, 'Only the watch can clear queued messages');
     if (waiting.has(threadId)) {
       clearTimeout(waiting.get(threadId).timer);
       waiting.delete(threadId);
@@ -421,7 +432,8 @@ function create({ notify = () => {}, approval, permission = () => null, project 
     if (queueOnly) throw fail(409, 'Queue already sent or cleared');
     const turnId = turns.get(threadId);
     if (!turnId) throw fail(409, 'No bridge Codex turn to stop');
-    queued.delete(threadId);
+    // Relay interrupts leave delivery to turn/completed: drain on success, report on interruption.
+    if (!from) queued.delete(threadId);
     await call('turn/interrupt', { threadId, turnId });
     return { ok: true };
   }

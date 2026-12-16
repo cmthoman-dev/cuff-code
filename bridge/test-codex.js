@@ -75,6 +75,12 @@ function fake() {
           transient = false;
           return write({ id, error: { message: 'Temporary read failure' } });
         }
+        if (process.env.TEST_WINDOW) {
+          const count = Number(require('node:fs').readFileSync(require('node:path').join(process.env.FAKE_DIR, 'count'), 'utf8'));
+          const content = [{ type: 'text', text: process.env.TEST_WINDOW }];
+          const items = [{ type: 'userMessage', content }, ...Array.from({ length: count }, (_, i) => ({ type: 'agentMessage', text: 'Reply ' + i }))];
+          return send({ data: [{ startedAt: 1, status: 'completed', items }] });
+        }
         return send({ data: history.get(threadId) || [] });
       case 'thread/compact/start':
         send({});
