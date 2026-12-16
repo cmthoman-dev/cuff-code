@@ -63,7 +63,7 @@ Each added profile gets a separate Codex home under `codex-accounts/<name>` in b
 
 Select **New chat > OpenAI > Codex** or open a recent chat from Home or Folders. The bridge looks up the latest 40 threads per profile and Home shows up to 40 recent sessions across accounts. Archiving in Cuff Code leaves Codex history intact. The paired phone handles requests and reply notifications.
 
-The badge shows **G** for GPT or **C** for Claude, the model version or family, and effort bars. Tap the model badge in an idle chat, choose a model and reasoning effort offered by that account and tap **Apply**. This schedules the change for the next message sent through the bridge. Until Codex reports the selection, the model screen also shows the previous settings. Once Codex confirms the change, later desktop changes take precedence. If the effort is unavailable, the screen labels a model default when one is known.
+The badge shows the provider, two letters of the model name and effort bars. **G·SO** means GPT Sol and **C·SO** means Claude Sonnet. Tap the model badge in an idle chat, choose a model and reasoning effort offered by that account and tap **Apply**. This schedules the change for the next message sent through the bridge. Until Codex reports the selection, the model screen also shows the previous settings. Once Codex confirms the change, later desktop changes take precedence. If the effort is unavailable, the screen labels a model default when one is known.
 
 <img src="guide/screens/codex-model.png" width="240" alt="Codex model and permission settings">
 

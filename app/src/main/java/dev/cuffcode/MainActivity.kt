@@ -1684,15 +1684,8 @@ fun BoxScope.ModelBadge(line: String, onClick: (() -> Unit)?, five: Int = Rings.
     val off = MaterialTheme.colors.onSurface.copy(alpha = 0.25f)
     EdgeCap(top = true, depth = EDGE_DEPTH, color = EDGE_BAND) {
         Column(horizontalAlignment = Alignment.CenterHorizontally) {
-            val (provider, label) = remember(line) { badgeName(line) }
+            val label = remember(line) { badgeName(line) }
             Row(verticalAlignment = Alignment.CenterVertically) {
-                if (provider.isNotEmpty()) {
-                    Box(Modifier.size(10.dp).background(on, androidx.compose.foundation.shape.CircleShape),
-                        contentAlignment = Alignment.Center) {
-                        Text(provider, color = EDGE_BAND, fontWeight = FontWeight.Bold, fontSize = 7.sp, maxLines = 1)
-                    }
-                    Spacer(Modifier.width(3.dp))
-                }
                 Text(label, maxLines = 1, fontSize = 9.sp, color = on, fontWeight = FontWeight.Bold, style = MaterialTheme.typography.caption2)
                 if (level > 0) {
                     Spacer(Modifier.width(6.dp))
@@ -3560,21 +3553,14 @@ fun ModelScreen(api: Api, screen: Screen.Model, go: (Screen) -> Unit) {
 }
 
 
-internal fun badgeName(line: String): Pair<String, String> {
-    val name = line.substringBefore(" \u00b7 ").substringBefore(" / ")
-    val family = Regex("(?i)opus|sonnet|haiku|fable").find(name)
-    val gpt = Regex("(?i)gpt[- ]?([0-9]+(?:[.][0-9]+)?[a-z]?)").find(name)
-    if (gpt != null) {
-        val variant = listOf("mini", "nano", "codex", "pro").firstOrNull { name.contains(it, ignoreCase = true) }
-        return "G" to (gpt.groupValues[1] + when (variant) {
-            "codex" -> " C"
-            "mini" -> " m"
-            "nano" -> " n"
-            else -> variant?.let { " $it" }.orEmpty()
-        })
-    }
-    return family?.let { "C" to it.value.lowercase().replaceFirstChar(Char::uppercase) }
-        ?: ("" to name.take(8).ifEmpty { "?" })
+internal fun badgeName(line: String): String {
+    val name = line.substringBefore(" \u00b7 ").substringBefore(" / ").trim()
+    val words = name.lowercase().split(Regex("[^a-z0-9]+"))
+    val claude = words.firstOrNull { it in setOf("opus", "sonnet", "haiku", "fable") }
+    if (claude != null) return "C\u00b7" + claude.take(2).uppercase()
+    val gpt = words.firstOrNull { it in setOf("astra", "sol", "luna", "mini", "nano", "codex", "pro") }
+    if (gpt != null) return "G\u00b7" + gpt.take(2).uppercase()
+    return name.replaceFirst(Regex("(?i)^gpt[- ]?"), "G\u00b7").take(7).ifEmpty { "?" }
 }
 
 @Composable

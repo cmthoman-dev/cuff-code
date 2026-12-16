@@ -754,9 +754,12 @@ class GuideScreens {
     }
 
     @Test fun codexBar() {
-        check(badgeName("Claude Fable 5") == ("C" to "Fable"))
-        check(badgeName("gpt-5.5-mini") == ("G" to "5.5 m"))
-        check(badgeName("GPT-6.3 Astra") == ("G" to "6.3"))
+        check(badgeName("Claude Fable 5") == "C\u00b7FA")
+        check(badgeName("gpt-5.5-mini") == "G\u00b7MI")
+        check(badgeName("GPT-6.3 Astra") == "G\u00b7AS")
+        check(badgeName("GPT-6.2 Sol") == "G\u00b7SO")
+        check(badgeName("Sonnet 5.5") == "C\u00b7SO")
+        check(badgeName("Opus 5.5") == "C\u00b7OP")
         shot("codex-bar", Screen.Home, Screen.Chat(Paths.CODEX, "s-codex", "Review changes"), ready = "Next step", scroll = -20)
     }
 
