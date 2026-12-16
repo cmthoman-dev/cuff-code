@@ -145,7 +145,7 @@ fun ChatTasksPage(
             when {
                 info == null && error != null -> item { Note(error) }
                 info == null -> item { Note("Looking…") }
-                info.tasks.isEmpty() -> item { Note(if (Paths.isCodex(project)) "No plan yet. Steps appear when Codex shares a plan." else "No tasks yet. Claude's task list shows here when it makes one.") }
+                info.tasks.isEmpty() -> item { Note(if (Paths.isCodex(project)) "You’ll see the steps here when Codex shares a plan." else "You’ll see tasks here when Claude creates them.") }
                 else -> items(info.tasks.size) { TaskRow(info.tasks[it]) }
             }
         }

@@ -1,14 +1,28 @@
 # Set up Codex
 
-You can use Cuff Code with Codex alone, with Claude alone, or with both. A watch chat runs on your computer through the Codex CLI. The optional MCP server lets another client, such as ChatGPT, read and relay messages. You can leave MCP off and still use Codex from the watch.
+Your Codex sessions run on your computer through the Codex CLI. You can use Codex by itself
+or alongside Claude Code. You only need the optional [MCP server](MCP.md) if you want another
+client, such as ChatGPT, to read sessions or relay messages.
 
 ## First install
 
-1. Install the [Codex CLI](https://developers.openai.com/codex/cli/) on the computer that runs the bridge. Run `codex --version`, then `codex login` if you haven't signed in. On Windows the bridge needs the native `codex.exe`. If it isn't on PATH, set `CUFF_CODEX_BIN` to its full path.
-2. Follow the [setup guide](SETUP.md#quick-start). On Windows choose **Codex only** or **Claude and Codex**. You can also pass `-Provider Codex` or `-Provider Both` to `install.ps1`. On macOS or Linux pass `--provider codex` or `--provider both` to `install.sh`.
-3. Pair your phone and watch. Open **New chat** on the watch and choose **OpenAI**. If your account is missing, check the Codex sign-in on the bridge setup page.
+1. Install the [Codex CLI](https://developers.openai.com/codex/cli/) on the computer that
+   runs the bridge. Run `codex --version` to check the installation. If you’re signed out,
+   run `codex login`. On Windows, the bridge needs the native `codex.exe`. If it’s missing
+   from `PATH`, set `CUFF_CODEX_BIN` to its full path.
+2. Follow the [setup guide](SETUP.md#quick-start). On Windows, choose **Codex only** or
+   **Claude and Codex**. If you’re installing from the command line, use the flags below.
+3. [Pair your watch](SETUP.md#pair-the-watch-no-adb), then tap **New chat → OpenAI**.
+   If your account is missing, check the Codex sign-in on the bridge setup page.
 
-**Who can see your chats?** Enabling Codex shares local Codex history with paired watches and all approved MCP readers. The installer leaves MCP and watch command approvals off unless you enable them separately. Selecting Claude alone hides Codex chats without deleting them.
+| Installer | Codex only | Claude and Codex |
+| --- | --- | --- |
+| Windows (`install.ps1`) | `-Provider Codex` | `-Provider Both` |
+| macOS or Linux (`install.sh`) | `--provider codex` | `--provider both` |
+
+**Who can see your chats?** Enabling Codex shares your local Codex history with paired
+watches and all approved MCP readers. MCP and command approvals from the watch are separate
+options, both off by default. Choosing Claude alone hides Codex chats without deleting them.
 
 ## Start the bridge automatically
 

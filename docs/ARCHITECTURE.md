@@ -1,7 +1,7 @@
 # How Cuff Code fits together
 
-What talks to what, and the speech models that run on your computer. Setup is in
-[SETUP.md](SETUP.md); the bridge's settings and routes are in [BRIDGE.md](BRIDGE.md).
+Follow a message from your watch to your computer and see how dictation and read-aloud work.
+See [Setup](SETUP.md) for installation and [the bridge reference](BRIDGE.md) for settings and routes.
 
 ## Contents
 
@@ -82,56 +82,54 @@ flowchart LR
   BRIDGE --> FLASH
 ```
 
-Only the computer talks to the internet (through Claude Code). The phone reaches the bridge over
-your home network, or whatever route back to it you set up, in https held to the bridge's own key,
-always; plain http is only for the computer's own tools, on the computer itself
+Claude Code connects to Anthropic from your computer. Your phone connects to the bridge over
+your home network or a tunnel. It checks the bridge’s HTTPS key on every connection. Only local
+tools running on the same computer can use plain HTTP
 ([BRIDGE.md](BRIDGE.md#https-on-the-home-network)). The speech
 servers listen only on the computer itself (`127.0.0.1`).
 
 ## A message, step by step
 
-1. **You type or dictate** on the watch. The watch sends the request to the phone over Bluetooth
-   (Wear OS's Data Layer, path `/cuff-code/http`).
-2. **The phone makes the HTTPS request** to the bridge, with the bridge's token, accepting only the
-   key named by the pin from pairing, and hands the answer back to the watch. Its other jobs: carrying dictation audio (a Data Layer channel), holding
-   the bridge's `/api/sync` and `/api/push` requests for the watch, and reply and permission
-   notifications. It reads no notification of the Claude app.
-3. **The bridge hands it to Claude:**
-   - A **watch chat** (a Claude Code chat started or continued from the watch) runs as a background
-     session of Claude Code's own service, with Remote Control on. The bridge types your message
-     into it (`claude attach`), so it arrives as yours; a message sent while Claude works is queued
-     and read between steps. The same session shows in the Claude mobile app, the desktop app and
-     claude.ai/code, and you can carry on there. See
-     [BRIDGE.md](BRIDGE.md#chats-as-background-sessions-remote-control).
-   - A **quick chat**, a chat on a further account, or one that opted out runs as a headless
-     `claude` process of the bridge's.
-   - A **session the Claude app runs**, or a **Claude Project**, gets the message through claude.ai
-     with the CLI's login (see [SETUP.md step 5](SETUP.md#5-optional-the-watch-relay-thread)).
-     The message goes once, as a single note to the coordinator session. The session records it with
-     the bridge's header line, so the bridge strips that header when it reads the chat back, and the
-     watch shows what you typed once. Requests to the Watch relay thread are not part of that chat.
-   Each one opens its reply with a short line acknowledging the message, and moves long work to
-   background helpers within the limits set on the watch.
-4. **The bridge keeps the chat on the watch current** (`/api/sync`): the watch says what its
-   screen shows, the bridge reads the chat from the session files on disk as often as that is worth,
-   and only what changed is sent on, through the phone or over the watch's own Wi-Fi (see
-   [BRIDGE.md](BRIDGE.md#what-it-serves)). The watch does not ask again by the clock. With reply
-   notifications on, the phone also waits for the turn to end (`/api/wait`, `/api/push`).
-5. **The chat's second page** (swipe left) shows the chat's tasks (`/api/tasks`), kept current the
-   same way while it is open. The bridge reads them from the same session
-   file: the task list from the task tool calls in it, and the background jobs (commands and helper
-   agents) from the calls that ran in the background and the notes that report them finished
-   ([BRIDGE.md](BRIDGE.md#tasks-and-background-jobs)).
-6. **The chat's last page** (one more swipe) lists the other chats that lately replied, finished a
-   turn or need you, to switch to one. It reads the `recent` list in `/api/home`, which the watch
-   already keeps current, so it asks for nothing of its own. Which chats you have seen is kept on
-   the watch (when you last had each open).
+1. **You type or dictate a message.** By default, your watch sends it to your phone over
+   Bluetooth using the Wear OS Data Layer (`/cuff-code/http`).
+2. **Your phone forwards the request.** It checks the bridge’s HTTPS key against the pin
+   saved during pairing, sends the request with the token and returns the response to your
+   watch. The phone also streams dictation audio over a Data Layer channel, maintains the
+   `/api/sync` and `/api/push` connections and delivers reply and permission notifications.
+   It doesn’t read notifications from Claude.
+3. **The bridge routes the message.** [Codex chats](OPENAI.md) use the Codex CLI on your
+   computer. For Claude, the route depends on the session.
+   - **Watch chats** usually run as [background sessions with Remote Control](BRIDGE.md#chats-as-background-sessions-remote-control).
+     The bridge sends your message through `claude attach`. If Claude is busy, the message
+     waits in a queue until the next step. You can continue the session in the Claude mobile
+     or desktop app or at claude.ai/code.
+   - **Quick chats**, chats under additional accounts and sessions with Remote Control
+     disabled run in a headless `claude` process.
+   - **Claude desktop sessions and Claude Projects** receive a single note through claude.ai
+     using the CLI login. The bridge removes the relay header when displaying the message
+     so your text appears once. [Watch relay requests](SETUP.md#5-optional-the-watch-relay-thread)
+     stay separate from the chat.
+
+   Claude acknowledges the message and can assign longer tasks to helpers within the limits
+   you set.
+
+4. **The chat updates as work progresses.** The watch tells the bridge which screen is open.
+   The bridge reads the relevant session files and [sends changes](BRIDGE.md#what-it-serves)
+   over `/api/sync`, through your phone or directly over Wi-Fi. The watch doesn’t poll on a
+   timer. If reply notifications are on, the phone waits for the turn to finish through
+   `/api/wait` and `/api/push`.
+5. **Swipe left for [tasks and background jobs](BRIDGE.md#tasks-and-background-jobs).**
+   While this page is open, the bridge updates it through `/api/tasks`. It builds the task list
+   from tool calls and tracks commands and helper agents through background calls and
+   completion notices in the same transcript.
+6. **Swipe left again to switch chats.** Updates shows recent replies, completed turns and
+   chats that need your attention. It reuses the `recent` list from `/api/home`, so opening it
+   doesn’t require another request. The watch records when you last opened each chat.
 
 ## Pairing
 
-The watch app is where the bridge's address, token and pin live; the phone app is handed them by the
-watch with its requests. Pairing is the only way to put them on the watch (nothing is typed there),
-and it needs no adb:
+Pairing saves the bridge address, token and key fingerprint together on your watch. Your watch
+includes them in requests to your phone. You can pair by scanning a code without using adb.
 
 1. The bridge's setup page (`GET /setup/pairing`, reachable only from the bridge computer itself,
    from a browser the page was opened in with the key in `~/.cuffcode/setup-key`)

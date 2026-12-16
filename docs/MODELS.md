@@ -1,12 +1,11 @@
 # The speech models
 
-Dictation, Voice match and the computer voice each use a machine-learning model. **None of them is
-in this repository.** You download each one onto your own computer when you set up the feature
-([SETUP.md](SETUP.md) steps 6 and 7), straight from the publisher, and you use it under the
-publisher's own terms, not under the project's. Cuff Code does not pass the models on, and it
-does not change their terms. What each model does is in
-[ARCHITECTURE.md](ARCHITECTURE.md#the-models); the packages and programs around them are listed in
-[THIRD_PARTY_LICENSES.md](../THIRD_PARTY_LICENSES.md).
+Dictation, Voice match and computer voices each use a separate model. Cuff Code doesn’t
+include these models. During [setup](SETUP.md) (steps 6 and 7), you download the ones
+you want directly from their publishers. Each publisher’s licence applies to its model.
+
+See [Architecture](ARCHITECTURE.md#the-models) for how each model works. The supporting
+software is listed in [THIRD_PARTY_LICENSES.md](../THIRD_PARTY_LICENSES.md).
 
 This page puts the terms in plain words. It is not legal advice and it does not replace the
 licences: where it matters to you, read the linked text.

@@ -1,15 +1,18 @@
 # The MCP server: your chats for Claude, ChatGPT and Codex
 
 `bridge/mcp-server.js` is a remote MCP server ([streamable HTTP](https://modelcontextprotocol.io/specification/2025-06-18/basic/transports#streamable-http),
-MCP 2025-06-18) that lets an approved client read what the bridge reads: the Claude Code
-sessions and Claude Projects on this computer, on every claude.ai account the bridge is signed in to. See [ChatGPT and Codex](OPENAI.md) for connecting OpenAI clients and enabling local Codex threads.
+MCP 2025-06-18). Approved clients can read Claude Code sessions and Claude Projects across
+**every claude.ai account connected to the bridge**. See [ChatGPT and Codex](OPENAI.md)
+to connect OpenAI clients or enable local Codex threads.
 
-It is **off** unless you start it, and **read-only** unless you give one client the [write tools](#write-tools)
-yourself: then that client can also send your sessions and projects messages, answer their question cards and stop
-their turns, each marked with the approved relay name, never as typed by you. It answers no permission prompt and
-changes no setting. It is a program of its own beside the bridge, which it reaches as the watch does (https held to
-the bridge's key, with the bridge's token). The bridge is never put on the internet: the MCP server makes only the
-requests listed below of it, and its token never leaves this computer.
+The server is **off by default**. Once you start it, each approved client has **read-only**
+access unless you explicitly grant it [write tools](#write-tools). A client with write access
+can send messages, answer question cards and stop turns. Cuff Code labels those actions
+with the approved relay name. Clients can’t approve permission prompts or change settings.
+
+The MCP server runs separately and only makes the requests listed below. It connects to
+the bridge over HTTPS using the pinned bridge key and local token. The token stays on your
+computer, and the bridge stays private.
 
 ## Tools
 

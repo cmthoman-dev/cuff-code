@@ -24,14 +24,13 @@ Your computer runs the session. The Android phone app connects your watch to the
 
 ## What it does
 
-Beyond reading and replying, you can:
-
-- start a chat, or a new Claude Code session in a folder
-- stop a turn, switch a session's model and effort, compact, rename or archive it
-- dictate on the watch, or to a speech server on your computer (it runs on the CPU), and have replies read aloud
-- conversation mode: replies are read aloud and the microphone opens by itself for your answer, so you can talk back and forth hands-free
-- check weekly usage and the context window
-- switch between Claude and ChatGPT accounts
+- Start a chat in a folder or return to an existing session.
+- Change the model or effort, stop a turn, or compact, rename or archive a chat.
+- Dictate on your watch or use your computer for speech recognition. You can also listen to replies.
+- Turn on conversation mode for hands-free replies. When a reply finishes playing, the microphone opens for your answer.
+- Check your weekly usage and see how much context a chat has left.
+- Switch between Claude and ChatGPT accounts.
+- Choose from six colour themes in Settings.
 
 Chats from the claude.ai chat app are not included, because Anthropic has no public API for reading
 them. Every screen is covered in the [user guide](docs/GUIDE.md).
@@ -51,7 +50,7 @@ them. Every screen is covered in the [user guide](docs/GUIDE.md).
 
 ## Install
 
-[docs/SETUP.md](docs/SETUP.md) has the full steps. In outline:
+For detailed instructions, see the [setup guide](docs/SETUP.md).
 
 1. Download the watch and phone APKs from the
    [Releases](https://github.com/cmthoman-dev/cuff-code/releases) page, and check them against
@@ -67,32 +66,45 @@ them. Every screen is covered in the [user guide](docs/GUIDE.md).
    powershell -NoProfile -ExecutionPolicy Bypass -File "$env:LOCALAPPDATA\cuff-code\versions\X.Y.Z\install.ps1"
    ```
 
-   To pair a phone, answer that your home network may reach the bridge; otherwise it listens on
-   this computer only. The network gets https only, with the bridge's own certificate, whose key the
-   pairing code pins. Choose your chat providers, startup options and speech tools during setup.
-   `node bridge/start.js --doctor` checks the result, and `.\uninstall.ps1` removes it.
-3. Open the phone APK on the phone. Install the watch app over wireless debugging, because Wear OS
-   cannot open an APK ([steps](docs/SETUP.md#4-install-and-pair)).
-4. Run `node "$env:LOCALAPPDATA\cuff-code\start.js" --setup` (from a clone: `node bridge/start.js --setup`), press
-   Show pairing code, and scan the code with the phone app.
+   When prompted, allow connections from your home network so your phone can reach the
+   bridge. Otherwise, only your computer can connect. The apps use HTTPS and verify the
+   key in the pairing code. Choose your providers, startup options and speech tools during setup.
+   Run `node bridge/start.js --doctor` from the installed version’s folder to check the
+   installation, or `.\uninstall.ps1` to remove it.
+3. Open the phone APK on your phone. Wear OS can’t open APKs directly, so
+   [install the watch app over wireless debugging](docs/SETUP.md#4-install-and-pair).
+4. Run `node "$env:LOCALAPPDATA\cuff-code\start.js" --setup` from PowerShell.
+   If you cloned the repository, run `node bridge/start.js --setup` instead.
+   Click **Show pairing code** and scan it with Cuff Code on your phone.
 
-Updating: `node "$env:LOCALAPPDATA\cuff-code\start.js" --update` downloads the newest release's bridge, checks its
-signatures (Ed25519 and the post-quantum ML-DSA-65, both over the release's checksums, made by the release workflow;
-the hybrid check is enforced on Node.js 24.6.0 or later, and an older Node.js gets Ed25519 alone and a warning) and
-the checksum, installs it, restarts the bridge and checks it answers, going back by itself if it does not;
-`--check-update` only looks and `--rollback` goes back. A clone (the developer setup) is updated with `git pull`
-instead, and `node bridge/bridge.js --update --switch-to-releases` moves one over to releases. You install the
-release's new APKs; the plugin follows releases by itself. The apps, the bridge and the plugin share one version
-([how](docs/BRIDGE.md#versions-and-updating)).
+**Updating from a release**
+
+Run `node "$env:LOCALAPPDATA\cuff-code\start.js" --update`. The updater checks the
+release signatures and checksum, installs the bridge and restarts it. If the bridge doesn’t
+respond, the updater restores the previous version. Use `--check-update` to check without
+installing or `--rollback` to restore the previous version yourself.
+
+Node.js 24.6.0 and later require both Ed25519 and ML-DSA-65 signatures on the release
+checksums. Older versions verify Ed25519 alone and display a warning.
+
+Install the matching watch and phone APKs. The plugin updates automatically.
+See [Versions and updating](docs/BRIDGE.md#versions-and-updating) for details.
+
+**Updating a Git checkout**
+
+Run `git pull`. To switch to release updates, run
+`node bridge/bridge.js --update --switch-to-releases`.
 
 ### Release signing keys
 
-Every release's `SHA256SUMS` is signed with these two keys (public halves in
-[`bridge/release-key.pub`](bridge/release-key.pub); the fingerprint is the SHA-256 of the key's public SPKI form, the
-id its first 16 digits). The same table is in [SECURITY.md](SECURITY.md) and in each release's notes: check that they
-agree before you trust a first download ([how](docs/SETUP.md#verifying-a-download)).
+The release workflow signs `SHA256SUMS` with both keys below. Before your first install,
+[verify the download](docs/SETUP.md#verifying-a-download) and compare these fingerprints
+with [SECURITY.md](SECURITY.md) and the release notes. All three should match.
 
-| Key | Id | SHA-256 fingerprint |
+Each fingerprint is the SHA-256 hash of the [public key](bridge/release-key.pub) in SPKI
+format. The first 16 hexadecimal digits form the key ID.
+
+| Key | ID | SHA-256 fingerprint |
 | --- | --- | --- |
 | Ed25519 | `f8e84a18fb026548` | `f8e84a18fb026548e7cc6bf976f61695e75c6efba7df6c88f6d58edd18f1e57b` |
 | ML-DSA-65 | `98e73aa225bbfb2f` | `98e73aa225bbfb2f601f132153dfde4ba2a9a7b534f3b0272cc534397c990b79` |
