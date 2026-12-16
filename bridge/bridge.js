@@ -5072,7 +5072,7 @@ async function route(req) {
     checkIds(body.project, body.session);
     if (!body.session) throw httpError(400, 'Bad session');
     const from = relayFrom(body);
-    if (isCodex(body.project)) return openCodex(body.project).stop(body.session);
+    if (isCodex(body.project)) return openCodex(body.project).stop(body.session, body.queueOnly === true);
     return await stopTurn(body.project, body.session, from);
   }
   if (key === 'GET /api/archived') return { sessions: archivedList() };
@@ -5293,6 +5293,8 @@ async function route(req) {
     const body = await readBody(req);
     checkIds(body.project, body.session);
     if (!body.session) throw httpError(400, 'Bad session');
+    if (isCodex(body.project) && body.watchMode !== undefined)
+      return openCodex(body.project).watchMode(body.session, body.watchMode);
     if (isCodex(body.project)) return openCodex(body.project).setModel(body.session, body.model, body.effort);
     modelLines.delete(body.session);
     // Opt a chat out of (or back into) background sessions with Remote Control. Out: its session is
@@ -5376,7 +5378,7 @@ const SETUP_KEYS = [
   ['CUFF_RELAY_RENEW', '', "Set to 1 to request a new Watch relay thread when the current one reaches its token limit."],
   ['CUFF_RELAY_RENEW_AT', '500000', 'Token limit for renewing a Watch relay thread.'],
   ['CUFF_CODEX', '0', '1 enables Codex chats. Paired devices and all approved MCP readers can read them. Restart after changing.'],
-  ['CUFF_CODEX_APPROVALS', '0', '1 lets watch-started turns request one-time command approvals. Review the command before allowing it. Restart after changing.'],
+  ['CUFF_CODEX_APPROVALS', '0', '1 enables one-time command approvals and the per-chat workspace edit switch on the watch. Review the command before allowing it. Restart after changing.'],
   ['CUFF_CODEX_BIN', 'codex', 'Path to the Codex executable.'],
   ['CUFF_CODEX_CWD', '', 'Folder for new Codex chats (default: your home folder).'],
   ['CUFF_CLAUDE_CONFIG_DIR', '', "Folder for Claude Code logins, settings and chats. Leave blank to use CLAUDE_CONFIG_DIR or the .claude folder in your profile."],

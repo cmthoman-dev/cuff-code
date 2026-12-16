@@ -269,3 +269,52 @@ test('Codex-only home omits existing Claude history and never invokes Claude', a
   assert.equal((await b.ask('POST', '/api/send', { project, text: 'wait' })).status, 200);
   assert.deepEqual(b.calls(), []);
 });
+
+const inputs = b => fs.readFileSync(b.at('fake', 'inputs.jsonl'), 'utf8').trim().split('\n').map(line => JSON.parse(line));
+
+test('desktop writer releases the thread and queued watch messages arrive once in order', async t => {
+  const b = make();
+  t.after(() => b.stop());
+  await b.start({ ...fixture(b), TEST_WRITER: '1' });
+  const send = args => b.ask('POST', '/api/send', { project, session, ...args });
+  const chat = async () => (await b.ask('GET', '/api/messages?' + new URLSearchParams({ project, session }))).json;
+  assert.equal((await send({ text: 'first' })).status, 200);
+  assert.equal((await chat()).queued, 1);
+  assert.equal((await chat()).busy, true);
+  assert.equal((await send({ text: 'relay', from: 'duet' })).status, 409);
+  assert.equal((await send({ text: 'second', queue: true })).status, 200);
+  await b.until('desktop writer released', async () => (await chat()).messages[0]?.text === 'second');
+  assert.deepEqual(inputs(b).map(i => i.text.split('\n').at(-1)), ['first', 'second']);
+});
+
+test('stopping a desktop queue cancels delivery without interrupting desktop', async t => {
+  const b = make();
+  t.after(() => b.stop());
+  await b.start({ ...fixture(b), TEST_ACTIVE: '1' });
+  const chat = async () => (await b.ask('GET', '/api/messages?' + new URLSearchParams({ project, session }))).json;
+  assert.equal((await chat()).canQueue, true);
+  assert.equal((await chat()).desktop, true);
+  assert.equal((await b.ask('POST', '/api/model', { project, session, watchMode: 'workspace-write' })).status, 400);
+  assert.equal((await b.ask('POST', '/api/send', { project, session, text: 'later', queue: true })).status, 200);
+  assert.equal((await chat()).queued, 1);
+  assert.equal((await b.ask('POST', '/api/stop', { project, session, queueOnly: true })).status, 200);
+  assert.equal((await chat()).queued, 0);
+  assert.equal((await b.ask('POST', '/api/stop', { project, session, queueOnly: true })).status, 409);
+  assert.equal((await chat()).busy, true);
+});
+
+test('workspace mode requires opt-in, applies only to watch turns and can be cleared', async t => {
+  const b = make();
+  t.after(() => b.stop());
+  await b.start({ ...fixture(b), CUFF_CODEX_APPROVALS: '1' });
+  const mode = watchMode => b.ask('POST', '/api/model', { project, session, watchMode });
+  const send = from => b.ask('POST', '/api/send', { project, session, text: 'test', from });
+  assert.equal((await mode('full')).status, 400);
+  assert.equal((await mode('workspace-write')).json.watchMode, 'workspace-write');
+  assert.equal((await send()).status, 200);
+  assert.equal((await send('duet')).status, 200);
+  assert.equal((await mode('read-only')).json.watchMode, 'read-only');
+  assert.equal((await send()).status, 200);
+  assert.deepEqual(inputs(b).map(i => i.policy.type), ['workspaceWrite', 'readOnly', 'readOnly']);
+  assert.ok(inputs(b).every(i => !i.policy.networkAccess));
+});

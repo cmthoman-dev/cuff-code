@@ -77,9 +77,10 @@ Each added profile gets a separate Codex home under `codex-accounts/<name>` in b
 
 Select **New chat > OpenAI > Codex** or open a recent chat from Home or Folders. The bridge looks up the latest 40 threads per profile and Home shows up to 40 recent sessions across accounts. Archiving in Cuff Code leaves Codex history intact. The paired phone handles requests and reply notifications.
 
-Tap the model badge in an idle chat, choose a model and reasoning effort offered by that account and tap **Apply**. This schedules the change for the next message sent through the bridge. Until Codex reports the selection, the model screen also shows the previous settings. Once Codex confirms the change, later desktop changes take precedence. If the effort is unavailable, the screen labels a model default when one is known.
+The badge shows **G** for GPT or **C** for Claude, the model version or family, and effort bars. Tap the model badge in an idle chat, choose a model and reasoning effort offered by that account and tap **Apply**. This schedules the change for the next message sent through the bridge. Until Codex reports the selection, the model screen also shows the previous settings. Once Codex confirms the change, later desktop changes take precedence. If the effort is unavailable, the screen labels a model default when one is known.
 
-<img src="guide/screens/codex-model.png" width="240" alt="Choosing a Codex model and reasoning effort">
+<img src="guide/screens/codex-bar.png" width="240" alt="GPT model version and effort bars above the chat">
+<img src="guide/screens/codex-model.png" width="240" alt="Codex model and permission settings">
 
 Context uses the latest available token count divided by the model context window. Use **Compact** to ask Codex to summarize a long conversation. Account usage and reset times come from Codex. Some plans report only a weekly window. A missing five-hour reading does not mean zero usage.
 
@@ -93,16 +94,20 @@ The jobs list combines commands and helper activity from the last eight turns wi
 
 ### Messages and notifications
 
+If desktop Codex is busy or holds the chat open, the bridge queues watch messages for up to 30 minutes. Delivery starts when the desktop releases the chat. If you see **Waiting for desktop** after the turn finishes, close the chat there. **Clear queue** cancels the waiting messages and leaves the desktop turn running.
+
 While a watch-started turn runs, **Queue** saves up to ten follow-ups for that conversation. Each starts after the previous turn completes. Stop clears waiting messages. Interrupting a turn, a failed turn or disconnecting also cancels pending sends. Answer any outstanding question or permission prompt before queuing more. Relay clients cannot add to this queue.
 
 Replies, pending questions and background completions can appear in **Updates** and through the phone's **Push new replies** link. Enable **Reply notifications** on the watch and allow notifications. The phone's backup check can pick up missed replies. A chat already open on the watch suppresses duplicate reply alerts.
 
 ### Interactive requests
 
-A watch-started chat can present supported Codex questions as buttons or take a typed or dictated answer. Secret questions are excluded. For one-time command approvals, enable `CUFF_CODEX_APPROVALS` in the bridge settings by setting it to `1` and restart. This lets Codex request permission to run a command outside its read-only sandbox. **Review the entire command and folder before allowing it.** No answer within five minutes declines the request. Network policy changes, session-wide grants, file-change approvals and additional permission requests are unsupported. MCP relays do not receive interactive approvals.
+A watch-started chat can present supported Codex questions as buttons or take a typed or dictated answer. Secret questions are excluded. Set `CUFF_CODEX_APPROVALS` to `1` and restart the bridge to enable watch prompts and the permission picker. When a command needs approval, **Allow** runs it once and **Deny** blocks it. With prompts off, the bridge blocks commands that require approval. **Review the entire command and folder before allowing it.** No answer within five minutes declines the request. Network policy changes, session-wide grants, file-change approvals and additional permission requests are unsupported. MCP relays do not receive interactive approvals.
+
+In the model menu, tap **Read only** and confirm **Allow edits?** to let future watch turns edit files in the working folder for this chat. Check the folder in chat details first. Tap **Workspace edits** to return to read-only. The choice lasts for this chat until you switch back or restart the bridge. It leaves the running turn and relay messages unchanged. Commands outside the sandbox can still require approval.
 
 ### From Claude
 
 Connect the same [MCP server](MCP.md#adding-it-to-claude) with write approval. Use `list_accounts` and `get_usage` with the account ID. Try `list_sessions(account="OpenAI")` for all Codex profiles or use a profile ID such as `openai.codex` or `openai.codex.work`. Use the returned project and session with `send_session_message` and `get_session`. MCP cannot start chats or change models. Each relay carries its own header and cannot grant watch approval.
 
-Bridge turns start in the read-only filesystem sandbox. Review local tool connections before enabling remote sends. Claude Projects and their coordinator cards remain specific to Claude. If another process has the thread open for writing, close it there before retrying. The bridge releases its writer when turns and tracked background terminals finish.
+Bridge turns default to the read-only filesystem sandbox. Review local tool connections before enabling remote sends. Claude Projects and their coordinator cards remain specific to Claude. The bridge releases its writer when turns and tracked background terminals finish.

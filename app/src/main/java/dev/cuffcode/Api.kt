@@ -80,6 +80,7 @@ data class ModelInfo(
     /** One of the bridge's background sessions: the watch can compact it. */
     val rc: Boolean = false,
     val effortsByModel: Map<String, List<String>> = emptyMap(),
+    val watchMode: String = "",
     val defaultEfforts: Map<String, String> = emptyMap(),
 ) {
     fun levels(id: String) = effortsByModel[id] ?: efforts
@@ -108,6 +109,7 @@ data class Thread(
     val usage: Usage? = null,
     val queued: Int = 0,
     val canQueue: Boolean = false,
+    val desktop: Boolean = false,
 )
 
 /**
@@ -461,6 +463,7 @@ object Parse {
             o.optBoolean("rc"),
             o.optJSONArray("models")?.objects().orEmpty().filter { it.has("efforts") }
                 .associate { it.getString("id") to it.optJSONArray("efforts").strings() },
+            o.optString("watchMode"),
             o.optJSONArray("models")?.objects().orEmpty().filter { it.has("defaultEffort") }
                 .associate { it.getString("id") to it.optString("defaultEffort") },
         )
@@ -725,8 +728,8 @@ class Api(private val settings: Settings, private val context: Context) {
     suspend fun home(): Home = Parse.home(get(Paths.HOME))
 
     /** Stops the turn a chat the bridge runs is in. */
-    suspend fun stop(project: String, session: String) {
-        request("/api/stop", JSONObject().put("project", project).put("session", session))
+    suspend fun stop(project: String, session: String, queueOnly: Boolean = false) {
+        request("/api/stop", JSONObject().put("project", project).put("session", session).apply { if (queueOnly) put("queueOnly", true) })
     }
 
     /** Puts a chat away from the watch's lists, or brings it back. */
@@ -773,7 +776,7 @@ class Api(private val settings: Settings, private val context: Context) {
         val messages = List(a.length()) { a.getJSONObject(it) }.map {
             Message(it.getString("role") == "user", it.getString("text"), it.optString("label"), it.optLong("time"), Parse.cards(it.optJSONArray("cards")))
         }
-        Thread(messages, o.getBoolean("busy"), o.optString("error"), o.optString("cloud"), o.optInt("context", -1), o.optString("ask"), o.optString("model"), Parse.pending(o.optJSONObject("pending")), Parse.permission(o.optJSONObject("permission")), o.optJSONObject("usage")?.let(::usageOf), o.optInt("queued"), o.optBoolean("canQueue"))
+        Thread(messages, o.getBoolean("busy"), o.optString("error"), o.optString("cloud"), o.optInt("context", -1), o.optString("ask"), o.optString("model"), Parse.pending(o.optJSONObject("pending")), Parse.permission(o.optJSONObject("permission")), o.optJSONObject("usage")?.let(::usageOf), o.optInt("queued"), o.optBoolean("canQueue"), o.optBoolean("desktop"))
     }
 
     /** A chat's task list and the background jobs it started (the chat's second page). */
@@ -890,6 +893,9 @@ class Api(private val settings: Settings, private val context: Context) {
 
     suspend fun setModel(project: String, session: String, model: String, effort: String): ModelInfo =
         Parse.model(request("/api/model", JSONObject().put("project", project).put("session", session).put("model", model).put("effort", effort)))
+
+    suspend fun watchMode(project: String, session: String, mode: String): ModelInfo =
+        Parse.model(request("/api/model", JSONObject().put("project", project).put("session", session).put("watchMode", mode)))
 
     /** Sends a prompt; returns the session id (newly created when [session] is null). */
     suspend fun send(project: String, session: String?, text: String, queue: Boolean = false): String {

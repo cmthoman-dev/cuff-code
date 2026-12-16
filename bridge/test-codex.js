@@ -13,6 +13,8 @@ function fake() {
   const window = { usedPercent: work ? 73 : 25, resetsAt: 2100000000, windowDurationMins: 10080 };
   const threads = [{ id: session, name: 'Existing', model: 'gpt-a', reasoningEffort: 'low', updatedAt: Date.now() / 1000, cwd: 'work' }];
   const history = new Map();
+  let locked = Number(process.env.TEST_WRITER || 0);
+  if (process.env.TEST_ACTIVE) threads[0].status = { type: 'active' };
   let sequence = 0;
   const waiting = new Map();
   const write = o => console.log(JSON.stringify(o));
@@ -54,6 +56,7 @@ function fake() {
         threads.unshift({ id: next, preview: 'New', updatedAt: Date.now() / 1000 });
         return send({ thread: threads[0] });
       case 'thread/resume':
+        if (locked-- > 0) return write({ id, error: { message: 'thread already has an active writer' } });
         if (typeof p.config?.['features.default_mode_request_user_input'] !== 'boolean') throw Error('Questions were not configured');
         if (p.sandbox !== 'read-only' || !['never', 'on-request'].includes(p.approvalPolicy)) throw Error('Unexpected permissions');
         return send({ thread: threads.find(t => t.id === threadId) });
@@ -66,6 +69,8 @@ function fake() {
         write({ method: 'turn/started', params: { threadId, turn: { id: 'compact' } } });
         return write({ method: 'turn/completed', params: { threadId, turn: { id: 'compact' } } });
       case 'turn/start': {
+        require('node:fs').appendFileSync(require('node:path').join(process.env.FAKE_DIR, 'inputs.jsonl'),
+          JSON.stringify({ text: p.input[0].text, policy: p.sandboxPolicy }) + '\n');
         require('node:fs').appendFileSync(require('node:path').join(process.env.FAKE_DIR, 'turns.jsonl'), JSON.stringify({ model: p.model, effort: p.effort, work }) + '\n');
         write({ method: 'thread/tokenUsage/updated', params: { threadId, tokenUsage: { last: { totalTokens: 105 }, total: { totalTokens: 10000 }, modelContextWindow: 300 } } });
         const turn = { id: 'turn' + ++sequence, status: 'inProgress', startedAt: Date.now() / 1000,

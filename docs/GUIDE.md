@@ -340,7 +340,7 @@ much of it is used; it turns red past 90%.
 
 <img src="guide/annotated/chat-bar.png" width="340" alt="The five-hour bar under the model badge">
 
-1. **Model badge**, as above.
+1. **Model badge** shows the provider (**C** for Claude or **G** for GPT), model and effort bars.
 2. **Five-hour bar**: here 40% of the window is used.
 
 <img src="guide/annotated/model-lower.png" width="340" alt="Effort and Apply">

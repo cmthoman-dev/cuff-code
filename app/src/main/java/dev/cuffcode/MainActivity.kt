@@ -41,6 +41,7 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
@@ -1683,10 +1684,19 @@ fun BoxScope.ModelBadge(line: String, onClick: (() -> Unit)?, five: Int = Rings.
     val off = MaterialTheme.colors.onSurface.copy(alpha = 0.25f)
     EdgeCap(top = true, depth = EDGE_DEPTH, color = EDGE_BAND) {
         Column(horizontalAlignment = Alignment.CenterHorizontally) {
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
-                Text(line.take(1).ifEmpty { "?" }, color = on, fontWeight = FontWeight.Bold, style = MaterialTheme.typography.caption2)
+            val (provider, label) = remember(line) { badgeName(line) }
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                if (provider.isNotEmpty()) {
+                    Box(Modifier.size(10.dp).background(on, androidx.compose.foundation.shape.CircleShape),
+                        contentAlignment = Alignment.Center) {
+                        Text(provider, color = EDGE_BAND, fontWeight = FontWeight.Bold, fontSize = 7.sp, maxLines = 1)
+                    }
+                    Spacer(Modifier.width(3.dp))
+                }
+                Text(label, maxLines = 1, fontSize = 9.sp, color = on, fontWeight = FontWeight.Bold, style = MaterialTheme.typography.caption2)
                 if (level > 0) {
-                    Canvas(Modifier.size(width = 18.dp, height = 10.dp)) {
+                    Spacer(Modifier.width(6.dp))
+                    Canvas(Modifier.size(width = 14.dp, height = 8.dp)) {
                         val bars = maxOf(5, level)
                         val w = size.width / (2 * bars - 1)
                         for (i in 0 until bars) {
@@ -2558,6 +2568,7 @@ fun FolderScreen(api: Api, folder: Screen.Folder, go: (Screen) -> Unit) {
 fun ChatScreen(api: Api, chat: Screen.Chat, go: (Screen) -> Unit) {
     val codex = Paths.isCodex(chat.project)
     val assistant = if (codex) "Codex" else "Claude"
+    var desktop by remember { mutableStateOf(false) }
     var canQueue by remember { mutableStateOf(false) }
     var queued by remember { mutableIntStateOf(0) }
     val context = androidx.compose.ui.platform.LocalContext.current
@@ -2761,6 +2772,7 @@ fun ChatScreen(api: Api, chat: Screen.Chat, go: (Screen) -> Unit) {
                 error = thread.error.ifEmpty { null }
                 busy = thread.busy
                 ask = thread.ask
+                desktop = thread.desktop
                 canQueue = thread.canQueue
                 queued = thread.queued
                 asked = thread.pending
@@ -3227,19 +3239,21 @@ fun ChatScreen(api: Api, chat: Screen.Chat, go: (Screen) -> Unit) {
                             }
                             // The bridge stops a chat it runs; one the Claude app runs is stopped there, through a Watch relay thread.
                             busy -> Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.fillMaxWidth()) {
-                                Note(if (stopping) "Stopping…" else if (cloud) "Thread is working…" else "$assistant is working…")
-                                if (queued > 0) Note("$queued queued. Stop clears the queue.")
+                                Note(if (stopping) "Stopping…" else if (desktop) "Waiting for desktop" else if (cloud) "Thread is working…" else "$assistant is working…")
+                                if (queued > 0) Note(if (desktop) "$queued queued" else "$queued queued. Stop clears the queue.")
                                 val id = session
-                                if (id != null && !stopping) {
+                                if (id != null && !stopping && (!desktop || queued > 0)) {
                                     CompactChip(
                                         onClick = {
+                                            val clearOnly = desktop
                                             stopping = true
                                             voiceTurn = false; unprompted = false; watching = false
                                             follow = false
                                             speaker.stop()
                                             scope.launch {
                                                 try {
-                                                    api.stop(chat.project, id)
+                                                    api.stop(chat.project, id, queueOnly = clearOnly)
+                                                    if (clearOnly) stopping = false
                                                 } catch (e: CancellationException) {
                                                     throw e
                                                 } catch (e: Exception) {
@@ -3248,7 +3262,7 @@ fun ChatScreen(api: Api, chat: Screen.Chat, go: (Screen) -> Unit) {
                                                 }
                                             }
                                         },
-                                        label = { Text("Stop") },
+                                        label = { Text(if (desktop) "Clear queue" else "Stop") },
                                         colors = ChipDefaults.secondaryChipColors(),
                                     )
                                 }
@@ -3472,6 +3486,9 @@ fun ModelScreen(api: Api, screen: Screen.Model, go: (Screen) -> Unit) {
         }
         item { Note(listOf(now.name, now.effort.ifEmpty { "default effort" }).filter { it.isNotEmpty() }.joinToString(" · ").ifEmpty { "Not known yet" }) }
         if (now.asked.isNotEmpty()) item { Note("Asked for ${now.asked}. Waiting for the Claude app…") }
+        if (codex && now.watchMode.isNotEmpty()) item {
+            WatchPermissions(api, screen, now, !applying) { info = it }
+        }
         item { Header("Model") }
         items(now.models, key = { "m:" + it.first }) { (id, name) ->
             RowChip(name, if (id == now.model) "Current" else null, primary = id == model, enabled = !fixed && !applying) {
@@ -3542,3 +3559,47 @@ fun ModelScreen(api: Api, screen: Screen.Model, go: (Screen) -> Unit) {
     }
 }
 
+
+internal fun badgeName(line: String): Pair<String, String> {
+    val name = line.substringBefore(" \u00b7 ").substringBefore(" / ")
+    val family = Regex("(?i)opus|sonnet|haiku|fable").find(name)
+    val gpt = Regex("(?i)gpt[- ]?([0-9]+(?:[.][0-9]+)?[a-z]?)").find(name)
+    if (gpt != null) {
+        val variant = listOf("mini", "nano", "codex", "pro").firstOrNull { name.contains(it, ignoreCase = true) }
+        return "G" to (gpt.groupValues[1] + when (variant) {
+            "codex" -> " C"
+            "mini" -> " m"
+            "nano" -> " n"
+            else -> variant?.let { " $it" }.orEmpty()
+        })
+    }
+    return family?.let { "C" to it.value.lowercase().replaceFirstChar(Char::uppercase) }
+        ?: ("" to name.take(8).ifEmpty { "?" })
+}
+
+@Composable
+private fun WatchPermissions(api: Api, chat: Screen.Model, now: ModelInfo, enabled: Boolean, update: (ModelInfo) -> Unit) {
+    val scope = rememberCoroutineScope()
+    var confirm by remember { mutableStateOf(false) }
+    var saving by remember { mutableStateOf(false) }
+    var error by remember { mutableStateOf("") }
+    val edit = now.watchMode == "workspace-write"
+    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+        Header("Permissions")
+        RowChip(if (saving) "Saving..." else if (edit) "Workspace edits" else if (confirm) "Allow edits?" else "Read only",
+            if (edit) "Tap for read only" else if (confirm) "Future watch turns" else "Tap to allow edits",
+            enabled = enabled && !saving) {
+            if (!edit && !confirm) confirm = true
+            else scope.launch {
+                saving = true
+                error = ""
+                try {
+                    update(api.watchMode(chat.project, chat.session, if (edit) "read-only" else "workspace-write"))
+                } catch (e: CancellationException) { throw e }
+                catch (e: Exception) { error = e.message ?: "Could not save" }
+                finally { saving = false; confirm = false }
+            }
+        }
+        if (error.isNotEmpty()) Note(error)
+    }
+}

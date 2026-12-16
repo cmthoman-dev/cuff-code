@@ -753,9 +753,16 @@ class GuideScreens {
         }
     }
 
+    @Test fun codexBar() {
+        check(badgeName("Claude Fable 5") == ("C" to "Fable"))
+        check(badgeName("gpt-5.5-mini") == ("G" to "5.5 m"))
+        check(badgeName("GPT-6.3 Astra") == ("G" to "6.3"))
+        shot("codex-bar", Screen.Home, Screen.Chat(Paths.CODEX, "s-codex", "Review changes"), ready = "Next step", scroll = -20)
+    }
+
     @Test fun codexModel() {
         shot("codex-model", Screen.Home, Screen.Model(Paths.CODEX, "s-codex", "Review changes"),
-            ready = "GPT-6.3 Astra", settle = 10, scroll = 1)
+            ready = "Read only", settle = 10, scroll = 3)
     }
 
     @Test fun codexAccount() {
@@ -1401,7 +1408,7 @@ class GuideScreens {
             ) else obj(
                 "messages" to arr(
                     obj("role" to "user", "label" to "", "time" to ago(40), "text" to "Add an offline mode to the trail map.", "cards" to arr()),
-                    obj("role" to "assistant", "label" to "", "time" to ago(35), "text" to
+                    obj("role" to "assistant", "label" to if ("s-codex" in query) "Codex" else "", "time" to ago(35), "text" to
                         "Offline mode is in. The map now keeps the tiles for your saved trails.\n\n- **Download:** tap the cloud icon on a trail.\n- **Storage:** about 40 MB per trail.\n\nTests pass on the phone and tablet layouts.",
                         "cards" to arr(
                             obj("kind" to "tasks", "text" to "", "ask" to "", "actions" to arr(), "items" to arr(
@@ -1413,10 +1420,10 @@ class GuideScreens {
                                 "actions" to arr("Yes, go ahead", "Not now"), "items" to arr()),
                         )),
                 ),
-                "busy" to false, "error" to "", "cloud" to "", "context" to 46, "ask" to "", "model" to "Opus 5.5 · high",
+                "busy" to false, "error" to "", "cloud" to "", "context" to 46, "ask" to "", "model" to if ("s-codex" in query) "GPT-6.3 Astra \u00b7 high" else "Opus 5.5 · high",
             )
             "/api/model" -> if ("s-codex" in query) obj(
-                "model" to "gpt-a", "name" to "GPT-6.3 Astra", "effort" to "high", "how" to "codex",
+                "model" to "gpt-a", "name" to "GPT-6.3 Astra", "effort" to "high", "how" to "codex", "watchMode" to "read-only",
                 "models" to arr(obj("id" to "gpt-a", "name" to "GPT-6.3 Astra", "efforts" to arr("high", "max")),
                     obj("id" to "gpt-b", "name" to "GPT-6.2 Sol", "efforts" to arr("low", "medium"))),
                 "efforts" to arr("high", "max"),
