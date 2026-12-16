@@ -19,6 +19,8 @@ function connect(bin, home, event, closed, incoming) {
   const env = { ...process.env };
   for (const key of Object.keys(env)) if (key.startsWith('CUFF_')) delete env[key];
   env.CODEX_HOME = home;
+  // A bridge-initiated thread must never bootstrap another bridge.
+  env.CUFF_FROM_BRIDGE = '1';
   if (home !== (process.env.CODEX_HOME || path.join(os.homedir(), '.codex'))) {
     delete env.OPENAI_API_KEY;
     delete env.CODEX_API_KEY;

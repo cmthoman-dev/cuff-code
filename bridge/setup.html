@@ -57,14 +57,16 @@
 
   <section>
     <h2>Accounts</h2>
-    <p class="muted">Each claude.ai account the bridge is signed in to, one folder each. Projects, chats and usage use their own account's login, so there is nothing to switch.</p>
+    <div id="claudeAccounts">
+    <p class="muted">Each Claude account keeps its own chats, projects and usage. You can move between them without signing out.</p>
     <div id="accounts"></div>
     <div class="row" style="margin-top:12px">
       <input type="text" id="newName" placeholder="Name, e.g. work" style="max-width:180px">
       <input type="text" id="newEmail" placeholder="The account's email" style="max-width:260px">
       <button class="primary" id="add">Add account</button>
     </div>
-    <p class="muted">Add account opens a window that signs in with <code>claude auth login</code>; finish in the browser, then press Refresh. The sign-in opens in a private window of your browser, so it asks which account to use.</p>
+    <p class="muted">Choose Add account, sign in to Claude in the browser, then press Refresh.</p>
+    </div>
     <h3>ChatGPT through Codex</h3>
     <p class="muted" id="codexHelp"></p>
     <div id="codexProfiles"></div>
@@ -133,9 +135,15 @@ function render() {
   const s = state;
   const lan = !['127.0.0.1', 'localhost', '::1'].includes(s.host);
   const everywhere = ['0.0.0.0', '::', '0', ''].includes(s.host); // every network interface
+  $('claudeAccounts').hidden = s.claudeEnabled === false;
+  const signedIn = s.codex?.some(a => a.signedIn);
   $('checks').innerHTML = [
+    ...(!s.codex && s.claudeEnabled === false ? [[false, 'Enable Claude or Codex in Settings, then restart the bridge.']] : []),
+    ...(s.codex ? [[signedIn, signedIn ? 'Codex signed in' : 'Check Codex and sign in below']] : []),
+    ...(s.claudeEnabled === false ? [] : [
     [s.accounts.length > 0, s.accounts.length ? 'Claude Code CLI signed in' : 'Claude Code CLI is not signed in: add an account below, or run claude auth login'],
     [s.desktop, s.desktop ? 'Claude desktop app found' : 'Claude desktop app data not found (projects and its sessions won\'t show)'],
+    ]),
     [lan, lan ? 'Reachable on your network (' + (s.host || '0.0.0.0') + ')' + (everywhere ? '' : ' and, for this page, the permission hook and the tray icon, on this computer (127.0.0.1)') :'Only reachable from this computer: set CUFF_HOST to this computer\'s address on your network (or 0.0.0.0) for the phone and watch'],
     s.tls
       ? [true, 'The phone and watch get https only, with this bridge\'s own certificate; the pairing code holds the pin of its key (' + s.tls.pin.slice(0, 12) + '…), which they check whatever way they reach the bridge']
@@ -153,7 +161,7 @@ function render() {
     + appLine('Watch app', (s.apps || {}).watch) + appLine('Phone app', (s.apps || {}).phone);
 
   $('codexHelp').textContent = s.codex
-    ? 'Each added account uses a separate Codex profile. Finish sign-in in the browser and press Refresh. The computer login stays unchanged.'
+    ? 'Each ChatGPT account gets its own Codex profile. Sign in through the browser, then press Refresh. Your default login stays the same.'
     : 'To share Codex chats with paired devices and all approved MCP readers, set CUFF_CODEX to 1 in Settings and restart.';
   $('codexAdd').hidden = !s.codex;
   $('codexProfiles').innerHTML = (s.codex || []).map(a =>

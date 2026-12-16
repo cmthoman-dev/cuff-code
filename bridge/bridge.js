@@ -83,7 +83,11 @@ try {
   const saved = JSON.parse(fs.readFileSync(path.join(STATE_DIR, 'config.json'), 'utf8').replace(/^﻿/, ''));
   for (const [k, v] of Object.entries(saved)) if (/^CUFF_[A-Z_]+$/.test(k) && k !== 'CUFF_INSTALL_DIR' && process.env[k] === undefined) process.env[k] = String(v);
 } catch {}
-claudePaths.applyConfigDir();
+const claudeEnabled = process.env.CUFF_CLAUDE !== '0';
+if (claudeEnabled) claudePaths.applyConfigDir();
+// Keep disabled-provider discovery away from real profiles, including a previous installation.
+const claudeHome = claudeEnabled ? process.env.CLAUDE_CONFIG_DIR || path.join(os.homedir(), '.claude')
+  : path.join(STATE_DIR, 'disabled-claude');
 const { profiles, isCodex } = require('./codex-profiles.js');
 const codex = process.env.CUFF_CODEX === '1' ? profiles(STATE_DIR, {
   notify: codexNotify,
@@ -105,9 +109,9 @@ const CLAUDE_BIN = process.env.CUFF_CLAUDE_BIN || 'claude';
 const PERMISSION_MODE = process.env.CUFF_PERMISSION_MODE || '';
 const MODEL = process.env.CUFF_MODEL || '';
 const TIMEOUT_MS = Number(process.env.CUFF_TIMEOUT_MS || 15 * 60 * 1000);
-const PROJECTS_DIR = path.join(process.env.CLAUDE_CONFIG_DIR || path.join(os.homedir(), '.claude'), 'projects');
+const PROJECTS_DIR = path.join(claudeHome, 'projects');
 // The Claude desktop app's per-session metadata (titles, archive state, who spawned whom).
-const DESKTOP_DIR = process.env.CUFF_DESKTOP_DIR || claudePaths.findDesktopDir() || claudePaths.desktopCandidates()[0];
+const DESKTOP_DIR = !claudeEnabled ? path.join(claudeHome, 'desktop') : process.env.CUFF_DESKTOP_DIR || claudePaths.findDesktopDir() || claudePaths.desktopCandidates()[0];
 const DESKTOP_SESSIONS = path.join(DESKTOP_DIR, 'claude-code-sessions');
 const QUICK_DIR = path.join(STATE_DIR, 'quick-chat');
 const WATCH_HINT =
@@ -1517,12 +1521,13 @@ function desktopRecords() {
 // (separated by ;). Each project, chat, cloud send and usage figure uses the login of the account
 // it belongs to, so there is nothing to switch. Every further folder's projects/ is a junction to
 // the usual one, so a chat's transcript is in the same place whichever login runs it.
-const BASE_CONFIG = path.resolve(process.env.CLAUDE_CONFIG_DIR || path.join(os.homedir(), '.claude'));
+const BASE_CONFIG = path.resolve(claudeHome);
 const ACCOUNTS_DIR = path.join(STATE_DIR, 'accounts');
 const accounts = []; // { dir, base, org, email, name }; the usual login first
 const accountDupes = new Map(); // folder -> the account it is signed in to, which an earlier folder already has
 let cliOrg = ''; // the first account's organization
 function accountDirs() {
+  if (!claudeEnabled) return [];
   const dirs = [BASE_CONFIG];
   try {
     for (const n of fs.readdirSync(ACCOUNTS_DIR).sort()) {
@@ -1622,6 +1627,7 @@ setInterval(() => {
 }, 15_000);
 let accountsBusy = null;
 function accountsRefresh() {
+  if (!claudeEnabled) return Promise.resolve();
   if (accountsBusy) return accountsBusy;
   accountsBusy = (async () => {
     const found = [];
@@ -3369,6 +3375,7 @@ function projectDetail(id) {
 
 // Runs the claude CLI and resolves with its stdout (no shell: arguments go through as-is).
 function runClaude(args, timeoutMs, acct) {
+  if (!claudeEnabled) return Promise.resolve({ out: '', err: 'Claude is disabled', code: -1 });
   return new Promise((resolve) => {
     // windowsHide: without it each run can flash a console window (and this runs often: see rcRefresh).
     const child = spawn(CLAUDE_BIN, args, { cwd: QUICK_DIR, stdio: ['ignore', 'pipe', 'pipe'], env: accountEnv(acct), windowsHide: true });
@@ -3528,6 +3535,7 @@ async function usageFromAccount(acct) {
 const USAGE_EXPIRED = 'its login has run out';
 
 async function usageRefresh(acct = defaultAccount()) {
+  if (!claudeEnabled) return;
   const st = usageState(acct);
   if (st.busy) return;
   st.busy = true;
@@ -4077,6 +4085,7 @@ function runNew(o) {
 }
 
 function runStart({ id, project, cwd, args, env, sig, file }) {
+  if (!claudeEnabled) throw httpError(404, 'Claude is disabled');
   fs.mkdirSync(RUNS_DIR, { recursive: true });
   // A name of its own: the run it replaces may still be writing to the last one.
   const base = path.join(RUNS_DIR, id + '.' + crypto.randomBytes(3).toString('hex'));
@@ -4456,6 +4465,7 @@ const rcDirOf = (id) => (rcSaved[id] && rcSaved[id].dir) || BASE_CONFIG;
 // app) and each login folder's that runs chats of the bridge. Concurrent callers share one look.
 const rcHomesExtra = new Set(); // folders to look in as well: a start in progress
 function rcHomes() {
+  if (!claudeEnabled) return [];
   const homes = new Set([BASE_CONFIG, ...rcHomesExtra]);
   for (const s of Object.values(rcSaved)) homes.add(s.dir || BASE_CONFIG);
   return [...homes].filter((d) => d === BASE_CONFIG || accountDirs().includes(d));
@@ -4679,6 +4689,7 @@ if (RC_ON && Object.keys(rcSaved).length) rcRefresh(); // a restarted bridge fin
 // Runs a `claude` command and resolves with { out, err, code }.
 // [dir]: the login folder whose background service it talks to (empty: ~/.claude).
 function rcCli(args, cwd, timeoutMs, dir) {
+  if (!claudeEnabled) return Promise.resolve({ out: '', err: 'Claude is disabled', code: -1 });
   return new Promise((resolve) => {
     let out = '';
     let err = '';
@@ -4694,6 +4705,7 @@ function rcCli(args, cwd, timeoutMs, dir) {
 
 // `claude attach <id>` with its input piped: the session's terminal. [steps] are [delay ms, keys].
 function rcTerminal(short, cwd, steps, tail = 700, dir = '') {
+  if (!claudeEnabled) return Promise.reject(httpError(404, 'Claude is disabled'));
   return new Promise((resolve, reject) => {
     let child;
     let err = '';
@@ -4957,6 +4969,7 @@ function readBody(req, max = 64 * 1024) {
 }
 
 function checkIds(project, session) {
+  if (!claudeEnabled && !isCodex(project)) throw httpError(404, 'Claude is disabled');
   if (!ID_RE.test(project || '') || project.startsWith('.')) throw httpError(400, 'Bad project');
   if (session && !UUID_RE.test(session)) throw httpError(400, 'Bad session');
 }
@@ -5351,6 +5364,7 @@ process.on('exit', () => setupGuard.remove());
 const SETUP_KEYS = [
   ['CUFF_HOST', '127.0.0.1', 'Listen address. 0.0.0.0 lets your home network reach the bridge.'],
   ['CUFF_PORT', '8477', 'Listen port.'],
+  ['CUFF_CLAUDE', '1', '0 disables Claude discovery and accounts. Restart after changing.'],
   ['CUFF_CLAUDE_BIN', 'claude', 'The Claude Code CLI to run.'],
   ['CUFF_MODEL', '', "Model for bridge-run sessions that have no choice of their own (empty: Claude Code's default)."],
   ['CUFF_PERMISSION_MODE', '', 'Permission mode for bridge-run chats, e.g. acceptEdits.'],
@@ -5491,6 +5505,7 @@ async function setupState() {
     plainRefused: plainRefused.at ? { at: plainRefused.at, from: plainRefused.from, what: plainRefused.what, remoteAt: plainRefused.remoteAt } : null,
     cpus: { host: cpuInfo('host'), wsl: cpuInfo('wsl') },
     settings: SETUP_KEYS.map(([key, def, help, extra]) => ({ key, def, help, label: (extra || {}).label || '', cpus: (extra || {}).cpus || '', value: cfg[key] === undefined ? '' : String(cfg[key]), env: key !== 'node' && process.env[key] !== undefined && cfg[key] === undefined })),
+    claudeEnabled,
     codex: codex ? await codex.rows(true) : null,
     accounts: rows,
     pending,
@@ -5552,6 +5567,7 @@ async function setupRoute(req, key) {
     return { ok: true };
   }
   if (key.startsWith('POST /setup/codex/') && codex) return codex.manage(key.split('/').pop(), body);
+  if (!claudeEnabled && key.startsWith('POST /setup/account/')) throw httpError(404, 'Claude is disabled');
   if (key === 'POST /setup/account/add') {
     const name = String(body.name || '');
     const email = loginEmail(body.email);
