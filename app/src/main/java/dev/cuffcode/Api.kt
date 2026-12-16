@@ -117,8 +117,6 @@ data class Thread(
     val queueFailed: Boolean = false,
     val queueFailedAt: Long = 0,
     val clippedPrompt: ClippedPrompt? = null,
-    val steerTurn: String = "",
-    val autoSteer: Boolean = false,
 )
 
 /**
@@ -793,7 +791,7 @@ class Api(private val settings: Settings, private val context: Context) {
         val messages = List(a.length()) { a.getJSONObject(it) }.map {
             Message(it.getString("role") == "user", it.getString("text"), it.optString("label"), it.optLong("time"), Parse.cards(it.optJSONArray("cards")))
         }
-        Thread(messages, o.getBoolean("busy"), o.optString("error"), o.optString("cloud"), o.optInt("context", -1), o.optString("ask"), o.optString("model"), Parse.pending(o.optJSONObject("pending")), Parse.permission(o.optJSONObject("permission")), o.optJSONObject("usage")?.let(::usageOf), o.optInt("queued"), o.optBoolean("canQueue"), o.optBoolean("desktop"), o.optBoolean("queueFailed"), o.optLong("queueFailedAt"), Parse.clippedPrompt(o), o.optString("steerTurn"), o.optBoolean("autoSteer"))
+        Thread(messages, o.getBoolean("busy"), o.optString("error"), o.optString("cloud"), o.optInt("context", -1), o.optString("ask"), o.optString("model"), Parse.pending(o.optJSONObject("pending")), Parse.permission(o.optJSONObject("permission")), o.optJSONObject("usage")?.let(::usageOf), o.optInt("queued"), o.optBoolean("canQueue"), o.optBoolean("desktop"), o.optBoolean("queueFailed"), o.optLong("queueFailedAt"), Parse.clippedPrompt(o))
     }
 
     /** A chat's task list and the background jobs it started (the chat's second page). */
@@ -915,13 +913,12 @@ class Api(private val settings: Settings, private val context: Context) {
         Parse.model(request("/api/model", JSONObject().put("project", project).put("session", session).put("watchMode", mode)))
 
     data class Sent(val session: String, val at: Long)
-    suspend fun send(project: String, session: String?, text: String, queue: Boolean = false, steerTurn: String? = null): Sent {
+    suspend fun send(project: String, session: String?, text: String, queue: Boolean = false): Sent {
         val body = JSONObject().put("project", project).put("text", text)
         if (queue && Paths.isCodex(project)) body.put("queue", true)
         if (session != null) body.put("session", session)
         else if (!Paths.isCodex(project) && newAccount.isNotEmpty()) body.put("account", newAccount)
-        if (steerTurn != null) body.put("turn", steerTurn)
-        val reply = request(if (steerTurn == null) "/api/send" else "/api/steer", body)
+        val reply = request("/api/send", body)
         val result = readReply { Sent(reply.getString("session"), reply.optLong("at")) }
         sentAt = result.at
         return result

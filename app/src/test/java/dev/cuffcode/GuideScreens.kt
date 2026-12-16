@@ -753,8 +753,9 @@ class GuideScreens {
         }
     }
 
-    @Test fun codexSteer() {
-        shot("codex-steer", Screen.Home, Screen.Chat(Paths.CODEX, "s-steer", "Review changes"), ready = "Steer")
+    @Test fun codexReply() {
+        shot("codex-reply", Screen.Home, Screen.Chat(Paths.CODEX, "s-steer", "Review changes"), ready = "Codex is working…")
+        check(shows("Reply") && !shows("Queue") && !shows("Steer"))
     }
 
     @Test fun codexBar() {
@@ -1346,7 +1347,7 @@ class GuideScreens {
             "/api/picture" -> obj("data" to picture)
             "/api/messages" -> if ("s-steer" in query) obj(
                 "messages" to arr(obj("role" to "user", "time" to ago(10), "text" to "Check the tests.")),
-                "busy" to true, "canQueue" to true, "steerTurn" to "active", "model" to "GPT-6.3 Astra", "context" to 46
+                "busy" to true, "canQueue" to true, "model" to "GPT-6.3 Astra", "context" to 46
             ) else if ("agent=ag2" in query) obj(
                 "messages" to arr(
                     obj("role" to "user", "label" to "", "time" to 0, "text" to "Review the new download button: tap targets, the progress ring and the error states."),

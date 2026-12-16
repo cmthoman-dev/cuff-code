@@ -112,8 +112,7 @@ edit files. The watch’s read-only setting applies only to turns the bridge sta
 
 With a compatible Codex CLI, you can leave the chat open on your computer or phone.
 Send a message as usual. If Codex is idle, it should pick up the message within a few seconds.
-If it’s working, tap **Queue** to send a follow-up that starts after the current turn.
-This won’t redirect a running turn. For that, use **Steer** in Codex Remote.
+If the desktop app is working, tap **Reply** to send a follow-up that starts after the current turn.
 
 **Waiting for desktop** means your message hasn’t started yet. **Clear queue** removes
 pending watch messages tracked by this bridge without stopping the current turn or deleting
@@ -124,13 +123,9 @@ and queue before sending again.
 If the setting is off or Codex lacks native queue support, the bridge waits up to 30 minutes
 for the desktop to release the chat. Close the chat there if it’s still waiting after the turn ends.
 
-With **Steer with watch replies** enabled (`CUFF_CODEX_AUTO_STEER=1`), speak or type as usual to steer the current watch turn. RC3 still labels the button **Queue**. Both voice and typed replies go straight to the running turn. Type `/queue` before a message to save it for the next turn. For new watch chats, the bridge also asks Codex to keep replies short and run independent commands in the background when practical. Chats running in another app still use its queue.
+Tap **Reply** and speak or type as usual. With **Steer with watch replies** enabled (`CUFF_CODEX_AUTO_STEER=1`), Codex can use your message during the current watch turn. The bridge also asks Codex to keep replies short in new watch chats and run independent commands in the background when practical. Chats running in another app still use its queue.
 
-Tap **Steer** while Codex is working on a watch request to change direction mid-turn. If the turn ends while you type, send a new reply. When another app owns the turn, only **Queue** is available.
-
-On older watches, tap **Queue** and type `/steer focus on the tests`. The bridge sends everything after `/steer` to the watch turn active when the message arrives. If there’s no active watch turn, the command fails without queuing anything.
-
-While a watch-started turn runs, **Queue** saves up to ten follow-ups for that conversation. Each starts after the previous turn completes. Stop clears waiting messages. Interrupting a turn, a failed turn or disconnecting also cancels pending sends. Answer any outstanding question or permission prompt before queuing more. Relay clients cannot add to this queue.
+To save a message for the next turn, type `/queue` before it. With automatic steering off, **Reply** saves up to ten follow-ups for that conversation. Each starts after the previous turn completes. Stop clears waiting messages. Interrupting a turn, a failed turn or disconnecting also cancels pending sends. Answer any outstanding question or permission prompt before queuing more. Relay clients cannot add to this queue.
 
 Replies, pending questions and background completions can appear in **Updates** and through the phone's **Push new replies** link. Enable **Reply notifications** on the watch and allow notifications. The phone's backup check can pick up missed replies. A chat already open on the watch suppresses duplicate reply alerts.
 

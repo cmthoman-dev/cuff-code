@@ -36,7 +36,6 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.pager.PagerState
 import androidx.compose.foundation.pager.rememberPagerState
-import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -2563,9 +2562,6 @@ fun ChatScreen(api: Api, chat: Screen.Chat, go: (Screen) -> Unit) {
     val codex = Paths.isCodex(chat.project)
     val assistant = if (codex) "Codex" else "Claude"
     var desktop by remember { mutableStateOf(false) }
-    var autoSteer by remember { mutableStateOf(false) }
-    var steerTurn by remember { mutableStateOf("") }
-    var steering by rememberSaveable { mutableStateOf("") }
     var canQueue by remember { mutableStateOf(false) }
     var queued by remember { mutableIntStateOf(0) }
     val context = androidx.compose.ui.platform.LocalContext.current
@@ -2800,8 +2796,6 @@ fun ChatScreen(api: Api, chat: Screen.Chat, go: (Screen) -> Unit) {
                 busy = thread.busy
                 ask = thread.ask
                 desktop = thread.desktop
-                autoSteer = thread.autoSteer
-                steerTurn = thread.steerTurn
                 canQueue = thread.canQueue
                 queued = thread.queued
                 asked = thread.pending
@@ -2887,7 +2881,7 @@ fun ChatScreen(api: Api, chat: Screen.Chat, go: (Screen) -> Unit) {
         // is hardly redrawn, and the effect below that does the same waits for a redraw).
         if (!Showing.awaitingVoice) Waiting.start(context, chat.title)
     }
-    val submitText: (String, String?) -> Unit = { text, targetTurn ->
+    val say: (String) -> Unit = { text ->
         val earlier = prompts
         val priorPending = pending
         if (Voice.on) beginVoiceTurn(text) else prompts = CodexPrompts()
@@ -2901,7 +2895,7 @@ fun ChatScreen(api: Api, chat: Screen.Chat, go: (Screen) -> Unit) {
                     // Queued in the thread: another message can go in while it works.
                     sending = false
                 } else {
-                    val result = api.send(chat.project, session, text, queue = targetTurn == null && codex && busy && canQueue, steerTurn = targetTurn)
+                    val result = api.send(chat.project, session, text, queue = codex && busy && canQueue)
                     sentAt = result.at
                     session = result.session
                     // The bridge has it: from here Claude is working, not the message sending.
@@ -2927,12 +2921,6 @@ fun ChatScreen(api: Api, chat: Screen.Chat, go: (Screen) -> Unit) {
                 }
             }
         }
-    }
-    val say: (String) -> Unit = { submitText(it, null) }
-    val steer = rememberTextInput("Steer Codex") { text ->
-        if (steering.isNotEmpty() && steering == steerTurn && !sending) submitText(text, steering)
-        else error = "That turn has ended. Open Reply to send a new message."
-        steering = ""
     }
     val reply = rememberTextInput("Message $assistant", say)
 
@@ -3298,18 +3286,6 @@ fun ChatScreen(api: Api, chat: Screen.Chat, go: (Screen) -> Unit) {
                                 Note(if (stopping) "Stopping…" else if (desktop && queued > 0) "Waiting for desktop" else if (cloud) "Thread is working…" else "$assistant is working…")
                                 if (queued > 0) Note(if (desktop) "$queued queued" else "$queued queued. Stop clears the queue.")
                                 val id = session
-                                if (id != null && codex && !readOnly && !stopping && !autoSteer && steerTurn.isNotEmpty()) {
-                                    CompactChip(
-                                        enabled = !sending && !loading,
-                                        onClick = {
-                                            voiceTurn = false; unprompted = false; watching = false; follow = false
-                                            speaker.stop()
-                                            steering = steerTurn
-                                            steer()
-                                        },
-                                        label = { Text("Steer") },
-                                    )
-                                }
                                 if (id != null && !stopping && (!desktop || queued > 0)) {
                                     CompactChip(
                                         onClick = {
@@ -3355,7 +3331,7 @@ fun ChatScreen(api: Api, chat: Screen.Chat, go: (Screen) -> Unit) {
                 SideEffect { ringRef.badge.value = if (readOnly) (if (model.isNotEmpty()) model to null else null) else if (open != null) model to open else null }
                 if (!readOnly) {
                     val wait = busy && !cloud && (ask.isNotEmpty() || (codex && permission != null))
-                    val label = if (sending) "Sending…" else if (wait) "Needs you" else if (session == null) "Message" else if (busy && codex && canQueue && !(autoSteer && steerTurn.isNotEmpty())) "Queue" else "Reply"
+                    val label = if (sending) "Sending…" else if (wait) "Needs you" else if (session == null) "Message" else "Reply"
                     val can = !sending && !wait && (!codex || !busy || canQueue) && (cloud || !loading)
                     SideEffect {
                         ringRef.reply.value = EdgeAction(
