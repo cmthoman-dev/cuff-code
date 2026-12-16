@@ -54,6 +54,12 @@ class ParseTest {
         assertEquals(-1, ChatRef().apply { project = Paths.CODEX }.weekly())
     }
 
+    @Test fun reportedEffortDoesNotSetThePicker() {
+        val m = Parse.model(json("""{"model":"claude-opus-5-5","effort":"","reportedEffort":"medium"}"""))
+        assertEquals("medium", m.reportedEffort)
+        assertEquals("", m.effort)
+    }
+
     @Test fun codexModelsOfferOnlyTheirOwnEfforts() {
         val m = Parse.model(json("""{"model":"a","effort":"high","efforts":["high"],"models":[
             {"id":"a","name":"A","efforts":["high"]},

@@ -81,6 +81,7 @@ data class ModelInfo(
     val rc: Boolean = false,
     val effortsByModel: Map<String, List<String>> = emptyMap(),
     val watchMode: String = "",
+    val reportedEffort: String = "",
     val defaultEfforts: Map<String, String> = emptyMap(),
 ) {
     fun levels(id: String) = effortsByModel[id] ?: efforts
@@ -464,6 +465,7 @@ object Parse {
             o.optJSONArray("models")?.objects().orEmpty().filter { it.has("efforts") }
                 .associate { it.getString("id") to it.optJSONArray("efforts").strings() },
             o.optString("watchMode"),
+            o.optString("reportedEffort"),
             o.optJSONArray("models")?.objects().orEmpty().filter { it.has("defaultEffort") }
                 .associate { it.getString("id") to it.optString("defaultEffort") },
         )

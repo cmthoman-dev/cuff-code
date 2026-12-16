@@ -3477,7 +3477,7 @@ fun ModelScreen(api: Api, screen: Screen.Model, go: (Screen) -> Unit) {
             item { if (error == null) CircularProgressIndicator() else Note(error.orEmpty()) }
             return@ListScreen
         }
-        item { Note(listOf(now.name, now.effort.ifEmpty { "default effort" }).filter { it.isNotEmpty() }.joinToString(" · ").ifEmpty { "Not known yet" }) }
+        item { Note(listOf(now.name, now.effort.ifEmpty { now.reportedEffort.ifEmpty { "default effort" } }).filter { it.isNotEmpty() }.joinToString(" · ").ifEmpty { "Not known yet" }) }
         if (now.asked.isNotEmpty()) item { Note("Asked for ${now.asked}. Waiting for the Claude app…") }
         if (codex && now.watchMode.isNotEmpty()) item {
             WatchPermissions(api, screen, now, !applying) { info = it }

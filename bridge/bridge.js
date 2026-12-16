@@ -3779,20 +3779,22 @@ function modelChoices(recs) {
     .map((id) => ({ id, name: modelName(id) }));
 }
 
-// The model a transcript's last reply came from.
-function transcriptModel(file) { return transcriptModelAt(file).model; }
-// The model of the latest reply, and when it was written.
+// Use only the latest main-thread reply. Reported effort is display-only.
 function transcriptModelAt(file) {
   try {
     const size = fs.statSync(file).size;
     const start = Math.max(0, size - CHUNK);
     const lines = readChunk(file, start, size - start).split('\n');
     for (let i = lines.length - 1; i >= 0; i--) {
-      const m = /"type":"assistant"/.test(lines[i]) && /"model":"([^"<]+)"/.exec(lines[i]);
-      if (m && !lines[i].includes('"isSidechain":true')) return { model: m[1], at: Date.parse((/"timestamp":"([^"]+)"/.exec(lines[i]) || [])[1] || '') || 0 };
+      if (!lines[i].includes('"assistant"')) continue;
+      let row;
+      try { row = JSON.parse(lines[i]); } catch { continue; }
+      const model = row.message?.model;
+      if (row.type !== 'assistant' || row.isSidechain || typeof model !== 'string' || !model || model.startsWith('<')) continue;
+      return { model, at: Date.parse(row.timestamp) || 0, effort: EFFORTS.includes(row.effort) ? row.effort : '' };
     }
   } catch {}
-  return { model: '', at: 0 };
+  return { model: '', at: 0, effort: '' };
 }
 const modelSwitched = new Map(); // session id -> when a change from the watch took
 
@@ -3846,7 +3848,8 @@ function modelInfo(project, session) {
   const own = modelPrefs[session] || {};
   const live = !!(rec && rec.cloud) && !bridgeRuns(session);
   const took = bridgeRuns(session) ? chatOptions(session) : null; // the app's chat, run by the bridge
-  const model = live ? rec.model : (took && took.model) || own.model || transcriptModel(transcriptFile(project, session)) || (rec && rec.model) || MODEL;
+  const latest = transcriptModelAt(transcriptFile(project, session));
+  const model = live ? rec.model : (took && took.model) || own.model || latest.model || (rec && rec.model) || MODEL;
   const effort = live ? rec.effort : (took && took.effort) || own.effort || '';
   const asked = modelRequests.get(session);
   let waiting = live && asked && !asked.problem && Date.now() - asked.at < 10 * 60_000 && (asked.model !== rec.model || asked.effort !== rec.effort);
@@ -3883,13 +3886,14 @@ function modelInfo(project, session) {
   // What the app shows can be wrong (it has shown one model while replies came from another): the
   // transcript says which model wrote the latest reply.
   if (live && !problem) {
-    const { model: actual, at } = transcriptModelAt(transcriptFile(project, session));
+    const { model: actual, at } = latest;
     const family = (id) => modelName(id).split(' ')[0].toLowerCase();
     // A reply from before a change doesn't count.
     if (actual && at > (modelSwitched.get(session) || 0) && rec.model && family(actual) !== family(rec.model)) problem = 'The app shows ' + modelName(rec.model) + ', but the latest reply came from ' + modelName(actual) + '.';
   }
   return {
     model, name: modelName(model), effort,
+    reportedEffort: !effort && model === latest.model && latest.at > (modelSwitched.get(session) || 0) ? latest.effort : '',
     // How a change is made: by the bridge on its own runs, through a relay thread, or only in the app.
     how: !live ? 'bridge' : modelHelper(idx, rec) ? 'relay' : 'app',
     // Whether the chat runs as a background session with Remote Control (shows in the Claude apps).
@@ -3981,7 +3985,7 @@ function modelLine(project, session) {
   const hit = modelLines.get(session);
   if (hit && Date.now() - hit.at < 30_000) return hit.line;
   let line = '';
-  try { const i = modelInfo(project, session); line = [i.name, i.effort].filter(Boolean).join(' · '); } catch {}
+  try { const i = modelInfo(project, session); line = [i.name, i.effort || i.reportedEffort].filter(Boolean).join(' · '); } catch {}
   modelLines.set(session, { at: Date.now(), line });
   return line;
 }
