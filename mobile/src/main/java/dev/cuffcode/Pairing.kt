@@ -39,16 +39,16 @@ object Pairing {
         val checked = check(link)
         when (val code = checked.code) {
             200 -> {
-                lines += "The phone reaches the bridge, and it accepts the token."
+                lines += "Connected to the bridge."
                 // Once, here, and not on any screen the watch waits for: the apps and the bridge are one release.
                 VersionNotice.mismatch(appVersion(context), checked.bridgeVersion, checked.channel)?.let { lines += it }
             }
-            401 -> return "The bridge refused the token. The code on its setup page may be old: show it again and scan the new one."
-            WRONG_KEY -> return "Not paired: whatever answered at ${link.url} is not the bridge in the code (its https key is different). Show the code on the bridge's setup page again and scan it. If you reach the bridge another way (a tunnel or proxy), it must pass https through to the bridge rather than answer it itself."
+            401 -> return "The bridge rejected the token. Open the setup page and scan a new code."
+            WRONG_KEY -> return "Pairing stopped. The HTTPS key at ${link.url} doesn’t match the pairing code. Scan a fresh code from your bridge. If you use a tunnel or proxy, make sure it passes HTTPS through to the bridge."
             else -> lines += if (code == 0) {
-                "The phone can't reach ${link.url} right now. Pairing goes ahead anyway; check that the phone is on your home Wi-Fi or its tunnel."
+                "Can’t reach ${link.url}. Pairing will continue. Check your phone’s Wi-Fi or tunnel connection."
             } else {
-                "The bridge at ${link.url} answered with an error ($code). Pairing goes ahead anyway."
+                "The bridge at ${link.url} returned error $code. Pairing will continue."
             }
         }
         lines += tell(context, link)
@@ -103,7 +103,7 @@ object Pairing {
         } catch (e: Exception) {
             return "Could not look for the watch: ${e.message ?: e.javaClass.simpleName}"
         }
-        if (nodes.isEmpty()) return "No watch is connected to this phone. Check that it is paired and its Bluetooth is on, then try again."
+        if (nodes.isEmpty()) return "No watch connected. Check that your watch is paired and Bluetooth is on, then try again."
         // The link itself, which the watch parses as this app did: nothing but a pairing link sets its bridge.
         val request = JSONObject().put("link", link.text).toString().toByteArray()
         var failure = ""
@@ -113,11 +113,11 @@ object Pairing {
                 if (answer.optBoolean("ok")) {
                     // The bridge the phone now relays the watch's requests to.
                     Bridge.learn(context, link.url, link.pin)
-                    return "Paired: ${node.displayName} now uses the bridge at ${link.url}. Open Cuff Code on the watch."
+                    return "Paired ${node.displayName} with ${link.url}. Open Cuff Code on your watch."
                 }
                 failure =answer.optString("error", "The watch did not accept it")
             } catch (e: Exception) {
-                failure = "${node.displayName} did not answer. Is the Cuff Code app installed on the watch (the same build as this app)? (${e.message ?: e.javaClass.simpleName})"
+                failure = "${node.displayName} didn’t respond. Check that your watch and phone have the same build of Cuff Code. (${e.message ?: e.javaClass.simpleName})"
             }
         }
         return failure

@@ -2,19 +2,19 @@
 
 <img src="guide/icon.svg" width="96" alt="The Cuff Code icon: a watch with a speech bubble on its screen">
 
-A tour of the watch app, screen by screen. The numbers on each picture match the list under it.
-Setup is in [SETUP.md](SETUP.md); how each part works behind the scenes is in
-[ARCHITECTURE.md](ARCHITECTURE.md).
+Open **Cuff Code** from the app list on your watch or phone. If you haven’t paired your
+watch yet, start with [Setup](SETUP.md).
 
-**Opening the app:** this icon is Cuff Code, in the watch's list of apps and on the phone.
+Tap a row to open it. Swipe up or down to scroll and right to go back. Some rows have
+extra options when you press and hold them.
 
-The pictures are the app's real screens, drawn on a PC with made-up chats (see
-[Updating the pictures](#updating-the-pictures)).
+- From Home, swipe left to see [updates from other chats](#updates-switching-chats).
+- In a chat, swipe left for [tasks and background jobs](#tasks-and-background-jobs).
+  Swipe left again for updates.
 
-**Getting around:** tap a row to open it, swipe right to go back, and swipe up and down to
-scroll. A long press does something extra where this guide says so. In a chat, swipe left for its
-[tasks and background jobs](#tasks-and-background-jobs), and once more for the
-[updates](#updates-switching-chats) of your other chats. On Home, the updates are one swipe left.
+The numbers in each screenshot match the steps below it. The screenshots use
+[sample conversations](#updating-the-pictures) rendered on a PC. For details on how
+the apps work together, see [Architecture](ARCHITECTURE.md).
 
 ## Contents
 
@@ -57,29 +57,32 @@ scroll. A long press does something extra where this guide says so. In a chat, s
 
 <img src="guide/annotated/home.png" width="340" alt="Home screen">
 
-1. **New chat**: choose a provider and start a conversation ([New chat](#new-chat)).
-2. **Projects**: your Claude Projects, newest first, with how many threads they have and whether
-   any are working. Threads whose project the bridge can't tell sit together in a row called *Other
-   project threads*, which opens as a plain list of threads, with no coordinator chat.
-3. **Weekly usage ring**: how much of your plan's weekly limit is used, clockwise from 12
-   o'clock. It turns amber at 75% and red at 90% (rose and red in the Amber [theme](#theme), where amber is the
-   accent; gold and orange-red in Rose; gold and crimson in Clay), with a dot every 5%. Here it is the account the
-   Claude app is signed in to; inside a chat it is that chat's own account
-   ([Accounts](#accounts)).
+1. Tap **[New chat](#new-chat)** to choose a provider and start a conversation.
+2. **Projects** lists your Claude Projects, newest first. Each row shows the thread count
+   and whether any threads are active. If Cuff Code can’t identify a thread’s project, you’ll
+   find it under *Other project threads*. That list has no coordinator chat.
+3. The **Weekly usage ring** fills clockwise from the top, with a dot every 5%. On Home,
+   it shows usage for the [account](#accounts) signed in to Claude desktop. In a chat,
+   it shows usage for that chat’s account. The ring changes colour at 75% and 90%.
+   Most [themes](#theme) use amber and red. Amber uses rose and red, Rose uses gold and
+   orange-red, and Clay uses gold and crimson.
 
 <img src="guide/annotated/home-lower.png" width="340" alt="Home screen, further down">
 
-1. **Your sessions**: your Claude desktop and terminal sessions by title, with their helpers and
-   when they last changed. *Working…* means Claude is busy in it; *Waiting for permission* that it is
-   blocked on a permission prompt ([in the chat](#answering-a-permission-prompt-in-the-chat)); *Paused* means it belongs to a
-   claude.ai account the Claude app isn't signed in to, so it can't answer until you switch the app
-   to that account. That is only a project's thread, or a chat of an account the bridge isn't signed in to
-   either: any other chat the bridge answers itself, on the chat's own account. Long-press one to archive it.
-2. **Another session**: open any of them to read and reply.
-3. **Quick chats**: questions not tied to a folder. Below them are **Folders** and **Settings**.
+1. **Your sessions** lists desktop and terminal sessions by title, along with their helpers
+   and last activity. Press and hold a session to archive it.
+2. Tap any session to read the conversation or reply.
+3. **Quick chats** are conversations without a project folder. Scroll down for **Folders**
+   and **Settings**.
 
-Swipe left for the [updates](#updates-switching-chats) of all your chats; the two dots at the bottom
-say which page is showing. Swipe right to come back to the list.
+*Working…* means Claude is busy. *Waiting for permission* means you need to
+[review a request](#answering-a-permission-prompt-in-the-chat). If a chat says *Paused*,
+switch Claude desktop to that chat’s account. This applies to project threads and chats
+whose account isn’t signed in on the bridge. For other chats, the bridge uses the chat’s
+own account automatically.
+
+Swipe left for [updates](#updates-switching-chats) from all your chats. The dots at the
+bottom show which page you’re on. Swipe right to return to Home.
 
 <img src="guide/annotated/home-updates.png" width="340" alt="Home's updates">
 
@@ -169,7 +172,7 @@ project's threads are chats like any other, with their own tasks page and update
 
 <img src="guide/annotated/chat-top.png" width="340" alt="Top of a chat">
 
-1. **Model badge**: the model's initial and five bars for the effort level. Tap to change them
+1. **Model badge**: the provider initial, a short model name and effort bars. Tap to change them
    ([Model and effort](#model-and-effort)).
 2. **Title** of the chat. Scrolled to the top, it stops clear of the model badge. Tap it for the
    chat's details ([Details and Rename](#details-and-rename)). A Claude Code chat from the watch
@@ -294,8 +297,8 @@ it: open the chat.
    from this release; with an older one only Allow and Deny show.)
 3. **Deny**: Claude is told no ("Denied from the watch.").
 
-The answer is the same as the notification's: whichever you answer first, in the chat, on the
-notification or at the computer, counts, and the prompt leaves the other two. The chat says *Allowed ·
+You can respond in the chat, from the notification or on your computer. Your first answer
+counts, and the prompt disappears from the other two places. The chat says *Allowed ·
 Claude carries on* (or *Denied*) and goes back to *Claude is working…*. A tap that comes after the prompt
 was answered elsewhere says *Already answered*.
 
@@ -337,7 +340,7 @@ much of it is used; it turns red past 90%.
 
 <img src="guide/annotated/chat-bar.png" width="340" alt="The five-hour bar under the model badge">
 
-1. **Model badge**, as above.
+1. **Model badge** shows the provider (**C** for Claude or **G** for GPT), model and effort bars.
 2. **Five-hour bar**: here 40% of the window is used.
 
 <img src="guide/annotated/model-lower.png" width="340" alt="Effort and Apply">
@@ -381,7 +384,7 @@ Below that, **Background workers**:
 
 Swipe left (the finger moves from right to left) on a chat to open the page beside it. It shows
 what Claude is working through, and stays current by itself while it is open. Swipe right to come back to the chat; one more swipe right goes back a screen, as ever.
-The crown scrolls whichever page is showing. The page is made of sections, **Tasks** first.
+Turn the crown to scroll. **Tasks** appears first.
 
 1. **Tasks**: the chat's task list as Claude last wrote it (for a thread of a Claude Project, its
    progress checklist, the list the Claude phone app shows). The task being worked on is first,
@@ -408,8 +411,8 @@ The crown scrolls whichever page is showing. The page is made of sections, **Tas
 
 <img src="guide/annotated/chat-tasks-empty.png" width="340" alt="No tasks yet">
 
-1. **No tasks yet**: shown when the chat has no task list. Not every chat makes one.
-2. **The dots**, as above.
+1. **Task list** stays empty until Claude creates a task. Some chats never need one.
+2. The dots show which page you’re on.
 
 The bridge reads the list and the jobs from the chat's transcript, so it works for chats started
 on the watch, in the Claude app and in a terminal alike. A helper agent's own chat (opened from
@@ -455,11 +458,12 @@ listed chats and the rest. What needs you keeps its red dot until it is answered
 1. **Updates**, the same page in a project's chat.
 2. **The dots**: a project's chat has two pages.
 
-A chat at work is not listed: it shows when its turn ends (unless it stops to ask you
-something). A chat is "seen" from the moment you open it on the watch; one you have only read at
-the computer still shows as unread (and what changed before the app first got this page counts as seen). Updates come with the home list, so they cost nothing extra,
-and conversation mode goes on as usual while the chat page is in front. How the bridge picks them:
-[BRIDGE.md](BRIDGE.md#what-it-serves).
+A chat appears here when a turn ends or when you need to answer a question. Open it on
+your watch to mark it as read. Reading it on your computer won’t clear the unread indicator.
+When you first open Updates, earlier activity counts as read.
+
+Updates load with Home without an extra request. Conversation mode stays active while
+you’re viewing the chat. For details on which chats appear, see [BRIDGE.md](BRIDGE.md#what-it-serves).
 
 ### Details and Rename
 
@@ -500,87 +504,74 @@ Open it from **Helpers** in a chat's [Model and effort](#model-and-effort) menu.
 
 ## Tile
 
-Add the **Cuff Code** tile from the watch face (long-press it, or swipe to the end of your tiles and
-tap +). It shows the two most recently active chats or projects, each with a line like the lists'
-(*Working…*, *Needs your answer*, or when it last changed), the weekly ring, and a **New chat**
-button. Tap a chat to open it, or the title at the top to open the app on Home, whatever screen you
-left it on. The weekly ring on the tile follows the **Weekly usage ring** setting
-([Display](#display)), and its colours follow the [Theme](#theme).
+Press and hold the watch face, or swipe to the end of your tiles and tap **+**.
+Add **Cuff Code** to see your two most recently active chats or projects and their status.
 
-The title is also the tile's status (kept short so that it fits):
+Tap a chat to open it, tap **New chat** to start one or tap the title to return to Home.
+The tile uses your [weekly ring setting](#display) and [theme](#theme).
 
-- *1 needs you* (or *2 need you*): a chat or project has stopped on a question or a plan
-  for you. This comes before working.
-- *3 working*: how many chats and projects are busy.
-- *Cuff Code*: nothing is working and the list is fresh.
-- *Cuff Code offline*: the bridge couldn't be reached, so the list is the one the watch saved last.
-- *Can't reach bridge*: no list has been saved either.
-- *Set up the bridge*: the watch isn't paired yet ([SETUP.md](SETUP.md)).
+The title shows what needs attention first.
 
-With no list the button reads **Open** instead of New chat and just opens the app. With a list that
-has no chats in it the tile says *Nothing yet* (*Open Cuff Code* before pairing).
+- *1 needs you* or *2 need you* means a question or plan is waiting for your response.
+  This takes priority over the number of active chats.
+- *3 working* means three chats or projects are busy.
+- *Cuff Code* means the list is current and no chats are busy.
+- *Cuff Code offline* means you’re seeing the last saved list.
+- *Can't reach bridge* means there’s no connection and no saved list.
+- *Set up the bridge* means you still need to [pair your watch](SETUP.md).
 
-The tile asks the bridge when it is shown, and the watch refreshes it about every ten minutes and
-after a turn ends.
+If there’s no list, **Open** launches the app. An empty list shows *Nothing yet*.
+Before pairing, you’ll see *Open Cuff Code*.
+
+The tile refreshes when you open it, roughly every ten minutes and after a turn ends.
 
 ## Permission requests
 
-When a session on your computer is about to ask for permission (to run a command or edit a file),
-the watch shows a notification titled "Allow" and the tool and folder, with the command or file
-name under it (a long command is cut at 300 characters, and says so). On a locked or dimmed watch it
-only says *A chat needs you*: the command stays hidden until you open the notification.
+When Claude needs permission to run a command or edit a file, the notification shows the
+tool, folder and command or filename. Commands longer than 300 characters are marked as
+truncated. If your watch is locked or dimmed, you’ll see *A chat needs you* until you open it.
 
-1. **Allow** lets it go ahead; **Deny** refuses it ("Denied from the watch."). A short message on
-   the watch confirms.
-2. The same prompt waits on the computer, and in its chat on the watch, where it can be answered too,
-   with the "don't ask again" choices the prompt offers as well
-   ([Answering a permission prompt in the chat](#answering-a-permission-prompt-in-the-chat)).
-   Whichever you answer first counts, and the notification leaves the watch however it was answered.
-3. Left alone, nothing changes: the computer keeps asking, for up to 8 hours, and the chat says
-   *Waiting for permission*.
+1. Tap **Allow** to approve the request or **Deny** to reject it. You’ll see a confirmation.
+2. You can also answer on your computer or [in the chat](#answering-a-permission-prompt-in-the-chat).
+   Open the chat to see any “don’t ask again” options. Your first answer counts and clears
+   the notification.
+3. If you leave the request unanswered, the chat shows *Waiting for permission* for up to
+   eight hours.
 
-A question Claude asks with options is not a permission request: there is no Allow for it, as that
-would skip the question. It comes as a question notification, and you answer it
-[in the chat](#answering-a-question-with-taps).
+Questions with multiple choices have their own notification. Open the chat to
+[choose an answer](#answering-a-question-with-taps).
 
-It needs the `cuff-code` plugin ([SETUP.md](SETUP.md#8-optional-notifications-and-replies-from-the-claude-app)),
-**Push new replies** on ([Notifications](#notifications)) and notifications allowed for Claude on
-the watch. How it works: [BRIDGE.md](BRIDGE.md#permission-prompts).
+For permission alerts, install the [Cuff Code plugin](SETUP.md#8-optional-notifications-and-replies-from-the-claude-app),
+turn on [Push new replies](#notifications) and allow notifications for Claude on your watch.
+See [how permission prompts work](BRIDGE.md#permission-prompts).
 
 ## Conversation mode
 
-Conversation mode lets you talk with Claude hands-free: it reads replies aloud and opens the microphone
-by itself for your answer, so the conversation flows back and forth like a talk. Switch it with a long
-press on **Reply**. The four small bars beside its label show whether it is on: dim when conversation mode
-is off, full strength when it is on.
+**Press and hold Reply** to turn conversation mode on or off. The four bars beside
+**Reply** light up when it’s on. You’ll hear replies aloud, then the microphone will
+open so you can answer hands-free.
 
 <img src="guide/annotated/chat-voice-off.png" width="250" alt="Reply with conversation mode off"> <img src="guide/annotated/chat-voice-on.png" width="250" alt="Reply with conversation mode on">
 
-- The reply to what you send is read as it arrives, paragraph by paragraph, without code blocks,
-  tables or Markdown marks.
-- When the reading is done, the microphone opens for your answer, promptly: as soon as the turn is
-  reported done, or, when the reply asks you something (its last sentence ends in a question mark),
-  after a short pause of about 2.5 seconds to be sure Claude isn't still adding text, even while
-  background work keeps the turn open. This holds however long Claude took, but never late: if the
-  reading ended long ago, or you have touched the chat, left it or tapped Reply since, the microphone
-  stays shut. Tap Reply to speak sooner. If you say nothing, it closes after about 10 seconds; it
-  holds on a little longer while the computer is still catching up with sound it has heard, but
-  never past 25 seconds.
-- When Claude speaks up on its own (a background helper finished and it reports, or it answers while
-  its helpers still run) and you are in the chat, the reply is read too, and the microphone opens
-  afterwards only if the reply asks you something: its last sentence ends in a question mark. A status
-  line or an acknowledgement is just read. This happens only with the app in front and conversation mode on;
-  if you tap to stop the reading, or the reply came while you were away, the microphone stays shut.
-  A reply you open from a notification is read and treated the same way.
-- Long-press one of Claude's messages to hear the chat from there, including what Claude adds while
-  it works; tap the chat to stop.
-- **Playback controls.** In conversation mode, while a reply is read aloud or paused, long-press the chat
-  to open the playback controls over it: previous, pause or resume, and next. Nothing shows until you do,
-  so the chat looks as ever while it reads. They close by themselves about four seconds after you opened
-  them or last pressed one, when the reading ends, or when you tap outside the buttons; that tap only
-  closes them (the reading goes on, and nothing under it opens). Reply stays at the bottom and works as
-  usual. While nothing is read, a long press hears the chat from there as above; outside conversation
-  mode it always does.
+- **Listening to replies.** You’ll hear each paragraph as it arrives. Cuff Code skips
+  code blocks, tables and Markdown formatting.
+- **Taking your turn.** After playback, the microphone opens when the turn ends. If the
+  last sentence ends in a question mark, Cuff Code waits about 2.5 seconds for more text,
+  then lets you answer even if work continues in the background. Tap **Reply** to speak sooner.
+- **If you pause.** After about 10 seconds of silence, the microphone closes. If your
+  computer is still processing audio, it can stay open for up to 25 seconds. It won’t open
+  unexpectedly if playback ended a while ago or you’ve touched the chat, left it or tapped
+  **Reply** since then.
+- **Background updates.** While the chat is open, you’ll hear progress reports and follow-ups.
+  Only a question ending in a question mark opens the microphone. The same rule applies
+  when you open a reply from a notification. Stopping playback or leaving the chat keeps
+  the microphone closed.
+- **Replaying messages.** Press and hold a message from Claude to listen from that point,
+  including new text as it arrives. Tap the chat to stop.
+- **Playback controls.** During playback or while paused in conversation mode, press and
+  hold the chat to show the controls. **Reply** stays available. Tap outside the controls
+  to hide them without stopping playback. They also disappear when playback ends or after
+  about four seconds of inactivity.
 
   <img src="guide/annotated/chat-reading.png" width="250" alt="A chat reading a reply aloud, with the playback controls open"> <img src="guide/annotated/chat-reading-paused.png" width="250" alt="The same chat with the reading paused"> <img src="guide/annotated/project-reading.png" width="250" alt="A project's chat reading a reply aloud, with the playback controls open">
 
@@ -750,17 +741,17 @@ doesn't hold the countdown off or end up in your message. The computer takes a m
 whose voice it was, so any sound the watch hears holds the countdown for up to three seconds
 meanwhile: speaking just before it runs out never loses to that wait.
 
-A message can be up to 5 minutes long: then the recording stops, as if you had tapped **Stop and
-edit**, and you check the text and send it, or tap **More** to go on.
+After five minutes, recording stops and you can review the text, just as if you’d tapped
+**Stop and edit**. Send the message or tap **More** to keep dictating.
 
 <img src="guide/annotated/dictation-starting.png" width="340" alt="Dictation while the speech server starts">
 
 Choosing **Computer** in Settings starts the speech server at once, so it is usually ready before you
 first dictate. If it was stopped since (the computer or the bridge restarted), a dictation starts it
 again, and it can take a little while to load.
-The microphone opens as soon as the screen does, without waiting for the computer: what you say
-while it is checked and the connection is made is kept, up to 30 seconds of it, and goes in first, so the
-first words are never lost. If the computer isn't ready, the screen waits for it, up to 30 seconds:
+Start speaking as soon as the dictation screen opens. Your watch keeps up to 30 seconds
+of audio while it connects, then sends that audio first. If your computer takes a moment
+to get ready, you’ll see these controls for up to 30 seconds.
 
 1. **Spinner**: the watch is waiting for the computer.
 2. **Starting speech on your computer…** (dimmed: **Getting ready**): dictation carries on by itself when it is ready.
@@ -769,7 +760,7 @@ first words are never lost. If the computer isn't ready, the screen waits for it
 If the computer still isn't ready after those 30 seconds, or the phone isn't connected or can't reach
 it, nothing is offered to tap: the watch hands over to its own dictation by itself, and to
 the keyboard where the watch has none. What the microphone had kept for the computer is thrown away.
-The setting stays on **Computer**: the next dictation tries the computer again.
+**Computer** stays selected. The next time you dictate, the watch will try your computer again.
 
 <img src="guide/annotated/dictation-failed.png" width="340" alt="Dictation that didn't work">
 
@@ -804,9 +795,9 @@ After **Stop and edit**, or when the speech can't be finished cleanly:
 
 This screen has just Cancel and Send, side by side at the bottom.
 
-The recording is sent to the computer marked as a voice sample, so it is only ever saved as your
-voiceprint: it is never written down as text or sent as a message. If it isn't saved, the screen says
-why, with **Again** to record once more and **Close** to leave:
+Your computer saves a voiceprint from the sample. It never transcribes the recording or
+sends it as a message. If the recording fails, you’ll see what went wrong. Tap **Again** to
+retry or **Close** to leave.
 
 - *Voice match isn't set up on your computer: its voice model is missing.* The model is downloaded the
   first time, and only the exact file is used. **Install guide** (in place of Again) opens the setup guide
@@ -854,48 +845,45 @@ Just below it, **Watch voice** lists the watch's voices by number; picking one r
 
 <img src="guide/annotated/settings-screen-timeout.png" width="340" alt="Screen timeout setting"> <img src="guide/annotated/choice-screen-timeout.png" width="340" alt="The answers of Screen timeout">
 
-Under it, **Screen timeout**: how long conversation mode keeps the screen lit after a touch, a turn of the
-crown, a reply starting to be read or the microphone opening, on every screen of the conversation
-(reading, waiting, dictating). **System default** to start with: the app holds nothing and the system
-timeout applies, as before. Or 15 seconds, 30 seconds, 1 minute or 2 minutes (the row reads, say, *Lit for
-30 seconds*); longer costs battery. Rolling your wrist over dims the screen at once whatever this is
-([Conversation mode](#conversation-mode)).
+**Screen timeout** controls how long the screen stays on in [conversation mode](#conversation-mode).
+The timer restarts when you touch the screen, turn the crown, hear a new reply or start dictating.
+
+Choose **System default** to use your watch’s usual timeout, or select 15 seconds, 30 seconds,
+1 minute or 2 minutes. The row shows your choice, for example *Stays on for 30 seconds*.
+Longer timeouts use more battery. Turning your wrist away always dims the screen immediately.
 
 #### Changing a setting
 
-<img src="guide/annotated/choice-dictation.png" width="340" alt="The answers of the Dictation setting"> <img src="guide/annotated/choice-send-after-a-pause.png" width="340" alt="The answers of Send after a pause">
+<img src="guide/annotated/choice-dictation.png" width="340" alt="Dictation options"> <img src="guide/annotated/choice-send-after-a-pause.png" width="340" alt="Send after a pause options">
 
-No setting changes when you tap its row. The row names what is in use, and a tap opens a screen with
-every answer, some with a line saying what it does. Here, **Dictation** and **Send after a pause**:
+Tap a setting to see its options. Opening the list keeps your current choice.
 
-1. **The answer in use**, in the theme's colour with a tick. Tap it to keep it.
-2. **Another answer**. Tap it to change the setting: the tick moves to it and the screen stays, so
-   you can see what is now in use. Swipe back and Settings is where you left it, not at its top. A
-   longer list scrolls.
+1. A tick and your theme colour mark the current option.
+2. Tap another option to apply it. The tick moves and the list stays open so you can check
+   your choice. Swipe right to return to the same spot in Settings.
 
-For **Dictation**, **Computer** first asks your computer whether the speech server is installed
-(*Checking…*). If it is, the watch starts it there and then, so your first dictation doesn't wait, and
-the row reads *Computer · starting…* until it is ready. **Watch** switches back at once.
+When you choose **Computer** for dictation, you’ll see *Checking…* while Cuff Code looks
+for the speech server. If it’s installed, Cuff Code starts it right away. The row shows
+*Computer · starting…* until it’s ready. Choosing **Watch** takes effect immediately.
 
-Every setting works this way, the Background workers rows on a chat's Model screen and **Connection**
-on the Bridge setup screen included. (**Voice match** records your voice on its first tap, and opens
-**On** and **Off** after that.)
+You can change **Background workers** in a chat’s Model screen and **Connection** in
+Bridge setup the same way. The first time you tap **Voice match**, you’ll record a sample.
+After that, tapping it opens the **On** and **Off** options.
 
 #### When it isn't installed
 
 <img src="guide/annotated/not-set-up-dictation.png" width="340" alt="The dictation speech server isn't installed">
 
-When the answer you pick needs something that isn't installed on your computer, the setting stays as
-it was and the watch says what is missing:
+If a feature needs software that’s missing from your computer, Cuff Code keeps your
+current setting.
 
-1. **What is missing**: the dictation speech server (for **Dictation → Computer** and for **Voice
-   match**), or the computer voice server (for **Use computer voice → On**, and for **Computer
-   voice**).
-2. **Install guide** opens the install steps for it ([SETUP.md](SETUP.md)) in your phone's browser.
-3. **OK** goes back to Settings.
+1. The message tells you what to install. **Computer** dictation and **Voice match** need
+   the speech server. Computer voices need Tontaube.
+2. Tap **Install guide** to open the relevant [setup instructions](SETUP.md) on your phone.
+3. Tap **OK** to return to Settings.
 
-This only shows in Settings. A dictation or a reply read aloud never stops for it: when the computer
-can't do it, the watch's dictation and the watch voice are used, with nothing to tap.
+You’ll only see this prompt in Settings. During dictation or playback, the watch automatically
+uses its built-in dictation or voice if your computer is unavailable.
 
 ### Computer voice
 
@@ -915,8 +903,7 @@ voices: [SETUP.md](SETUP.md#7-optional-a-natural-voice-from-your-computer).
 
 Open **Settings** at the bottom of the home screen. It is split into sections: Display (with Theme),
 Dictation, Conversation mode, Notifications, Chats and projects, Background workers, Bridge and About.
-A row names what is in use; a tap opens its answers on a screen of their own
-([Changing a setting](#changing-a-setting)).
+Each row shows the current setting. Tap it to [see your options](#changing-a-setting).
 
 ### Display
 
@@ -948,12 +935,13 @@ A row names what is in use; a tap opens its answers on a screen of their own
 6. **Mono**: off-white on graphite, in greys only. The usage rings keep their usual amber and red, which
    stand out against it.
 
-The picker scrolls: the second picture is its end.
+Scroll down to see the remaining themes in the second screenshot.
 
-A tap picks a scheme, and the whole app takes it at once: buttons, highlights, chat bubbles, the
-usage rings, the voice screens, and the [tile](#tile) (which redraws a moment later). The background
-stays black in all six, which saves power on an OLED watch, and the text on a coloured button is
-dark, since the colours are light. The choice is kept on the watch. The same chat in each scheme:
+Tap a colour scheme to apply it across the app. The tile updates a moment later.
+All six themes use a black background to save power on OLED screens and dark text
+on light buttons. Your watch remembers your choice.
+
+Here’s the same chat in all six themes.
 
 <img src="guide/annotated/theme-clay.png" width="250" alt="A chat in Clay"> <img src="guide/annotated/theme-indigo.png" width="250" alt="A chat in Indigo"> <img src="guide/annotated/theme-amber.png" width="250" alt="A chat in Amber">
 
@@ -967,25 +955,25 @@ These two sections are explained under [Voice settings](#voice-settings).
 
 <img src="guide/annotated/settings-6.png" width="340" alt="Settings: notifications">
 
-1. **Reply notifications**: a notification when Claude or Codex answers something you sent from the
-   watch, or stops to ask you a question, and that chat isn't open. Tapping it opens the chat (and reads it in conversation mode).
-   Off to start with.
+1. Turn on **Reply notifications** to get an alert when Claude or Codex answers a message
+   you sent from your watch or asks a question while the chat is closed. Tap the alert to open
+   the chat. In conversation mode, you’ll also hear the reply. Alerts are off by default.
 
 <img src="guide/annotated/settings-7.png" width="340" alt="Settings: push and backup check">
 
-1. **Push new replies** (on to start with): notifications for replies you didn't just ask for, from any chat, and for
-   questions: a session that stopped to ask you something or has a plan for you to approve, and a
-   coordinator's new question cards. It
-   also carries [permission requests](#permission-requests).
-2. **Backup check**: how often the phone asks the bridge for what a paused push missed (never, or
-   every 5, 15, 30 or 60 minutes; 15 to start with).
+1. **Push new replies** is on by default. It covers replies from any chat, questions,
+   plans awaiting approval, coordinator cards and [permission requests](#permission-requests).
+2. **Backup check** lets your phone check for missed updates every 5, 15, 30 or 60 minutes.
+   The default is 15 minutes. Choose **Never** to turn it off.
 
-What a notification shows depends on who might see the watch. The commands, replies and chat names
-are kept off a locked or dimmed watch: it shows only *A chat replied* or *A chat needs you* until
-you open the notification. Android sorts them into four kinds under Cuff Code, each of which can
-be switched off in the watch's notification settings: *Claude's replies*, *Permission requests*
-(which vibrates), *Wake for conversation replies* ([Conversation mode](#conversation-mode)) and *Conversation mode in progress*, a
-quiet ongoing one that shows while conversation mode waits for a reply, reads one or listens.
+While your watch is locked or dimmed, you’ll see *A chat replied* or *A chat needs you*.
+Open the notification to see the chat name, command or reply.
+
+In your watch’s notification settings, you can turn off any of four Cuff Code categories.
+*Claude's replies* covers replies and *Permission requests* vibrates when you need to decide.
+*Wake for conversation replies* wakes the watch in [conversation mode](#conversation-mode).
+*Conversation mode in progress* is a silent notification that stays visible while the app
+waits, reads aloud or listens.
 
 ### Chats and projects
 
@@ -999,22 +987,24 @@ quiet ongoing one that shows while conversation mode waits for a reply, reads on
 
 <img src="guide/annotated/archived.png" width="340" alt="Archived chats">
 
-1. **An archived chat**: tap to bring it back. Archiving a chat on the watch only hides it there; the
-   Claude app's archive isn't changed. A chat archived in the Claude desktop app is put here by itself, and bringing
-   it back here doesn't change it there. The number on a folder doesn't count archived chats.
+1. Tap an archived chat to restore it. Archiving or restoring a chat here only changes what
+   you see on your watch. Chats you archive in Claude desktop also appear in this list.
+   Folder counts exclude archived chats.
 
 ### Background workers
 
-**Background workers** limits the helper agents Claude starts, so long jobs don't turn into an
-expensive swarm. It holds in every Claude session on your computer: chats the bridge runs, and,
-through the cuff-code plugin, the Claude app and terminals. Claude Project threads are the
-exception: a project sets its own rules for helpers, so these limits leave them alone. A chat's
-Model screen has the same rows, to give that chat limits of its own (**Use default** goes back).
-Claude still picks each worker's model and effort to fit the job, within these:
+Use **Background workers** to limit how many helpers Claude can run and which models
+they can use. The limits apply to sessions the bridge runs and, through the Cuff Code
+plugin, to sessions in the Claude app and terminal. Claude Projects set their own limits.
 
-- **At once**: how many helpers each chat may have running at the same time (3 by default; every chat counts its own, from what its transcript shows still at work). One more is refused until one ends.
-- **Strongest model** and **Highest effort**: a worker asking for more is lowered to these (Sonnet
-  at high by default). Ask Claude in the chat for a stronger worker and it can go past them for that one.
+To change the limits for one chat, open its **Model** screen. Tap **Use default** to
+restore your settings.
+
+- **At once** sets the number of helpers each chat can run at a time. The default is three.
+  Once a chat reaches its limit, a helper must finish before another can start.
+- **Strongest model** and **Highest effort** cap the model and effort Claude selects for
+  each helper. The defaults are Sonnet and high. You can ask Claude for a stronger helper
+  for a specific task.
 
 <img src="guide/annotated/settings-9.png" width="340" alt="Settings: background workers">
 
@@ -1072,34 +1062,28 @@ updates by itself when the bridge has new figures; it asks for nothing on a time
 
 <img src="guide/annotated/bridge-setup.png" width="340" alt="Bridge setup">
 
-1. **Paired with**: the bridge the watch uses. Nothing here is typed: the address, the token and
-   the pin of the bridge's https key come only from pairing. Before the watch is paired this reads
-   *Not paired*; a watch paired before the bridge used https reads so too, and says to pair again.
-2. How to pair, or pair again: scan the code on the bridge's setup page with the phone app
-   ([SETUP.md](SETUP.md#pair-the-watch-no-adb)). Before the watch is paired, this screen leaves by
-   itself once the phone has sent the address, token and pin.
-3. **Connection**: *Through phone* (the phone makes the watch's requests, however it reaches the
-   computer) or *Watch Wi-Fi / LTE* (the watch reaches the computer itself); a tap opens both. Tap
-   **Done** below when finished.
+1. **Paired with** shows the bridge address. If you see *Not paired*, pair your watch.
+   You’ll also need to pair again if you set up Cuff Code before it used HTTPS.
+2. On your phone, [scan the pairing code](SETUP.md#pair-the-watch-no-adb) from the bridge
+   setup page. The setup screen closes once your watch receives the address, token and key fingerprint.
+3. Tap **Connection**. Choose **Through phone** to use your phone’s network or
+   **Watch Wi-Fi / LTE** to connect directly. Tap **Done**.
 
-If you pair with an adb command instead of the phone app
-([SETUP.md](SETUP.md#pair-with-adb-instead)), the watch first asks **Pair?** with the address it
-would use and **Key** with the first 12 characters of the pin of the bridge's key (never the token).
-Check that the key matches the one under **Checks** on the bridge's setup page, then tap **Pair** to
-save it, or **Cancel**. The command carries the bridge's pairing link, as the setup page and
-`pair.ps1` give it.
+If you [pair with adb](SETUP.md#pair-with-adb-instead), check the address and the first
+12 characters of the key fingerprint on your watch against **Checks** on your computer.
+Tap **Pair** only if you started pairing and both match. Otherwise, tap **Cancel**.
 
 ### About
 
 <img src="guide/annotated/settings-12.png" width="340" alt="Settings: about">
 
-The version of each part of Cuff Code; the three work best at the same version.
+For best results, use the same version of Cuff Code on all three devices.
 
-1. **Watch app**: this app's own version.
-2. **Phone app**: the phone app's, as it last said it to the bridge. *Not known yet* means the
-   bridge has not heard from it since it was updated.
-3. **Bridge**: the bridge's, which also says when it is a release candidate or runs from a git
-   checkout. *Not reachable* when the watch could not ask.
+1. **Watch app** shows the installed version.
+2. **Phone app** shows the last version your phone reported. *Not known yet* means
+   the bridge hasn’t received a version since the update.
+3. **Bridge** shows the version and flags release candidates and Git checkouts.
+   *Not reachable* means your watch couldn’t connect.
 
 The phone app lists the same under **Versions**, and the bridge's setup page too. Below them,
 **Licences**: the open-source libraries the watch app is built from, each with its licence, as

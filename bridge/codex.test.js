@@ -269,3 +269,165 @@ test('Codex-only home omits existing Claude history and never invokes Claude', a
   assert.equal((await b.ask('POST', '/api/send', { project, text: 'wait' })).status, 200);
   assert.deepEqual(b.calls(), []);
 });
+
+const inputs = b => fs.readFileSync(b.at('fake', 'inputs.jsonl'), 'utf8').trim().split('\n').map(line => JSON.parse(line));
+
+test('desktop queue survives a temporary read error and delivers once in order', async t => {
+  const b = make();
+  t.after(() => b.stop());
+  await b.start({ ...fixture(b), TEST_WRITER: '1', TEST_TRANSIENT: '1' });
+  const send = args => b.ask('POST', '/api/send', { project, session, ...args });
+  const chat = async () => (await b.ask('GET', '/api/messages?' + new URLSearchParams({ project, session }))).json;
+  assert.equal((await send({ text: 'first' })).status, 200);
+  assert.equal((await chat()).queued, 1);
+  assert.equal((await chat()).busy, true);
+  assert.equal((await send({ text: 'relay', from: 'duet' })).status, 409);
+  for (const from of ['duet', 'chatgpt']) {
+    for (const queueOnly of [true, false]) {
+      assert.equal((await b.ask('POST', '/api/stop', { project, session, from, queueOnly })).status, 409);
+    }
+  }
+  assert.equal((await chat()).queued, 1);
+  assert.equal((await send({ text: 'second', queue: true })).status, 200);
+  await b.until('desktop writer released', async () => (await chat()).messages[0]?.text === 'second');
+  assert.deepEqual(inputs(b).map(i => i.text.split('\n').at(-1)), ['first', 'second']);
+});
+
+test('stopping a desktop queue cancels delivery without interrupting desktop', async t => {
+  const b = make();
+  t.after(() => b.stop());
+  await b.start({ ...fixture(b), TEST_ACTIVE: '1', CUFF_CODEX_APPROVALS: '0' });
+  const chat = async () => (await b.ask('GET', '/api/messages?' + new URLSearchParams({ project, session }))).json;
+  assert.equal((await chat()).canQueue, true);
+  assert.equal((await chat()).desktop, true);
+  assert.equal((await b.ask('POST', '/api/model', { project, session, watchMode: 'workspace-write' })).status, 400);
+  assert.equal((await b.ask('POST', '/api/send', { project, session, text: 'later', queue: true })).status, 200);
+  assert.equal((await chat()).queued, 1);
+  assert.equal((await b.ask('POST', '/api/stop', { project, session, queueOnly: true })).status, 200);
+  assert.equal((await chat()).queued, 0);
+  assert.equal((await b.ask('POST', '/api/stop', { project, session, queueOnly: true })).status, 409);
+  assert.equal((await chat()).busy, true);
+});
+
+test('workspace mode requires opt-in, applies only to watch turns and can be cleared', async t => {
+  const b = make();
+  t.after(() => b.stop());
+  await b.start({ ...fixture(b), CUFF_CODEX_APPROVALS: '1' });
+  const mode = watchMode => b.ask('POST', '/api/model', { project, session, watchMode });
+  const send = from => b.ask('POST', '/api/send', { project, session, text: 'test', from });
+  assert.equal((await mode('read-only')).json.watchFolder, 'work');
+  assert.equal((await mode('full')).status, 400);
+  assert.equal((await mode('workspace-write')).json.watchMode, 'workspace-write');
+  assert.equal((await send()).status, 200);
+  assert.equal((await send('duet')).status, 200);
+  assert.equal((await mode('read-only')).json.watchMode, 'read-only');
+  assert.equal((await send()).status, 200);
+  assert.deepEqual(inputs(b).map(i => i.policy.type), ['workspaceWrite', 'readOnly', 'readOnly']);
+  assert.ok(inputs(b).every(i => !i.policy.networkAccess));
+});
+
+test('a failed queued start stays visible until the next send, without replay', async t => {
+  const b = make();
+  t.after(() => b.stop());
+  await b.start({ ...fixture(b), TEST_WRITER: '1', TEST_START_FAIL: '1' });
+  const send = text => b.ask('POST', '/api/send', { project, session, text });
+  const chat = async () => (await b.ask('GET', '/api/messages?' + new URLSearchParams({ project, session }))).json;
+  assert.equal((await send('fail me')).status, 200);
+  await b.until('queue error', async () => (await chat()).queueFailed);
+  const failure = await chat();
+  assert.match(failure.error, /Failed to start/);
+  assert.ok(failure.queueFailedAt > 0);
+  assert.equal((await chat()).queueFailedAt, failure.queueFailedAt);
+  assert.equal((await chat()).queued, 0);
+  const since = Date.now() - 10;
+  assert.equal((await b.ask('POST', '/api/send', { project, session, text: 'relay', from: 'duet' })).status, 200);
+  const wait = await b.ask('GET', '/api/wait?' + new URLSearchParams({ project, session, since }));
+  assert.equal(wait.json.text, 'Hello Claude');
+  assert.equal((await chat()).queueFailed, true);
+  assert.equal(inputs(b).length, 1);
+});
+
+test('a watch retry clears stale failure before the slow resume completes', async t => {
+  const b = make();
+  t.after(() => b.stop());
+  await b.start({ ...fixture(b), TEST_WRITER: '1', TEST_START_FAIL: '1', TEST_SLOW_RESUME: '1' });
+  const send = text => b.ask('POST', '/api/send', { project, session, text });
+  const chat = async () => (await b.ask('GET', '/api/messages?' + new URLSearchParams({ project, session }))).json;
+  await send('fail me');
+  await b.until('failure', async () => (await chat()).queueFailed);
+  const retry = send('retry');
+  await b.until('resuming', async () => (await chat()).busy);
+  assert.equal((await chat()).queueFailed, false);
+  assert.equal((await chat()).queueFailedAt, 0);
+  assert.equal((await retry).status, 200);
+  assert.equal((await chat()).error, '');
+  assert.equal(inputs(b).length, 1);
+});
+
+test('failed turn reports its cause alongside undelivered queued messages', async t => {
+  const b = make();
+  t.after(() => b.stop());
+  await b.start({ ...fixture(b), TEST_TURN_ERROR: '1' });
+  const chat = async () => (await b.ask('GET', '/api/messages?' + new URLSearchParams({ project, session }))).json;
+  await b.ask('POST', '/api/send', { project, session, text: 'queue first' });
+  await b.ask('POST', '/api/send', { project, session, text: 'later', queue: true });
+  await b.until('failed turn', async () => (await chat()).queueFailed);
+  assert.match((await chat()).error, /Usage limit.*Queued messages were not sent/);
+});
+
+for (const from of ['duet', 'chatgpt', '']) test('queued watch delivery after stop by ' + (from || 'watch'), async t => {
+  const b = make();
+  t.after(() => b.stop());
+  await b.start(fixture(b));
+  const boot = (await b.ask('GET', '/api/push')).json.boot;
+  const send = args => b.ask('POST', '/api/send', { project, session, ...args });
+  const stop = queueOnly => b.ask('POST', '/api/stop', { project, session, from, queueOnly });
+  const chat = async () => (await b.ask('GET', '/api/messages?' + new URLSearchParams({ project, session }))).json;
+  assert.equal((await send({ text: 'wait' })).status, 200);
+  assert.equal((await send({ text: 'later', queue: true })).status, 200);
+  assert.equal((await stop(true)).status, 409);
+  assert.equal((await chat()).queued, 1);
+  assert.equal((await stop(false)).status, 200);
+  const result = await chat();
+  assert.equal(result.queued, 0);
+  assert.equal(result.queueFailed, !!from);
+  assert.equal(inputs(b).length, 1);
+  if (from) {
+    assert.match(result.error, /Queued messages were not sent/);
+    const pushed = await b.ask('GET', '/api/push?boot=' + boot);
+    assert.ok(pushed.json.items.some(i => i.session === session && i.text === result.error));
+  }
+});
+
+test('clipped watch prompt survives a rolling sync without changing reused rows', async t => {
+  const b = make();
+  t.after(() => b.stop());
+  await b.start({ ...fixture(b), TEST_WINDOW: require('./chat-lines.js').WATCH_MARK + '\n Caf\u00e9 \u{1f600} ' });
+  const path = '/api/messages?' + new URLSearchParams({ project, session, n: 30 });
+  const sync = async (count, v = '') => {
+    fs.writeFileSync(b.at('fake', 'count'), String(count));
+    return (await b.ask('POST', '/api/sync', { focus: [{ path, v }], hold: 5 })).json.changed[0];
+  };
+  const initial = await sync(29);
+  assert.equal(initial.data.messages.length, 30);
+  assert.equal(initial.data.clippedPrompt, undefined);
+  let v = initial.v;
+  for (const count of [30, 31]) {
+    const update = await sync(count, v);
+    assert.deepEqual(update.data.clippedPrompt, { hash: 'OyYTXPUfgEW5243P-h8wI3LeFwDDEZUow447rzhgLZ4', time: 1000 });
+    assert.equal(update.messages.keep, 29);
+    assert.equal(update.messages.tail.length, 1);
+    v = update.v;
+  }
+  assert.equal((await sync(29, v)).data.clippedPrompt, undefined);
+});
+
+test('a clipped relay prompt has no watch voice boundary', async t => {
+  const b = make();
+  t.after(() => b.stop());
+  await b.start({ ...fixture(b), TEST_WINDOW: DUET_MARK + '\ncontinue' });
+  fs.writeFileSync(b.at('fake', 'count'), '31');
+  const { json } = await b.ask('GET', '/api/messages?' + new URLSearchParams({ project, session, n: 30 }));
+  assert.equal(json.messages.length, 30);
+  assert.equal(json.clippedPrompt, undefined);
+});

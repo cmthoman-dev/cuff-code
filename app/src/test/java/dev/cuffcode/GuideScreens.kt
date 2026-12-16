@@ -724,13 +724,13 @@ class GuideScreens {
         until("the pick is not marked") { shows("✓ In use") && shows("15 seconds") }
         check(stack.last() is Screen.Choice) { "the answers closed by themselves" }
         compose.runOnUiThread { stack.removeAt(stack.lastIndex) }
-        until("the row does not name it, where Settings was left") { shows("Lit for 30 seconds") }
+        until("the row does not name it, where Settings was left") { shows("Stays on for 30 seconds") }
         check(!shows("Weekly usage ring")) { "Settings opened at its top again" }
     }
 
-    @Test fun notSetUpDictation() = shot("not-set-up-dictation", Screen.Home, Screen.NotSetUp(Missing.DICTATION), ready = "dictation speech server")
-    @Test fun notSetUpVoice() = shot("not-set-up-voice", Screen.Home, Screen.NotSetUp(Missing.VOICE), ready = "computer voice server")
-    @Test fun notSetUpVoiceMatch() = shot("not-set-up-voice-match", Screen.Home, Screen.NotSetUp(Missing.VOICE_MATCH), ready = "dictation speech server")
+    @Test fun notSetUpDictation() = shot("not-set-up-dictation", Screen.Home, Screen.NotSetUp(Missing.DICTATION), ready = Missing.DICTATION.text)
+    @Test fun notSetUpVoice() = shot("not-set-up-voice", Screen.Home, Screen.NotSetUp(Missing.VOICE), ready = Missing.VOICE.text)
+    @Test fun notSetUpVoiceMatch() = shot("not-set-up-voice-match", Screen.Home, Screen.NotSetUp(Missing.VOICE_MATCH), ready = Missing.VOICE_MATCH.text)
 
     /** Asked before something that started the app (a pairing link from outside it) points the watch at a bridge. */
     @Test fun pairConfirm() = shot("pair-confirm", Screen.Home, Screen.PairConfirm(TestBridgeKey.link("https://192.168.1.20:8477", "guide-token")) {}, ready = "Pair with")
@@ -753,9 +753,19 @@ class GuideScreens {
         }
     }
 
+    @Test fun codexBar() {
+        check(badgeName("Claude Fable 5") == "C\u00b7FA")
+        check(badgeName("gpt-5.5-mini") == "G\u00b7MI")
+        check(badgeName("GPT-6.3 Astra") == "G\u00b7AS")
+        check(badgeName("GPT-6.2 Sol") == "G\u00b7SO")
+        check(badgeName("Sonnet 5.5") == "C\u00b7SO")
+        check(badgeName("Opus 5.5") == "C\u00b7OP")
+        shot("codex-bar", Screen.Home, Screen.Chat(Paths.CODEX, "s-codex", "Review changes"), ready = "Next step", scroll = -20)
+    }
+
     @Test fun codexModel() {
         shot("codex-model", Screen.Home, Screen.Model(Paths.CODEX, "s-codex", "Review changes"),
-            ready = "GPT-6.3 Astra", settle = 10, scroll = 1)
+            ready = "Read only", settle = 10, scroll = 3)
     }
 
     @Test fun codexAccount() {
@@ -852,7 +862,7 @@ class GuideScreens {
 
     @Test fun chatTasks() = shot("chat-tasks", Screen.Home, chat, ready = "Next step", page = "Update the guide", settle = 10)
     @Test fun chatTasksJobs() = shot("chat-tasks-jobs", Screen.Home, chat, ready = "Next step", page = "Update the guide", settle = 10, scroll = 8)
-    @Test fun chatTasksEmpty() = shot("chat-tasks-empty", Screen.Home, Screen.Chat(PROJECT, "s-plan", "Offline maps plan"), ready = "Plan", page = "No tasks yet")
+    @Test fun chatTasksEmpty() = shot("chat-tasks-empty", Screen.Home, Screen.Chat(PROJECT, "s-plan", "Offline maps plan"), ready = "Plan", page = "when Claude creates them")
     @Test fun chatUpdates() { seedSeen(); shot("chat-updates", Screen.Home, chat, ready = "Next step", page = "Pick a map style", pages = 2, settle = 10) }
     @Test fun chatUpdatesLower() { seedSeen(); shot("chat-updates-lower", Screen.Home, chat, ready = "Next step", page = "Pick a map style", pages = 2, settle = 10, scroll = 8) }
     @Test fun projectUpdates() { seedSeen(); shot("project-updates", Screen.Home, project, ready = "release notes", page = "Pick a map style") }
@@ -1401,7 +1411,7 @@ class GuideScreens {
             ) else obj(
                 "messages" to arr(
                     obj("role" to "user", "label" to "", "time" to ago(40), "text" to "Add an offline mode to the trail map.", "cards" to arr()),
-                    obj("role" to "assistant", "label" to "", "time" to ago(35), "text" to
+                    obj("role" to "assistant", "label" to if ("s-codex" in query) "Codex" else "", "time" to ago(35), "text" to
                         "Offline mode is in. The map now keeps the tiles for your saved trails.\n\n- **Download:** tap the cloud icon on a trail.\n- **Storage:** about 40 MB per trail.\n\nTests pass on the phone and tablet layouts.",
                         "cards" to arr(
                             obj("kind" to "tasks", "text" to "", "ask" to "", "actions" to arr(), "items" to arr(
@@ -1413,10 +1423,10 @@ class GuideScreens {
                                 "actions" to arr("Yes, go ahead", "Not now"), "items" to arr()),
                         )),
                 ),
-                "busy" to false, "error" to "", "cloud" to "", "context" to 46, "ask" to "", "model" to "Opus 5.5 · high",
+                "busy" to false, "error" to "", "cloud" to "", "context" to 46, "ask" to "", "model" to if ("s-codex" in query) "GPT-6.3 Astra \u00b7 high" else "Opus 5.5 · high",
             )
             "/api/model" -> if ("s-codex" in query) obj(
-                "model" to "gpt-a", "name" to "GPT-6.3 Astra", "effort" to "high", "how" to "codex",
+                "model" to "gpt-a", "name" to "GPT-6.3 Astra", "effort" to "high", "how" to "codex", "watchMode" to "read-only", "watchFolder" to "/work/trails",
                 "models" to arr(obj("id" to "gpt-a", "name" to "GPT-6.3 Astra", "efforts" to arr("high", "max")),
                     obj("id" to "gpt-b", "name" to "GPT-6.2 Sol", "efforts" to arr("low", "medium"))),
                 "efforts" to arr("high", "max"),

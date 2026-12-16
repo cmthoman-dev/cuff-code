@@ -41,6 +41,7 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
@@ -337,7 +338,7 @@ class MainActivity : ComponentActivity() {
         for (extra in listOf("link", "url", "token", "pin")) intent.removeExtra(extra)
         val link = BridgeUrl.Link.parse(text)
         if (link == null) {
-            android.widget.Toast.makeText(this, "Not paired: that needs the bridge's pairing link, with its https address, token and pin (copy the command from its setup page again).", android.widget.Toast.LENGTH_LONG).show()
+            android.widget.Toast.makeText(this, "Invalid pairing link. Copy the full command from the bridge setup page and try again.", android.widget.Toast.LENGTH_LONG).show()
             return false
         }
         // The link the watch is paired with already. The system keeps the intent the app was started with and gives
@@ -1120,7 +1121,7 @@ fun VoicesScreen(api: Api) {
                 }
                 val name = now.voices.firstOrNull { it.id == now.current }?.name ?: "your voice"
                 reader.stop()
-                reader.say("This is $name, speaking in the ${now.style} style. This is how I sound when I read a reply to you.")
+                reader.say("Hi, I’m $name. Here’s how a reply sounds in the ${now.style} style.")
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -1387,7 +1388,7 @@ fun DisplayScreen(settings: Settings, api: Api, go: (Screen) -> Unit) {
             // Stop talking this long and the voice message sends itself, without tapping Send. The
             // Send button counts down the last 3 seconds; tap it then to keep thinking.
             val auto = settings.voiceAutoSend
-            RowChip("Send after a pause", if (auto > 0) "After ${auto}s quiet" else "Off") {
+            RowChip("Send after a pause", if (auto > 0) "After ${auto}s of silence" else "Off") {
                 go(Screen.Choice("Send after a pause", VOICE_AUTO_SENDS.map { (if (it > 0) "$it seconds" else "Off") to "" }, VOICE_AUTO_SENDS.indexOf(auto)) { i ->
                     settings.voiceAutoSend = VOICE_AUTO_SENDS[i]
                     null
@@ -1439,8 +1440,8 @@ fun DisplayScreen(settings: Settings, api: Api, go: (Screen) -> Unit) {
         item {
             // Off: the watch voice reads, and the bridge unloads its voice model and leaves it so. On, with no voice
             // server installed on the computer, says so and stays off.
-            RowChip("Use computer voice", if (Voice.computer) "On" else "Off · model stays unloaded") {
-                go(Screen.Choice("Use computer voice", listOf("On" to "Computer reads replies", "Off" to "Watch voice reads"), if (Voice.computer) 0 else 1, working = "Checking…") { i ->
+            RowChip("Use computer voice", if (Voice.computer) "On" else "Off · uses watch voice") {
+                go(Screen.Choice("Use computer voice", listOf("On" to "Computer reads replies", "Off" to "Watch reads replies"), if (Voice.computer) 0 else 1, working = "Checking…") { i ->
                     if (i == 0 && api.setup()?.voice == false) return@Choice Screen.NotSetUp(Missing.VOICE)
                     Voice.computer = i == 0
                     settings.computerVoice = Voice.computer
@@ -1476,7 +1477,7 @@ fun DisplayScreen(settings: Settings, api: Api, go: (Screen) -> Unit) {
                     settings.voice = all[i].name
                     speaker.use(all[i].name)
                     speaker.stop()
-                    speaker.say("This is how I sound when I read a reply to you.")
+                    speaker.say("Here’s how your replies will sound.")
                     null
                 })
             }
@@ -1485,7 +1486,7 @@ fun DisplayScreen(settings: Settings, api: Api, go: (Screen) -> Unit) {
             // How long conversation mode keeps the screen lit after a touch, the crown, a reply starting to be read or the
             // microphone opening (reading, waiting and dictating alike); the system timeout to start with.
             val timeout = settings.screenTimeout
-            RowChip("Screen timeout", if (timeout > 0) "Lit for ${screenTimeoutLabel(timeout)}" else "System default") {
+            RowChip("Screen timeout", if (timeout > 0) "Stays on for ${screenTimeoutLabel(timeout)}" else "System default") {
                 go(Screen.Choice("Screen timeout", SCREEN_TIMEOUTS.map { screenTimeoutLabel(it) to "" }, SCREEN_TIMEOUTS.indexOf(timeout)) { i ->
                     settings.screenTimeout = SCREEN_TIMEOUTS[i]
                     null
@@ -1496,7 +1497,7 @@ fun DisplayScreen(settings: Settings, api: Api, go: (Screen) -> Unit) {
         item {
             // A notification when Claude has answered and the chat is no longer open; the phone does the waiting.
             val on = settings.notify
-            RowChip("Reply notifications", if (!on) "Off" else if (settings.viaPhone) "On, through the phone" else "Needs the phone connection") {
+            RowChip("Reply notifications", if (!on) "Off" else if (settings.viaPhone) "On · via phone" else "Requires phone connection") {
                 go(Screen.Choice(
                     "Reply notifications", listOf("On" to "When a chat replies", "Off" to "None"), if (on) 0 else 1,
                     permission = { i -> if (i == 0 && android.os.Build.VERSION.SDK_INT >= 33) android.Manifest.permission.POST_NOTIFICATIONS else null },
@@ -1512,7 +1513,7 @@ fun DisplayScreen(settings: Settings, api: Api, go: (Screen) -> Unit) {
         item {
             // The computer checks every minute and pushes new replies in any chat over a request the phone keeps open.
             val push = settings.push
-            RowChip("Push new replies", if (push) "On · within a minute or so" else "Off") {
+            RowChip("Push new replies", if (push) "On · about a minute" else "Off") {
                 go(Screen.Choice("Push new replies", listOf("On" to "Within about a minute", "Off" to "Backup check only"), if (push) 0 else 1) { i ->
                     settings.push = i == 0
                     Background.launch { runCatching { api.syncPoll() } }
@@ -1523,7 +1524,7 @@ fun DisplayScreen(settings: Settings, api: Api, go: (Screen) -> Unit) {
         item {
             // The backup: the phone asks the bridge itself this often, for what a paused push missed.
             val minutes = settings.poll
-            RowChip("Backup check", if (minutes == 0) "Never" else "Every $minutes min, by the phone") {
+            RowChip("Backup check", if (minutes == 0) "Never" else "Every $minutes min") {
                 val steps = listOf(0, 5, 15, 30, 60)
                 go(Screen.Choice("Backup check", steps.map { (if (it == 0) "Never" else "Every $it min") to "" }, steps.indexOf(minutes)) { i ->
                     settings.poll = steps[i]
@@ -1533,7 +1534,7 @@ fun DisplayScreen(settings: Settings, api: Api, go: (Screen) -> Unit) {
             }
         }
         item { Header("Chats and projects") }
-        item { RowChip("Archived chats", "Tap one to bring it back") { go(Screen.Archived) } }
+        item { RowChip("Archived chats", "Tap a chat to restore it") { go(Screen.Archived) } }
         item {
             // Off: project chats are read with the computer's own login only, which costs nothing.
             val fallback = settings.relayFallback
@@ -1548,7 +1549,7 @@ fun DisplayScreen(settings: Settings, api: Api, go: (Screen) -> Unit) {
         item { Header("Background workers") }
         workerLimitRows(workers, go)
         item { Header("Bridge") }
-        item { RowChip("Accounts", "Signed in on the computer, weekly usage") { go(Screen.Accounts) } }
+        item { RowChip("Accounts", "Sign-ins and weekly usage") { go(Screen.Accounts) } }
         item { RowChip("Bridge setup", if (settings.viaPhone) "Through phone" else "Watch Wi-Fi / LTE") { go(Screen.Setup) } }
         item { Header("About") }
         // The version of every part: this app's own, and the phone app's and the bridge's as the bridge says them.
@@ -1621,7 +1622,7 @@ fun ScalingLazyListScope.workerLimitRows(s: WorkerLimitsState, go: (Screen) -> U
     if (s.chat != null) item {
         if (s.w == null) return@item
         if (s.own) RowChip("Use default", "Settings › Background workers") { s.change(null) }
-        else Note("The defaults from Settings. A change here is for this chat only.")
+        else Note("Using your defaults. Changes apply only to this chat.")
     }
 }
 
@@ -1683,10 +1684,12 @@ fun BoxScope.ModelBadge(line: String, onClick: (() -> Unit)?, five: Int = Rings.
     val off = MaterialTheme.colors.onSurface.copy(alpha = 0.25f)
     EdgeCap(top = true, depth = EDGE_DEPTH, color = EDGE_BAND) {
         Column(horizontalAlignment = Alignment.CenterHorizontally) {
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
-                Text(line.take(1).ifEmpty { "?" }, color = on, fontWeight = FontWeight.Bold, style = MaterialTheme.typography.caption2)
+            val label = remember(line) { badgeName(line) }
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(label, maxLines = 1, fontSize = 9.sp, color = on, fontWeight = FontWeight.Bold, style = MaterialTheme.typography.caption2)
                 if (level > 0) {
-                    Canvas(Modifier.size(width = 18.dp, height = 10.dp)) {
+                    Spacer(Modifier.width(6.dp))
+                    Canvas(Modifier.size(width = 14.dp, height = 8.dp)) {
                         val bars = maxOf(5, level)
                         val w = size.width / (2 * bars - 1)
                         for (i in 0 until bars) {
@@ -2148,7 +2151,7 @@ fun ProjectScreen(api: Api, project: Screen.Project, go: (Screen) -> Unit) {
                 val askedAt = maxOf(detail.relayAsked, relayAskedHere)
                 RowChip(
                     if (askedAt > 0) "Relay asked for" else "Set up relay",
-                    if (askedAt > 0) "The coordinator was asked ${ago(askedAt)}" else "Lets the watch switch models and stop threads",
+                    if (askedAt > 0) "Request sent ${ago(askedAt)}" else "Switch models or stop threads",
                     enabled = !relayAsking && askedAt == 0L,
                 ) {
                     relayAsking = true
@@ -2167,13 +2170,13 @@ fun ProjectScreen(api: Api, project: Screen.Project, go: (Screen) -> Unit) {
                     // Waiting on an answer to the last thing you said.
                     detail?.relay == true && (unsent != null || chat.lastOrNull()?.kind == FeedEntry.Kind.SENT) && System.currentTimeMillis() < hotUntil ->
                         Note("Waiting for the coordinator…")
-                    sent && detail?.relay != true -> Note("Sent. The coordinator's reply shows here when the Claude app notifies your phone.")
+                    sent && detail?.relay != true -> Note("Sent. You’ll see the reply when your phone gets a notification from Claude.")
                     detail?.checking == true -> Row(Modifier.fillMaxWidth().padding(6.dp), horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically) {
                         CircularProgressIndicator(Modifier.size(14.dp), strokeWidth = 2.dp)
                         Spacer(Modifier.size(6.dp))
                         Text("Checking for new messages…", style = MaterialTheme.typography.caption1)
                     }
-                    chat.isEmpty() && detail != null -> Note("Nothing from the coordinator here yet. Reply to message it.")
+                    chat.isEmpty() && detail != null -> Note("Tap Reply to message the coordinator.")
                     detail?.relay == true && detail.relayAt > 0 -> Note("Up to date · checked ${ago(detail.relayAt)}")
                     else -> Spacer(Modifier.height(8.dp))
                 }
@@ -2397,7 +2400,7 @@ fun ProviderScreen(api: Api, settings: Settings, provider: ChatProvider, go: (Sc
                     }
                 }
                 if (home.sameLogins.isNotEmpty()) item {
-                    Note(home.sameLogins.joinToString("; ") + ". Sign it in to the other account at localhost:8477/setup.")
+                    Note(home.sameLogins.joinToString("; ") + ". Choose a different account in bridge setup.")
                 }
             }
         }
@@ -2442,7 +2445,7 @@ fun AccountsScreen(api: Api, go: (Screen) -> Unit) {
         item { Header("Accounts") }
         status(load)
         load.data?.let { home ->
-            if (home.accounts.isEmpty()) item { Note("The bridge isn't signed in to any account yet.") }
+            if (home.accounts.isEmpty()) item { Note("Add an account in bridge setup.") }
             items(home.accounts, key = { it.id }) { a ->
                 // Short, so the row never gets cut: the rest is on the account's own screen.
                 val summary = listOfNotNull(
@@ -2451,7 +2454,7 @@ fun AccountsScreen(api: Api, go: (Screen) -> Unit) {
                 ).joinToString(" · ").ifEmpty { a.email }
                 RowChip(a.name.ifEmpty { a.email }, summary, primary = a.inApp) { go(Screen.Account(a.id, a.name.ifEmpty { a.email })) }
             }
-            item { Note("The highlighted account is the one the Claude app uses. The ring shows the account of the open chat, else that one. Add accounts on the computer at localhost:8477/setup.") }
+            item { Note("The ring shows usage for the current chat. Outside a chat, it shows the highlighted Claude account. Add accounts in bridge setup on your computer.") }
         }
     }
 }
@@ -2478,7 +2481,7 @@ fun AccountScreen(api: Api, screen: Screen.Account) {
         load.data?.let { home ->
             val a = home.accounts.firstOrNull { it.id == screen.id }
             if (a == null) {
-                item { Note("The bridge isn't signed in to this account any more.") }
+                item { Note("Sign in again in bridge setup.") }
                 return@ListScreen
             }
             if (a.email.isNotEmpty()) item { Fact("Email", a.email) }
@@ -2490,7 +2493,7 @@ fun AccountScreen(api: Api, screen: Screen.Account) {
             if (a.weekly >= 0) item { Fact("Week", usageLine(a.weekly, a.resets)) }
             if (a.fiveHour >= 0) item { Fact("5-hour window", usageLine(a.fiveHour, a.fiveResets)) }
             if (a.fable >= 0) item { Fact("Fable only, week", usageLine(a.fable, a.fableResets)) }
-            if (a.weekly < 0 && a.fiveHour < 0) item { Note("The bridge can't read this account's usage yet.") }
+            if (a.weekly < 0 && a.fiveHour < 0) item { Note("Usage isn’t available yet.") }
             else if (a.at > 0) item { Fact("Checked", ago(a.at)) }
         }
     }
@@ -2507,7 +2510,7 @@ fun ArchivedScreen(api: Api) {
         status(load)
         load.data?.let { list ->
             val left = list.filter { it.id !in restored }
-            if (left.isEmpty()) item { Note("Nothing archived. Long-press a chat to archive it.") }
+            if (left.isEmpty()) item { Note("No archived chats. Press and hold a chat to archive it.") }
             items(left, key = { it.id }) { s ->
                 RowChip(s.title, "Archived " + ago(s.updated)) {
                     scope.launch {
@@ -2558,6 +2561,7 @@ fun FolderScreen(api: Api, folder: Screen.Folder, go: (Screen) -> Unit) {
 fun ChatScreen(api: Api, chat: Screen.Chat, go: (Screen) -> Unit) {
     val codex = Paths.isCodex(chat.project)
     val assistant = if (codex) "Codex" else "Claude"
+    var desktop by remember { mutableStateOf(false) }
     var canQueue by remember { mutableStateOf(false) }
     var queued by remember { mutableIntStateOf(0) }
     val context = androidx.compose.ui.platform.LocalContext.current
@@ -2637,11 +2641,15 @@ fun ChatScreen(api: Api, chat: Screen.Chat, go: (Screen) -> Unit) {
     // the bridge restarted, would otherwise have the last twenty messages read out as new.)
     var turnText by remember { mutableStateOf("") }
     var turnAt by remember { androidx.compose.runtime.mutableLongStateOf(0L) }
-    fun answerOf(all: List<Message>): List<Message> {
+    var clippedPrompt by remember { mutableStateOf(kept?.clippedPrompt) }
+    var prompts by remember { mutableStateOf(CodexPrompts()) }
+    LaunchedEffect(Voice.on) { if (!Voice.on) prompts = prompts.closed() }
+    var sentAt by remember { androidx.compose.runtime.mutableLongStateOf(0L) }
+    fun answerOf(all: List<Message>, waitingForDesktop: Boolean = desktop): List<Message> {
         if (follow || turnText.isEmpty()) return all
+        if (codex) return prompts.answers(all, waitingForDesktop, clippedPrompt)
         val mine = turnText.take(60)
         val i = all.indexOfLast { it.fromUser && it.text.contains(mine) }
-        // Not in the transcript yet (or relayed under another label): by time, with room for the clocks.
         return if (i >= 0) all.drop(i + 1) else all.filter { it.time >= turnAt - 30_000 }
     }
     SideEffect {
@@ -2670,6 +2678,7 @@ fun ChatScreen(api: Api, chat: Screen.Chat, go: (Screen) -> Unit) {
     LaunchedEffect(session, sends) {
         val id = session ?: return@LaunchedEffect
         val waitUntil = if (sends > 0 && cloud) System.currentTimeMillis() + 90_000 else 0L
+        var refresh = codex && sends > 0
         var started = false
         val begun = System.currentTimeMillis()
         var fails = 0
@@ -2682,8 +2691,21 @@ fun ChatScreen(api: Api, chat: Screen.Chat, go: (Screen) -> Unit) {
             owner.awaitFront()
             var failed = false
             try {
-                val thread = api.thread(chat.project, id, chat.agent)
+                val beforeSend = sends
+                val thread = api.thread(chat.project, id, chat.agent, fresh = refresh)
+                // A refresh started before a resend can still carry the previous queue failure.
+                if (codex && (sending || sends != beforeSend)) {
+                    while (sending) delay(100)
+                    continue
+                }
+                if (codex && staleQueueFailure(thread.queueFailedAt, sentAt)) {
+                    refresh = true
+                    delay(400)
+                    continue
+                }
+                refresh = false
                 messages = thread.messages
+                clippedPrompt = thread.clippedPrompt
                 val replies = thread.messages.filter { !it.fromUser && it.text.isNotBlank() }.map { it.text }
                 Heard.markCut(replies, read)
                 // First look: what you heard here before counts as read. In conversation mode, the rest is read
@@ -2725,9 +2747,21 @@ fun ChatScreen(api: Api, chat: Screen.Chat, go: (Screen) -> Unit) {
                         }
                     }
                 }
+                if (thread.queueFailed && pending != null) {
+                    prompts = prompts.closed()
+                    voiceTurn = false
+                    pending = null
+                    watching = false
+                    Waiting.stop(context)
+                }
+                // A desktop response skipped while queuing must not become an unread
+                // reply when the watch turn finishes.
+                if (codex && prompts.open && !thread.desktop) {
+                    for (m in prompts.before(messages, clippedPrompt)) if (!m.fromUser) read.addAll(paragraphs(m.text))
+                }
                 // Conversation mode reads each part of the reply as it arrives.
                 if ((Voice.on && voiceTurn || follow) && !listening && Showing.resumed) {
-                    for (m in answerOf(thread.messages)) {
+                    for (m in answerOf(thread.messages, thread.desktop)) {
                         if (m.fromUser || m.text.isBlank()) continue
                         // By paragraph: the bridge may join or split messages as a turn goes on.
                         val fresh = paragraphs(m.text).filter { read.add(it) }
@@ -2740,7 +2774,7 @@ fun ChatScreen(api: Api, chat: Screen.Chat, go: (Screen) -> Unit) {
                 // A reply out of turn (none of yours is on): in conversation mode it is read, then the microphone
                 // opens if it asks you something. Not read: what came in while away, while you dictate, or
                 // after you stopped the reading (it stays on screen).
-                if (voiceTurn || follow) rebase = false
+                if (voiceTurn || follow || (codex && listening && prompts.open)) rebase = false
                 else if (primed) {
                     val others = thread.messages.filter { !it.fromUser && it.text.isNotBlank() }
                     if (!Voice.on || readOnly || rebase || !watching) {
@@ -2761,6 +2795,7 @@ fun ChatScreen(api: Api, chat: Screen.Chat, go: (Screen) -> Unit) {
                 error = thread.error.ifEmpty { null }
                 busy = thread.busy
                 ask = thread.ask
+                desktop = thread.desktop
                 canQueue = thread.canQueue
                 queued = thread.queued
                 asked = thread.pending
@@ -2777,6 +2812,10 @@ fun ChatScreen(api: Api, chat: Screen.Chat, go: (Screen) -> Unit) {
                 error = e.message ?: "Can't reach the bridge"
                 failed = true
             }
+            if (failed && refresh) {
+                delay(1500)
+                continue
+            }
             // Couldn't be fetched, and Claude isn't known to be working (where it is, the next look
             // follows anyway): a few more tries, as a blip would otherwise leave the chat empty until
             // you went out and came back in.
@@ -2791,6 +2830,8 @@ fun ChatScreen(api: Api, chat: Screen.Chat, go: (Screen) -> Unit) {
             if (!busy && !waiting) {
                 if (!settled) {
                     settled = true
+                    // A reply arriving while dictating the next prompt is still unread.
+                    prompts = prompts.settled(listening)
                     sending = false
                     waiting = false
                     pending = null
@@ -2824,11 +2865,14 @@ fun ChatScreen(api: Api, chat: Screen.Chat, go: (Screen) -> Unit) {
     val beginVoiceTurn: (String) -> Unit = { text ->
         // Everything already here counts as read; only what answers this message is spoken.
         speaker.stop()
-        for (m in messages) if (!m.fromUser) read.addAll(paragraphs(m.text))
+        if (!codex || text.isBlank() || !prompts.open) {
+            for (m in messages) if (!m.fromUser) read.addAll(paragraphs(m.text))
+        }
         unprompted = false
         watching = false
         voiceTurn = true
         turnText = text.trim()
+        if (codex && turnText.isNotEmpty()) prompts = prompts.add(turnText, messages, clippedPrompt)
         turnAt = System.currentTimeMillis()
         turnDone = false
         spoke = false
@@ -2838,7 +2882,9 @@ fun ChatScreen(api: Api, chat: Screen.Chat, go: (Screen) -> Unit) {
         if (!Showing.awaitingVoice) Waiting.start(context, chat.title)
     }
     val say: (String) -> Unit = { text ->
-        if (Voice.on) beginVoiceTurn(text)
+        val earlier = prompts
+        val priorPending = pending
+        if (Voice.on) beginVoiceTurn(text) else prompts = CodexPrompts()
         sending = true
         pending = text
         error = null
@@ -2849,7 +2895,9 @@ fun ChatScreen(api: Api, chat: Screen.Chat, go: (Screen) -> Unit) {
                     // Queued in the thread: another message can go in while it works.
                     sending = false
                 } else {
-                    session = api.send(chat.project, session, text, queue = codex && busy && canQueue)
+                    val result = api.send(chat.project, session, text, queue = codex && busy && canQueue)
+                    sentAt = result.at
+                    session = result.session
                     // The bridge has it: from here Claude is working, not the message sending.
                     busy = true
                     sending = false
@@ -2861,8 +2909,16 @@ fun ChatScreen(api: Api, chat: Screen.Chat, go: (Screen) -> Unit) {
             } catch (e: Exception) {
                 error = "Not sent: ${e.message ?: "can't reach the bridge"}"
                 sending = false
-                pending = null
-                Waiting.notSent(context) // no reply is coming (dimmed, the effect on `expecting` waits for a redraw)
+                if (codex && Voice.on && earlier.open && prompts.open) {
+                    prompts = earlier
+                    turnText = earlier.latest?.text.orEmpty()
+                    pending = priorPending
+                    voiceTurn = true
+                } else {
+                    if (codex) { prompts = CodexPrompts(); voiceTurn = false }
+                    pending = null
+                    Waiting.notSent(context)
+                }
             }
         }
     }
@@ -3122,7 +3178,7 @@ fun ChatScreen(api: Api, chat: Screen.Chat, go: (Screen) -> Unit) {
             // (A long press opens the playback overlay, in conversation mode.)
             // (A message's long press comes first, and may already have opened it: one buzz.)
             onLongPress = { if (!ReadingOverlay.open && ReadingOverlay.longPress()) haptics.performHapticFeedback(HapticFeedbackType.LongPress) },
-        ) { voiceTurn = false; unprompted = false; watching = false; follow = false; speaker.stop() }
+        ) { prompts = prompts.closed(); voiceTurn = false; unprompted = false; watching = false; follow = false; speaker.stop() }
     } else Modifier).then(touchedNote)
     // Scrolled to the top, the title stops a little above the middle, clear of the model badge
     // (by default the list stops with the item after it in the middle, which can push the title
@@ -3159,7 +3215,7 @@ fun ChatScreen(api: Api, chat: Screen.Chat, go: (Screen) -> Unit) {
                         // Long-press one of Claude's messages to hear the chat from there on; a tap stops the reading.
                         val hold = if (m.fromUser || m.text.isBlank()) Modifier else Modifier.pointerInput(n, shown.size) {
                             detectTapGestures(
-                                onTap = { if (speaker.speaking) { voiceTurn = false; unprompted = false; watching = false; follow = false; speaker.stop() } },
+                                onTap = { if (speaker.speaking) { prompts = prompts.closed(); voiceTurn = false; unprompted = false; watching = false; follow = false; speaker.stop() } },
                                 onLongPress = {
                                     haptics.performHapticFeedback(HapticFeedbackType.LongPress)
                                     // (While a reply is read in conversation mode, the long press opens the playback overlay instead.)
@@ -3227,19 +3283,27 @@ fun ChatScreen(api: Api, chat: Screen.Chat, go: (Screen) -> Unit) {
                             }
                             // The bridge stops a chat it runs; one the Claude app runs is stopped there, through a Watch relay thread.
                             busy -> Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.fillMaxWidth()) {
-                                Note(if (stopping) "Stopping…" else if (cloud) "Thread is working…" else "$assistant is working…")
-                                if (queued > 0) Note("$queued queued. Stop clears the queue.")
+                                Note(if (stopping) "Stopping…" else if (desktop && queued > 0) "Waiting for desktop" else if (cloud) "Thread is working…" else "$assistant is working…")
+                                if (queued > 0) Note(if (desktop) "$queued queued" else "$queued queued. Stop clears the queue.")
                                 val id = session
-                                if (id != null && !stopping) {
+                                if (id != null && !stopping && (!desktop || queued > 0)) {
                                     CompactChip(
                                         onClick = {
+                                            prompts = prompts.closed()
+                                            val clearOnly = desktop
                                             stopping = true
                                             voiceTurn = false; unprompted = false; watching = false
                                             follow = false
                                             speaker.stop()
                                             scope.launch {
                                                 try {
-                                                    api.stop(chat.project, id)
+                                                    api.stop(chat.project, id, queueOnly = clearOnly)
+                                                    if (clearOnly) {
+                                                        pending = null
+                                                        queued = 0
+                                                        Waiting.stop(context)
+                                                        stopping = false
+                                                    }
                                                 } catch (e: CancellationException) {
                                                     throw e
                                                 } catch (e: Exception) {
@@ -3248,7 +3312,7 @@ fun ChatScreen(api: Api, chat: Screen.Chat, go: (Screen) -> Unit) {
                                                 }
                                             }
                                         },
-                                        label = { Text("Stop") },
+                                        label = { Text(if (desktop) "Clear queue" else "Stop") },
                                         colors = ChipDefaults.secondaryChipColors(),
                                     )
                                 }
@@ -3348,8 +3412,8 @@ fun PairConfirmScreen(ask: Screen.PairConfirm, cancel: () -> Unit) {
     ListScreen {
         item { Header("Pair?") }
         item { Note("Pair with ${ask.link.address.hostPort}?") }
-        item { Note("Key ${ask.link.pinStart}…: the same as on the bridge's setup page?") }
-        item { Note("Only if you just started this: it points the watch at that bridge.") }
+        item { Note("Does the key under Checks start with ${ask.link.pinStart}…?") }
+        item { Note("Only pair if you started setup and the keys match.") }
         item { RowChip("Pair", primary = true, onClick = ask.accept) }
         item { RowChip("Cancel", onClick = cancel) }
     }
@@ -3379,15 +3443,15 @@ fun SetupScreen(settings: Settings, go: (Screen) -> Unit, done: () -> Unit) {
         item {
             Note(
                 when {
-                    settings.pairedBeforeHttps && !paired -> "Paired before the bridge used https: pair again. Open Cuff Code on the phone and scan the pairing code on the bridge's setup page."
-                    !paired -> "To pair: open Cuff Code on the phone and scan the pairing code on the bridge's setup page."
-                    else -> "To change it, pair again: scan the code on the bridge's setup page with the phone app."
+                    settings.pairedBeforeHttps && !paired -> "Pair again to use HTTPS. In Cuff Code on your phone, scan the code from the bridge setup page."
+                    !paired -> "Open Cuff Code on your phone and scan the code from the bridge setup page."
+                    else -> "To switch bridges, use your phone to scan the new pairing code."
                 }
             )
         }
         item {
             RowChip("Connection", if (viaPhone) "Through phone" else "Watch Wi-Fi / LTE") {
-                go(Screen.Choice("Connection", listOf("Through phone" to "The phone reaches the computer", "Watch Wi-Fi / LTE" to "The watch reaches it itself"), if (viaPhone) 0 else 1) { i ->
+                go(Screen.Choice("Connection", listOf("Through phone" to "Use your phone’s network", "Watch Wi-Fi / LTE" to "Connect directly"), if (viaPhone) 0 else 1) { i ->
                     settings.viaPhone = i == 0
                     null
                 })
@@ -3470,8 +3534,11 @@ fun ModelScreen(api: Api, screen: Screen.Model, go: (Screen) -> Unit) {
             item { if (error == null) CircularProgressIndicator() else Note(error.orEmpty()) }
             return@ListScreen
         }
-        item { Note(listOf(now.name, now.effort.ifEmpty { "default effort" }).filter { it.isNotEmpty() }.joinToString(" · ").ifEmpty { "Not known yet" }) }
+        item { Note(listOf(now.name, now.effort.ifEmpty { now.reportedEffort.ifEmpty { "default effort" } }).filter { it.isNotEmpty() }.joinToString(" · ").ifEmpty { "Not known yet" }) }
         if (now.asked.isNotEmpty()) item { Note("Asked for ${now.asked}. Waiting for the Claude app…") }
+        if (codex && now.watchMode.isNotEmpty()) item {
+            WatchPermissions(api, screen, now, !applying) { info = it }
+        }
         item { Header("Model") }
         items(now.models, key = { "m:" + it.first }) { (id, name) ->
             RowChip(name, if (id == now.model) "Current" else null, primary = id == model, enabled = !fixed && !applying) {
@@ -3514,7 +3581,7 @@ fun ModelScreen(api: Api, screen: Screen.Model, go: (Screen) -> Unit) {
             item { Header("Context") }
             item {
                 val label = when (compacting) { 1 -> "Tap again to compact"; 2 -> "Compacting…"; 3 -> "Compacting in the chat"; else -> "Compact" }
-                RowChip(label, if (compacting == 0) "Sum up the chat to free its context" else null, primary = compacting == 1, enabled = compacting < 2) {
+                RowChip(label, if (compacting == 0) "Summarise to free up space" else null, primary = compacting == 1, enabled = compacting < 2) {
                     if (compacting == 0 || compacting == 3) { compacting = 1; return@RowChip }
                     compacting = 2
                     error = null
@@ -3542,3 +3609,83 @@ fun ModelScreen(api: Api, screen: Screen.Model, go: (Screen) -> Unit) {
     }
 }
 
+
+internal fun staleQueueFailure(failedAt: Long, sentAt: Long) = failedAt > 0 && failedAt < sentAt
+
+internal data class CodexPrompt(val text: String, val hash: String, val previous: Long?) {
+    fun newer(time: Long) = previous == null || time > previous
+}
+
+// Keep the 30 visible rows plus one starting turn and up to ten queued sends.
+// Closing ends carry-over, but keeps the boundaries for resuming interrupted speech.
+internal data class CodexPrompts(private val active: List<CodexPrompt> = emptyList(), val open: Boolean = false) {
+    val latest get() = active.lastOrNull()
+
+    fun add(text: String, all: List<Message>, clipped: ClippedPrompt? = null): CodexPrompts {
+        val clean = text.trim()
+        val hash = java.util.Base64.getUrlEncoder().withoutPadding().encodeToString(
+            java.security.MessageDigest.getInstance("SHA-256").digest(clean.toByteArray(Charsets.UTF_8))
+        )
+        val previous = all.lastOrNull { it.fromUser && it.text.trim() == clean }?.time
+            ?: clipped?.takeIf { it.hash == hash }?.time
+        val prompt = CodexPrompt(clean, hash, previous)
+        return CodexPrompts(if (open) active.takeLast(40) + prompt else listOf(prompt), true)
+    }
+
+    fun closed() = copy(open = false)
+    fun settled(listening: Boolean) = if (listening) this else closed()
+
+    private fun answerStart(all: List<Message>, clipped: ClippedPrompt?): Int? {
+        if (clipped != null && active.any { it.hash == clipped.hash && it.newer(clipped.time) }) return 0
+        val index = all.indexOfFirst { row ->
+            row.fromUser && active.any { it.text == row.text.trim() && it.newer(row.time) }
+        }
+        return if (index < 0) null else index + 1
+    }
+
+    fun before(all: List<Message>, clipped: ClippedPrompt? = null) = all.take(((answerStart(all, clipped) ?: 0) - 1).coerceAtLeast(0))
+
+    fun answers(all: List<Message>, desktop: Boolean, clipped: ClippedPrompt? = null): List<Message> {
+        if (active.isEmpty()) return all
+        if (desktop) return emptyList()
+        return all.drop(answerStart(all, clipped) ?: return emptyList())
+    }
+}
+
+internal fun badgeName(line: String): String {
+    val name = line.substringBefore(" \u00b7 ").substringBefore(" / ").trim()
+    val words = name.lowercase().split(Regex("[^a-z0-9]+"))
+    val claude = words.firstOrNull { it in setOf("opus", "sonnet", "haiku", "fable") }
+    if (claude != null) return "C\u00b7" + claude.take(2).uppercase()
+    val gpt = words.firstOrNull { it in setOf("astra", "sol", "luna", "mini", "nano", "codex", "pro") }
+    if (gpt != null) return "G\u00b7" + gpt.take(2).uppercase()
+    return name.replaceFirst(Regex("(?i)^gpt[- ]?"), "G\u00b7").take(7).ifEmpty { "?" }
+}
+
+@Composable
+private fun WatchPermissions(api: Api, chat: Screen.Model, now: ModelInfo, enabled: Boolean, update: (ModelInfo) -> Unit) {
+    val scope = rememberCoroutineScope()
+    var confirm by remember { mutableStateOf(false) }
+    var saving by remember { mutableStateOf(false) }
+    var error by remember { mutableStateOf("") }
+    val edit = now.watchMode == "workspace-write"
+    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+        Header("Permissions")
+        if (confirm) Note("Future watch turns can edit files in\n" + now.watchFolder)
+        RowChip(if (saving) "Saving..." else if (edit) "Workspace edits" else if (confirm) "Allow edits?" else "Read only",
+            if (edit) "Tap for read only" else if (confirm) "Tap again to confirm" else "Tap to allow edits",
+            enabled = enabled && !saving && (edit || now.watchFolder.isNotBlank())) {
+            if (!edit && !confirm) confirm = true
+            else scope.launch {
+                saving = true
+                error = ""
+                try {
+                    update(api.watchMode(chat.project, chat.session, if (edit) "read-only" else "workspace-write"))
+                } catch (e: CancellationException) { throw e }
+                catch (e: Exception) { error = e.message ?: "Could not save" }
+                finally { saving = false; confirm = false }
+            }
+        }
+        if (error.isNotEmpty()) Note(error)
+    }
+}

@@ -6,15 +6,15 @@ package dev.cuffcode
  * computer makes one), so the screen stays and says what is missing, in a line that fits a watch.
  */
 object VoiceMatchProblem {
-    const val NOT_SET_UP = "Voice match needs the dictation speech server. It isn't installed on your computer."
-    const val NO_PHONE = "No phone connected. Voice match records through the phone."
+    const val NOT_SET_UP = "Install the speech server on your computer to use Voice match."
+    const val NO_PHONE = "Connect your phone to record a voice sample."
     const val PHONE_BLOCKED = "The phone can't reach the speech server on your computer."
-    const val NOT_STARTED = "The speech server on your computer didn't start. Its log there says why."
+    const val NOT_STARTED = "The speech server didn’t start. Check the server log on your computer."
     const val NOT_READY = "The speech server on your computer isn't ready. Try again in a moment."
-    const val NOT_HEARD = "Didn't hear you: read the text aloud"
-    const val NOT_SAVED = "Nothing was saved. Tap Again to record your voice once more."
-    const val NO_MODEL = "Voice match isn't set up on your computer: its voice model is missing. Nothing was saved."
-    const val NO_ANSWER = "Nothing was saved: your computer didn't answer in time. Tap Again to try once more."
+    const val NOT_HEARD = "No speech detected. Read the text aloud."
+    const val NOT_SAVED = "Recording not saved. Tap Again to retry."
+    const val NO_MODEL = "Recording not saved. Install the Voice match model on your computer."
+    const val NO_ANSWER = "Your computer took too long to respond. Recording not saved. Tap Again to retry."
 
     /**
      * What the computer answered a voice sample with ([said]: the text of its answer): null when it saved

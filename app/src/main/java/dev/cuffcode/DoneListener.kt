@@ -96,7 +96,7 @@ class DoneListener : WearableListenerService() {
         val pair = runCatching { JSONObject(String(data)) }.getOrNull()
         val link = BridgeUrl.Link.parse(pair?.optString("link"))
         val reply = if (link == null) {
-            JSONObject().put("ok", false).put("error", "That is not a pairing code of the bridge (it needs its https address, token and pin): update the phone app and scan the code again")
+            JSONObject().put("ok", false).put("error", "Invalid pairing code. Update Cuff Code on your phone and scan the code again.")
         } else {
             Settings(this).pair(link)
             Paired.count++

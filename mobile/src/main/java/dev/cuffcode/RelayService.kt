@@ -129,7 +129,7 @@ class RelayService : WearableListenerService() {
                     val head = StringBuilder()
                     while (true) { val c = input.read(); if (c < 0 || c == '\n'.code) break; head.append(c.toChar()) }
                     val where = JSONObject(head.toString())
-                    if (!Bridge.allows(this, where.getString("url"), Bridge.pinIn(where))) throw Exception("That is not the bridge this phone relays for")
+                    if (!Bridge.allows(this, where.getString("url"), Bridge.pinIn(where))) throw Exception("This phone is paired with a different bridge")
                     var last = false
                     // Whether the watch says this is a voice sample (for Voice match) or a message; an older watch doesn't say.
                     BridgeSpeech.stream(this, where.getString("url"), where.getString("token"), where.optDouble("pause", 2.0), input, BridgeSpeech.sampleOf(where)) { line ->
@@ -150,7 +150,7 @@ class RelayService : WearableListenerService() {
         val url = request.getString("url")
         // Only the bridge: not a way into whatever else this phone's network holds. The watch is told
         // the phone can't reach it, and tries its own Wi-Fi.
-        if (!Bridge.allows(this, url, Bridge.pinIn(request))) return JSONObject().put("code", 0).put("error", "That is not the bridge this phone relays for")
+        if (!Bridge.allows(this, url, Bridge.pinIn(request))) return JSONObject().put("code", 0).put("error", "This phone is paired with a different bridge")
         val conn = Bridge.open(this, url)
         try {
             conn.connectTimeout = 8_000

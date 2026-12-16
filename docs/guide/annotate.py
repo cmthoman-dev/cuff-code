@@ -55,7 +55,7 @@ CALLOUTS = {
     # The reading's volume at the right edge while the dial turns: no callouts.
     "chat-reading-volume": [],
     "project-reading": [],
-    "chat-bar": [(216, 36), (240, 56)],
+    "chat-bar": [(181, 33), (266, 49)],
     "model": [(395, 222), (240, 335), (240, 417)],
     "details": [(240, 160), (240, 275), (240, 345)],
     "helpers": [(240, 226), (240, 330)],

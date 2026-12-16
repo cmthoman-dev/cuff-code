@@ -13,6 +13,9 @@ function fake() {
   const window = { usedPercent: work ? 73 : 25, resetsAt: 2100000000, windowDurationMins: 10080 };
   const threads = [{ id: session, name: 'Existing', model: 'gpt-a', reasoningEffort: 'low', updatedAt: Date.now() / 1000, cwd: 'work' }];
   const history = new Map();
+  let transient = false;
+  let locked = Number(process.env.TEST_WRITER || 0);
+  if (process.env.TEST_ACTIVE) threads[0].status = { type: 'active' };
   let sequence = 0;
   const waiting = new Map();
   const write = o => console.log(JSON.stringify(o));
@@ -54,18 +57,41 @@ function fake() {
         threads.unshift({ id: next, preview: 'New', updatedAt: Date.now() / 1000 });
         return send({ thread: threads[0] });
       case 'thread/resume':
+        if (locked-- > 0) {
+          transient = !!process.env.TEST_TRANSIENT;
+          return write({ id, error: { message: 'thread already has an active writer' } });
+        }
         if (typeof p.config?.['features.default_mode_request_user_input'] !== 'boolean') throw Error('Questions were not configured');
         if (p.sandbox !== 'read-only' || !['never', 'on-request'].includes(p.approvalPolicy)) throw Error('Unexpected permissions');
+        if (process.env.TEST_SLOW_RESUME && locked < -1) {
+          return setTimeout(() => send({ thread: threads.find(t => t.id === threadId) }), 800);
+        }
         return send({ thread: threads.find(t => t.id === threadId) });
       case 'thread/goal/get': return send({ goal: null });
       case 'thread/backgroundTerminals/list': return send({ data: history.get(threadId)?.[0]?.status !== 'inProgress' ? [] : [{ itemId: 'term', command: 'npm test', processId: '12' }] });
       case 'thread/read': return send({ thread: { parentThreadId: session, model: 'gpt-b' } });
-      case 'thread/turns/list': return send({ data: history.get(threadId) || [] });
+      case 'thread/turns/list':
+        if (transient && p.limit === 1) {
+          transient = false;
+          return write({ id, error: { message: 'Temporary read failure' } });
+        }
+        if (process.env.TEST_WINDOW) {
+          const count = Number(require('node:fs').readFileSync(require('node:path').join(process.env.FAKE_DIR, 'count'), 'utf8'));
+          const content = [{ type: 'text', text: process.env.TEST_WINDOW }];
+          const items = [{ type: 'userMessage', content }, ...Array.from({ length: count }, (_, i) => ({ type: 'agentMessage', text: 'Reply ' + i }))];
+          return send({ data: [{ startedAt: 1, status: 'completed', items }] });
+        }
+        return send({ data: history.get(threadId) || [] });
       case 'thread/compact/start':
         send({});
         write({ method: 'turn/started', params: { threadId, turn: { id: 'compact' } } });
         return write({ method: 'turn/completed', params: { threadId, turn: { id: 'compact' } } });
       case 'turn/start': {
+        if (process.env.TEST_START_FAIL && p.input[0].text.endsWith('fail me')) {
+          return write({ id, error: { message: 'Failed to start' } });
+        }
+        require('node:fs').appendFileSync(require('node:path').join(process.env.FAKE_DIR, 'inputs.jsonl'),
+          JSON.stringify({ text: p.input[0].text, policy: p.sandboxPolicy }) + '\n');
         require('node:fs').appendFileSync(require('node:path').join(process.env.FAKE_DIR, 'turns.jsonl'), JSON.stringify({ model: p.model, effort: p.effort, work }) + '\n');
         write({ method: 'thread/tokenUsage/updated', params: { threadId, tokenUsage: { last: { totalTokens: 105 }, total: { totalTokens: 10000 }, modelContextWindow: 300 } } });
         const turn = { id: 'turn' + ++sequence, status: 'inProgress', startedAt: Date.now() / 1000,
@@ -92,7 +118,8 @@ function fake() {
         }
         if (text.endsWith('queue first')) {
           setTimeout(() => {
-            turn.status = 'completed';
+            turn.status = process.env.TEST_TURN_ERROR ? 'failed' : 'completed';
+            if (process.env.TEST_TURN_ERROR) turn.error = { message: 'Usage limit' };
             write({ method: 'turn/completed', params: { threadId, turn } });
           }, 800);
           return;

@@ -3779,20 +3779,22 @@ function modelChoices(recs) {
     .map((id) => ({ id, name: modelName(id) }));
 }
 
-// The model a transcript's last reply came from.
-function transcriptModel(file) { return transcriptModelAt(file).model; }
-// The model of the latest reply, and when it was written.
+// Use only the latest main-thread reply. Reported effort is display-only.
 function transcriptModelAt(file) {
   try {
     const size = fs.statSync(file).size;
     const start = Math.max(0, size - CHUNK);
     const lines = readChunk(file, start, size - start).split('\n');
     for (let i = lines.length - 1; i >= 0; i--) {
-      const m = /"type":"assistant"/.test(lines[i]) && /"model":"([^"<]+)"/.exec(lines[i]);
-      if (m && !lines[i].includes('"isSidechain":true')) return { model: m[1], at: Date.parse((/"timestamp":"([^"]+)"/.exec(lines[i]) || [])[1] || '') || 0 };
+      if (!lines[i].includes('"assistant"')) continue;
+      let row;
+      try { row = JSON.parse(lines[i]); } catch { continue; }
+      const model = row.message?.model;
+      if (row.type !== 'assistant' || row.isSidechain || typeof model !== 'string' || !model || model.startsWith('<')) continue;
+      return { model, at: Date.parse(row.timestamp) || 0, effort: EFFORTS.includes(row.effort) ? row.effort : '' };
     }
   } catch {}
-  return { model: '', at: 0 };
+  return { model: '', at: 0, effort: '' };
 }
 const modelSwitched = new Map(); // session id -> when a change from the watch took
 
@@ -3846,7 +3848,8 @@ function modelInfo(project, session) {
   const own = modelPrefs[session] || {};
   const live = !!(rec && rec.cloud) && !bridgeRuns(session);
   const took = bridgeRuns(session) ? chatOptions(session) : null; // the app's chat, run by the bridge
-  const model = live ? rec.model : (took && took.model) || own.model || transcriptModel(transcriptFile(project, session)) || (rec && rec.model) || MODEL;
+  const latest = transcriptModelAt(transcriptFile(project, session));
+  const model = live ? rec.model : (took && took.model) || own.model || latest.model || (rec && rec.model) || MODEL;
   const effort = live ? rec.effort : (took && took.effort) || own.effort || '';
   const asked = modelRequests.get(session);
   let waiting = live && asked && !asked.problem && Date.now() - asked.at < 10 * 60_000 && (asked.model !== rec.model || asked.effort !== rec.effort);
@@ -3883,13 +3886,14 @@ function modelInfo(project, session) {
   // What the app shows can be wrong (it has shown one model while replies came from another): the
   // transcript says which model wrote the latest reply.
   if (live && !problem) {
-    const { model: actual, at } = transcriptModelAt(transcriptFile(project, session));
+    const { model: actual, at } = latest;
     const family = (id) => modelName(id).split(' ')[0].toLowerCase();
     // A reply from before a change doesn't count.
     if (actual && at > (modelSwitched.get(session) || 0) && rec.model && family(actual) !== family(rec.model)) problem = 'The app shows ' + modelName(rec.model) + ', but the latest reply came from ' + modelName(actual) + '.';
   }
   return {
     model, name: modelName(model), effort,
+    reportedEffort: !effort && model === latest.model && latest.at > (modelSwitched.get(session) || 0) ? latest.effort : '',
     // How a change is made: by the bridge on its own runs, through a relay thread, or only in the app.
     how: !live ? 'bridge' : modelHelper(idx, rec) ? 'relay' : 'app',
     // Whether the chat runs as a background session with Remote Control (shows in the Claude apps).
@@ -3981,7 +3985,7 @@ function modelLine(project, session) {
   const hit = modelLines.get(session);
   if (hit && Date.now() - hit.at < 30_000) return hit.line;
   let line = '';
-  try { const i = modelInfo(project, session); line = [i.name, i.effort].filter(Boolean).join(' · '); } catch {}
+  try { const i = modelInfo(project, session); line = [i.name, i.effort || i.reportedEffort].filter(Boolean).join(' · '); } catch {}
   modelLines.set(session, { at: Date.now(), line });
   return line;
 }
@@ -5072,7 +5076,7 @@ async function route(req) {
     checkIds(body.project, body.session);
     if (!body.session) throw httpError(400, 'Bad session');
     const from = relayFrom(body);
-    if (isCodex(body.project)) return openCodex(body.project).stop(body.session);
+    if (isCodex(body.project)) return openCodex(body.project).stop(body.session, body.queueOnly === true, from);
     return await stopTurn(body.project, body.session, from);
   }
   if (key === 'GET /api/archived') return { sessions: archivedList() };
@@ -5293,6 +5297,8 @@ async function route(req) {
     const body = await readBody(req);
     checkIds(body.project, body.session);
     if (!body.session) throw httpError(400, 'Bad session');
+    if (isCodex(body.project) && body.watchMode !== undefined)
+      return openCodex(body.project).watchMode(body.session, body.watchMode);
     if (isCodex(body.project)) return openCodex(body.project).setModel(body.session, body.model, body.effort);
     modelLines.delete(body.session);
     // Opt a chat out of (or back into) background sessions with Remote Control. Out: its session is
@@ -5362,36 +5368,36 @@ const CONFIG_FILE = path.join(STATE_DIR, 'config.json');
 const setupGuard = createSetupGuard(path.join(STATE_DIR, 'setup-key'));
 process.on('exit', () => setupGuard.remove());
 const SETUP_KEYS = [
-  ['CUFF_HOST', '127.0.0.1', 'Listen address. 0.0.0.0 lets your home network reach the bridge.'],
+  ['CUFF_HOST', '127.0.0.1', 'Use your computer’s home network IP address. 0.0.0.0 listens on all interfaces.'],
   ['CUFF_PORT', '8477', 'Listen port.'],
   ['CUFF_CLAUDE', '1', '0 disables Claude discovery and accounts. Restart after changing.'],
   ['CUFF_CLAUDE_BIN', 'claude', 'The Claude Code CLI to run.'],
   ['CUFF_MODEL', '', "Model for bridge-run sessions that have no choice of their own (empty: Claude Code's default)."],
   ['CUFF_PERMISSION_MODE', '', 'Permission mode for bridge-run chats, e.g. acceptEdits.'],
-  ['CUFF_TIMEOUT_MS', '900000', 'Longest a turn of a bridge-run chat may go without output, in ms.'],
-  ['CUFF_KEEP_OPEN_MIN', '10', "Minutes a chat's CLI process stays open without a message."],
-  ['CUFF_KEEP_OPEN_MAX', '3', 'How many chat processes stay open at once.'],
-  ['CUFF_RC', '1', 'Run chats as Claude Code background sessions with Remote Control (they show in the Claude apps). 0: the older way, a process of the bridge per chat.'],
-  ['CUFF_RC_IDLE_HOURS', '24', 'Hours after which an idle background session is stopped (the next message starts it again). 0: never.'],
-  ['CUFF_RELAY_RENEW', '', "1 lets the bridge ask a coordinator for a fresh Watch relay thread when the old one's context is full."],
-  ['CUFF_RELAY_RENEW_AT', '500000', 'Tokens at which a Watch relay thread is renewed.'],
+  ['CUFF_TIMEOUT_MS', '900000', 'How long the bridge waits for output before stopping a turn, in milliseconds.'],
+  ['CUFF_KEEP_OPEN_MIN', '10', "Minutes to keep a chat process running after the last message."],
+  ['CUFF_KEEP_OPEN_MAX', '3', 'Maximum number of chat processes to keep open.'],
+  ['CUFF_RC', '1', 'Use 1 for Remote Control sessions that appear in the Claude apps. Use 0 to run a separate local process for each chat.'],
+  ['CUFF_RC_IDLE_HOURS', '24', 'Hours before an idle session stops. A new message restarts it. Set to 0 to keep sessions running.'],
+  ['CUFF_RELAY_RENEW', '', "Set to 1 to request a new Watch relay thread when the current one reaches its token limit."],
+  ['CUFF_RELAY_RENEW_AT', '500000', 'Token limit for renewing a Watch relay thread.'],
   ['CUFF_CODEX', '0', '1 enables Codex chats. Paired devices and all approved MCP readers can read them. Restart after changing.'],
-  ['CUFF_CODEX_APPROVALS', '0', '1 lets watch-started turns request one-time command approvals. Review the command before allowing it. Restart after changing.'],
+  ['CUFF_CODEX_APPROVALS', '0', '1 enables one-time command approvals and the per-chat workspace edit switch on the watch. Review the command before allowing it. Restart after changing.'],
   ['CUFF_CODEX_BIN', 'codex', 'Path to the Codex executable.'],
   ['CUFF_CODEX_CWD', '', 'Folder for new Codex chats (default: your home folder).'],
-  ['CUFF_CLAUDE_CONFIG_DIR', '', "Claude Code's own folder: login, settings, chats (empty: CLAUDE_CONFIG_DIR, or .claude in your profile)."],
-  ['CUFF_DESKTOP_DIR', '', "The Claude desktop app's data folder (empty: found automatically)."],
+  ['CUFF_CLAUDE_CONFIG_DIR', '', "Folder for Claude Code logins, settings and chats. Leave blank to use CLAUDE_CONFIG_DIR or the .claude folder in your profile."],
+  ['CUFF_DESKTOP_DIR', '', "Claude desktop data folder. Leave blank to detect it automatically."],
   ['CUFF_TTS_DISTRO', 'tontaube', 'WSL distro holding the speech server.'],
   ['CUFF_TTS_BITRATE', '64k', "Opus bitrate of the computer's voice: 32k, 64k, 96k or 128k."],
-  ['CUFF_TTS_BUFFER_SEC', '4.8', 'Seconds of speech the Natural voice (graphics card) makes before sending any: 0.4 to 6.0, in steps of 0.4. More: fewer pauses mid-reading, a later start.'],
-  ['CUFF_TTS_CPU_BUFFER_SEC', '6.0', 'The same for Natural (CPU), which is only about as fast as speech: 0.4 to 6.0, in steps of 0.4.'],
-  ['CUFF_TTS_WATCH_LEAD_SEC', '1.5', 'Seconds of sound the watch waits for before it plays (and again after running dry): 0.2 to 3.5.'],
-  ['CUFF_TTS_LOAD_SEC', '150', 'Seconds the Natural voice may take to load on the graphics card before Flash stands in.'],
-  ['CUFF_TTS_IDLE_MIN', '10', 'Minutes without speech before the Natural voice (graphics card) is unloaded.'],
+  ['CUFF_TTS_BUFFER_SEC', '4.8', 'How much audio to buffer for Natural (GPU). Choose 0.4 to 6.0 seconds in steps of 0.4. A longer buffer delays playback but reduces interruptions.'],
+  ['CUFF_TTS_CPU_BUFFER_SEC', '6.0', 'Audio buffer for Natural (CPU). Choose 0.4 to 6.0 seconds in steps of 0.4. The CPU generates speech at roughly playback speed.'],
+  ['CUFF_TTS_WATCH_LEAD_SEC', '1.5', 'How much audio the watch buffers before starting or resuming playback (0.2 to 3.5 seconds).'],
+  ['CUFF_TTS_LOAD_SEC', '150', 'Seconds to wait for Natural to load on the GPU before switching to Flash.'],
+  ['CUFF_TTS_IDLE_MIN', '10', 'Minutes of silence before the bridge unloads Natural from the GPU.'],
   ['CUFF_TTS_CPUS', '', "Logical CPUs of the WSL VM that the read-aloud voice's server may use, e.g. 8-15 (ranges and commas; numbered inside WSL). Empty: all. This limits which and how many vCPUs it uses; Windows still decides which cores of this computer they run on.", { label: 'Read-aloud voice: CPUs (inside WSL)', cpus: 'wsl' }],
   ['CUFF_STT_CPUS', '', 'Logical CPUs the dictation and voice-match server may use, e.g. 8-15 or 2,5,9-11, to keep it off cores busy with builds. Empty: all.', { label: 'Dictation and voice match: CPUs', cpus: 'host' }],
-  ['CUFF_STT_DEVICE', '', "Where dictation runs. Empty: an NVIDIA graphics card while it is quick, and the processor whenever the card is busy with a game or an editor (or when there is no card). cpu: the processor only. cuda: the card only."],
-  ['CUFF_STT_LOG_TEXT', '', "1 puts what was said in the dictation log (stt.log), for looking into a bad transcript. Off: lengths, times and scores only."],
+  ['CUFF_STT_DEVICE', '', "Leave blank to use an NVIDIA GPU when available and switch to the CPU when the GPU is busy. Set cpu or cuda to use only that device."],
+  ['CUFF_STT_LOG_TEXT', '', "Set to 1 to save dictated text in stt.log for troubleshooting. By default the log contains only lengths, timings and scores."],
   ['CUFF_LOG', '', '1 prints each request the bridge receives.'],
   ['node', '', 'Node.js for start.ps1, when it is not on the PATH.'],
 ];

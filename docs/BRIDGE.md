@@ -258,32 +258,33 @@ the installer of the new version with `-Dictation` / `-Tts` when a release chang
 
 ## Setup page
 
-On the bridge computer, double-click the Cuff Code icon in the notification area (Windows), or run
-`node bridge/start.js --setup` (Windows: `bridge\start.ps1 -Setup`). It edits the settings below,
-adds, re-signs and removes claude.ai accounts, pairs the watch and restarts the bridge.
+On Windows, double-click the Cuff Code icon in the notification area. You can also run
+`node bridge/start.js --setup` or `bridge\start.ps1 -Setup` on the computer running the bridge.
+From this page you can manage accounts, pair a watch, edit settings and restart the bridge.
 
-Only a browser on that computer can use it, and only one you opened it from: each start of the
-bridge makes a random key and keeps it in `~/.cuffcode/setup-key`, a file only you can read.
-The tray icon and `start.js --setup` read it and open `http://localhost:8477/setup?key=...` (your
-port, if you changed it). The first request with the key trades it for a cookie (`HttpOnly`,
-`SameSite=Strict`, twelve hours) and the key stops working, so the link works once; every request
-under `/setup` needs the cookie, the page itself and `GET /setup/pairing` too. A program that only
-runs on the computer, and so can't read that file, gets a 403. Typing `localhost:8477/setup` into the
-browser does not open the page; it says how to. After a restart (the Restart button too) the page
-has to be opened again, as the new bridge has a new key.
+**Open the page from the launcher each time you restart the bridge.** If you type
+`localhost:8477/setup` directly into a new browser session, you’ll see instructions for
+opening the page.
 
-**Versions** lists the version of every part: the bridge's own (and whether it is a release candidate or runs
-from a git checkout), and the watch app's and the phone app's as they last said them, with when that was. An app
-the bridge has not heard from since 2.2.0 reads *not heard from yet*. The watch lists the same under
-**Settings → About**, and the phone app under **Versions**.
+At startup, the bridge generates a random key and stores it in `~/.cuffcode/setup-key`
+with access limited to your account. The tray icon and `start.js --setup` read that file
+and open a single-use link at `http://localhost:8477/setup?key=...` on the configured port.
+The first request exchanges the key for a cookie that lasts 12 hours (`HttpOnly`,
+`SameSite=Strict`). Every subsequent request under `/setup` requires that cookie,
+including the page itself and `GET /setup/pairing`. Unauthorised local requests receive a 403.
 
-**Checks** shows, with a tick or a warning each: whether the Claude Code CLI is signed in (at least
-one account), whether the Claude desktop app's data was found (a warning here is only the app being
-absent: its Projects and sessions then do not show), whether the bridge is reachable from the network
-or only from this computer, whether the phone and watch get https (with the first characters of the
-pin), a warning when it listens on every network interface, a warning naming the address of the last
-plain-http request for the phone and watch's API that was refused (a phone or watch paired before
-the bridge used https, or a route of your own that sends plain http), and the Node.js version.
+**Versions** shows the bridge version, including release candidate or Git checkout details, and
+the last time each app reported its version. If you see *version not reported yet*, open the app
+and check the connection. Version reporting requires app version 2.2.0 or later. You can also
+check versions on your watch under **Settings → About** or on your phone under **Versions**.
+
+**Checks** shows whether you’re signed in to the Claude Code CLI and whether Cuff Code found
+Claude desktop data. Without that data, desktop projects and sessions won’t appear.
+
+You can also check the Node.js version, network access, HTTPS status and the first characters
+of the bridge key fingerprint. A warning appears if the bridge listens on all network interfaces.
+If a device tries to use plain HTTP, you’ll see the address of the last rejected request.
+Check for an old pairing or a proxy that forwards traffic over HTTP.
 
 **Settings** lists the settings of the [table below](#settings) that are worth editing on a page,
 with their defaults and a line about each (and `node` for `start.ps1`). The rest are left to
@@ -304,18 +305,20 @@ bridge and refuses a malformed or out-of-range one with the reason ([CPU lists](
 example one copied into `config.json` from a bigger PC. These two are bridge settings only: the
 watch's own Settings screen does not show them. Restart the bridge after saving.
 
-**Pairing** needs no adb. **Show pairing code** draws a QR code (and a link,
-`cuffcode://pair?url=...&token=...&pin=...`) holding the bridge's address, token and the pin of its
-https key, which the phone app scans and passes to the watch over the Wear OS link
-([Pair the watch](SETUP.md#pair-the-watch-no-adb)). The address is `https://` and this computer's
-own by default; whatever address you give (a route of your own included), the code holds the pin,
-as the apps check the bridge's key on every route. A plain `http://` address is refused, even this
-computer's, as the apps would refuse such a code. The code is fetched from `GET /setup/pairing`
-only when you press the button, is hidden again after two minutes, and, like the rest of the page,
-is never served to another computer or to a program that doesn't hold the page's cookie. Under **With adb instead** the page shows the command
-that starts the watch app with that same pairing link (`--es link`), which the watch parses as the
-phone app does; the watch takes no address, token or pin on their own, and asks before saving,
-showing the address and the start of the pin. That command has the token in it (as an adb argument, visible to programs that list processes and to any command log); the bridge never logs it, and the page only puts it on the clipboard when you press Copy command.
+**Pairing** starts when you click **Show pairing code**. [Scan the QR code](SETUP.md#pair-the-watch-no-adb)
+with your phone to send the bridge address, token and key fingerprint to your watch over Wear OS.
+The link contains the same information (`cuffcode://pair?url=...&token=...&pin=...`).
+
+The default address is your computer’s HTTPS address. If you enter a different address, the apps
+still check the same bridge key. The setup page rejects plain HTTP addresses. It requests
+`GET /setup/pairing` only when you click the button and hides the code after two minutes.
+Only a browser on the bridge computer with a valid setup cookie can fetch the code.
+
+**With adb instead** shows a command that passes the full pairing link to the watch app
+(`--es link`). The app requires all three values and asks you to confirm the address and
+key fingerprint before saving. **Keep the command private.** Its token may appear in process
+listings or command history. The bridge never logs it. The page only copies the command to
+the clipboard when you click **Copy command**.
 
 On Windows the bridge also puts an icon in the notification area while it runs: double-click it
 for the setup page, or right-click to open the log, restart or stop the bridge. `CUFF_TRAY=0`
@@ -323,8 +326,8 @@ turns the icon off.
 
 ## https on the home network
 
-The phone, and the watch when it goes by its own Wi-Fi, reach the bridge over https only, held to
-its key whatever the route; plain http is for the computer's own tools, on the computer itself.
+Your phone and watch use HTTPS and verify the bridge key even when you connect through a
+tunnel. Only tools running on the bridge computer can use plain HTTP.
 
 - **One port, both protocols** (`bridge/listen.js`). Each listener is a plain TCP server that looks at
   the first byte of a new connection: a TLS handshake starts with `0x16`, an http request with a

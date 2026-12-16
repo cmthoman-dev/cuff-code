@@ -116,3 +116,29 @@ test('ChatGPT to Claude carries its own header and cannot embed relay instructio
   }
   assert.strictEqual(duetRows([{ ...msg, ok: true, time: Date.now() }])[0].where, 'ChatGPT');
 });
+
+test('Claude reports default effort for display without pinning it as a preference', async t => {
+  const b = require('./test-bridge.js').make();
+  t.after(() => b.stop());
+  const work = b.at('work'), project = b.encodeCwd(work);
+  const chats = ['medium', 'unknown', undefined].map(effort => {
+    const session = require('node:crypto').randomUUID();
+    const file = b.transcript(work, session);
+    const entry = JSON.parse(require('node:fs').readFileSync(file, 'utf8').trim().split('\n').at(-1));
+    require('node:fs').appendFileSync(file, [
+      { ...entry, effort: 'high' }, { ...entry, effort }, { ...entry, isSidechain: true, effort: 'max' }
+    ].map(row => JSON.stringify(row)).join('\n') + '\n');
+    return { session, query: '?' + new URLSearchParams({ project, session }) };
+  });
+  await b.start();
+  const get = async path => (await b.ask('GET', '/api/' + path)).json;
+  for (const [i, chat] of chats.entries()) {
+    const m = await get('model' + chat.query);
+    assert.equal(m.effort, '');
+    assert.equal(m.reportedEffort, i === 0 ? 'medium' : '');
+    assert.equal((await get('messages' + chat.query)).model, i === 0 ? 'Opus 5.5 \u00b7 medium' : 'Opus 5.5');
+  }
+  const choice = (await b.ask('POST', '/api/model', { project, session: chats[0].session, effort: 'low' })).json;
+  assert.equal(choice.effort, 'low');
+  assert.equal(choice.reportedEffort, '');
+});
