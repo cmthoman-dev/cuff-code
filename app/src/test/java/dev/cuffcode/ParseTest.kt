@@ -71,6 +71,8 @@ class ParseTest {
         val both = first.add("B", emptyList())
         fun heard(p: CodexPrompts, rows: List<Message>) = p.answers(rows, false).filterNot { it.fromUser }.map { it.text }
         assertEquals(listOf("first", "second"), heard(both, a + b))
+        assertEquals(listOf("first", "second"), heard(first.settled(listening = true).add("B", a), a + b))
+        assertEquals(listOf("second"), heard(first.settled(listening = false).add("B", a), a + b))
         assertEquals(listOf("second"), heard(both, b))
         assertEquals(listOf("first"), heard(first, a))
         assertEquals(listOf("second"), heard(first.closed().add("B", a), a + b))

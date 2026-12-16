@@ -2828,7 +2828,8 @@ fun ChatScreen(api: Api, chat: Screen.Chat, go: (Screen) -> Unit) {
             if (!busy && !waiting) {
                 if (!settled) {
                     settled = true
-                    prompts = prompts.closed()
+                    // A reply arriving while dictating the next prompt is still unread.
+                    prompts = prompts.settled(listening)
                     sending = false
                     waiting = false
                     pending = null
@@ -3623,6 +3624,7 @@ internal data class CodexPrompts(val first: CodexPrompt? = null, val latest: Cod
     }
 
     fun closed() = copy(open = false)
+    fun settled(listening: Boolean) = if (listening) this else closed()
 
     private fun boundary(all: List<Message>): Int =
         first?.indexIn(all)?.takeIf { it >= 0 } ?: latest?.indexIn(all) ?: -1
