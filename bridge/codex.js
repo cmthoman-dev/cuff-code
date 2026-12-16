@@ -57,7 +57,7 @@ function connect(bin, home, event, closed, incoming) {
     if (!request) return;
     pending.delete(msg.id);
     if (/already has an active writer/i.test(msg.error?.message)) {
-      request.reject(fail(409, 'This Codex chat is open elsewhere. Close it there before sending.'));
+      request.reject(Object.assign(fail(409, 'This Codex chat is open elsewhere.'), { writerBusy: true }));
     } else if (msg.error) request.reject(fail(502, 'Codex: ' + String(msg.error.message).slice(0, 240)));
     else request.resolve(msg.result);
   });
@@ -110,6 +110,12 @@ function create({ notify = () => {}, approval, permission = () => null, project 
   const releasing = new Map(), turns = new Map(), sending = new Set(), loaded = new Set(), finished = new Map();
   const activity = require('./codex-activity.js').activity(project, notify, approval);
   const monitors = new Map();
+  const waiting = new Map(), edits = new Set();
+  function sandboxPolicy(id, watch) {
+    return watch && edits.has(id)
+      ? { type: 'workspaceWrite', writableRoots: [], networkAccess: false, excludeTmpdirEnvVar: true, excludeSlashTmp: true }
+      : { type: 'readOnly', networkAccess: false };
+  }
   const queued = new Map(), interactive = new Set(), draining = new Set();
   const stats = metrics({ call, home, name, state, project });
   let signingIn = false, disconnected = false;
@@ -120,7 +126,7 @@ function create({ notify = () => {}, approval, permission = () => null, project 
     clearTimeout(idleTimer);
     idleTimer = setTimeout(() => {
       if (!rpc || loaded.size || turns.size || signingIn) return;
-      if (sending.size || !rpc.closeIfIdle()) retire();
+      if (waiting.size || sending.size || !rpc.closeIfIdle()) retire();
     }, 3000);
     idleTimer.unref();
   }
@@ -179,7 +185,7 @@ function create({ notify = () => {}, approval, permission = () => null, project 
     const input = queued.get(id).shift();
     draining.add(id);
     try {
-      const { turn } = await call('turn/start', { threadId: id, input, approvalPolicy: approval ? 'on-request' : 'never' });
+      const { turn } = await call('turn/start', { threadId: id, input, sandboxPolicy: sandboxPolicy(id, true), approvalPolicy: approval ? 'on-request' : 'never' });
       if (finished.get(id)?.id !== turn.id && turn.status === 'inProgress') turns.set(id, turn.id);
     } catch (e) {
       queued.delete(id);
@@ -211,6 +217,8 @@ function create({ notify = () => {}, approval, permission = () => null, project 
       for (const timer of monitors.values()) clearTimeout(timer);
       monitors.clear();
       for (const [session, list] of queued) if (list.length) notify({ project, session, time: Date.now(), text: 'Codex disconnected. Queued messages were not sent.' });
+      for (const pending of waiting.values()) clearTimeout(pending.timer);
+      waiting.clear();
       queued.clear();
       interactive.clear();
     }, (msg, reply) => activity.request(msg, reply, interactive.has(msg.params?.threadId)));
@@ -238,7 +246,7 @@ function create({ notify = () => {}, approval, permission = () => null, project 
     if (!t && !loaded.has(id)) throw fail(404, 'Unknown Codex chat');
     return t || (await call('thread/read', { threadId: id })).thread;
   }
-  const busy = t => draining.has(t.id) || turns.has(t.id) || sending.has(t.id) || t.status?.type === 'active';
+  const busy = t => waiting.has(t.id) || draining.has(t.id) || turns.has(t.id) || sending.has(t.id) || t.status?.type === 'active';
   const chatTitle = t => title(t, project === PROJECT ? 'Codex' : name);
   async function sessions() {
     return (await list()).map(t => ({ project, accountId: project, id: t.id, title: chatTitle(t),
@@ -282,13 +290,39 @@ function create({ notify = () => {}, approval, permission = () => null, project 
       items.at(-1).time = done.time;
     }
     const [m, usage] = await Promise.all([stats.info(t), stats.figures()]);
+    const desktop = !loaded.has(threadId) && (waiting.has(threadId) || t.status?.type === 'active' || last?.status === 'inProgress');
     return { messages: items, ...activity.question(threadId), permission: permission(threadId), queued: queued.get(threadId)?.length || 0,
-      canQueue: turns.has(threadId) && interactive.has(threadId) && !permission(threadId) && !activity.question(threadId).ask, busy: busy(t) || last?.status === 'inProgress', context: m.context, model: m.line, effort: m.effort, usage,
+      desktop, canQueue: (desktop || (turns.has(threadId) && interactive.has(threadId))) && !permission(threadId) && !activity.question(threadId).ask, busy: busy(t) || last?.status === 'inProgress', context: m.context, model: m.line, effort: m.effort, usage,
       error: last?.error?.message || (done && done.id === last?.id ? done.error : '') };
   }
-  async function send(id, text, mark = WATCH_MARK, compact = false, queue = false) {
-    const input = [{ type: 'text', text: mark + '\n' + text }];
-    if (id && queue && mark === WATCH_MARK && turns.has(id) && interactive.has(id)) {
+  // A desktop writer owns its turn. Retry only before turn/start, never after an
+  // ambiguous response. Keep the first input in the FIFO until resume succeeds.
+  function defer(id, input, pending) {
+    if (pending && waiting.get(id) !== pending) return id;
+    if (!pending) {
+      pending = { deadline: Date.now() + 30 * 60 * 1000 };
+      waiting.set(id, pending);
+      queued.set(id, [input]);
+    }
+    pending.timer = setTimeout(async () => {
+      if (waiting.get(id) !== pending) return;
+      try {
+        if (Date.now() >= pending.deadline) throw Error('Desktop chat still in use after 30 minutes');
+        expires = 0;
+        await send(id, '', WATCH_MARK, false, true, pending);
+      } catch (e) {
+        if (waiting.get(id) !== pending && !pending.started) return;
+        waiting.delete(id);
+        queued.delete(id);
+        notify({ project, session: id, time: Date.now(), text: 'Queued message failed: ' + e.message });
+      }
+    }, 3000);
+    pending.timer.unref();
+    return id;
+  }
+  async function send(id, text, mark = WATCH_MARK, compact = false, queue = false, pending) {
+    const input = pending ? queued.get(id)[0] : [{ type: 'text', text: mark + '\n' + text }];
+    if (id && !pending && mark === WATCH_MARK && !compact && (waiting.has(id) || (queue && turns.has(id) && interactive.has(id)))) {
       if (activity.question(id).ask || permission(id)) throw fail(409, 'Answer the pending request first');
       const list = queued.get(id) || [];
       if (list.length >= 10) throw fail(409, 'Codex queue is full');
@@ -296,7 +330,7 @@ function create({ notify = () => {}, approval, permission = () => null, project 
       queued.set(id, list);
       return id;
     }
-    if (id && (draining.has(id) || sending.has(id) || turns.has(id))) throw fail(409, 'Codex is working');
+    if (id && ((!pending && waiting.has(id)) || draining.has(id) || sending.has(id) || turns.has(id))) throw fail(409, 'Codex is working');
     const key = id || Symbol();
     sending.add(key);
     try {
@@ -311,8 +345,28 @@ function create({ notify = () => {}, approval, permission = () => null, project 
         await releasing.get(id);
         t = await info(id);
         const { data } = await call('thread/turns/list', { threadId, limit: 1 });
-        if (data[0]?.status === 'inProgress' || t.status?.type === 'active') throw fail(409, 'Codex is working');
-        if (!loaded.has(id)) await call('thread/resume', { ...options, threadId });
+        if (pending && waiting.get(id) !== pending) return id;
+        if (data[0]?.status === 'inProgress' || t.status?.type === 'active') {
+          if (watch && !loaded.has(id)) return defer(id, input, pending);
+          throw fail(409, 'Codex is working');
+        }
+        if (!loaded.has(id)) {
+          try { await call('thread/resume', { ...options, threadId }); }
+          catch (e) {
+            if (watch && e.writerBusy) return defer(id, input, pending);
+            throw e;
+          }
+        }
+        if (pending) {
+          if (waiting.get(id) !== pending) {
+            loaded.add(id);
+            release(id);
+            return id;
+          }
+          waiting.delete(id);
+          queued.get(id).shift();
+          pending.started = true;
+        }
       } else {
         threadId = (await call('thread/start', { ...options, cwd })).thread.id;
       }
@@ -327,7 +381,7 @@ function create({ notify = () => {}, approval, permission = () => null, project 
       const choice = stats.preference(id);
       const model = choice?.model || t?.model;
       const effort = choice ? choice.effort : t?.reasoningEffort;
-      const { turn } = await call('turn/start', { threadId, model, effort: effort || undefined, input, approvalPolicy: options.approvalPolicy })
+      const { turn } = await call('turn/start', { threadId, model, effort: effort || undefined, input, sandboxPolicy: sandboxPolicy(id, watch), approvalPolicy: options.approvalPolicy })
         .catch(e => { release(threadId); throw e; });
       if (finished.get(threadId)?.id !== turn.id && turn.status === 'inProgress') turns.set(threadId, turn.id);
       expires = 0;
@@ -342,7 +396,14 @@ function create({ notify = () => {}, approval, permission = () => null, project 
     expires = 0;
     return details(threadId);
   }
-  async function stop(threadId) {
+  async function stop(threadId, queueOnly = false) {
+    if (waiting.has(threadId)) {
+      clearTimeout(waiting.get(threadId).timer);
+      waiting.delete(threadId);
+      queued.delete(threadId);
+      return { ok: true };
+    }
+    if (queueOnly) throw fail(409, 'Queue already sent or cleared');
     const turnId = turns.get(threadId);
     if (!turnId) throw fail(409, 'No bridge Codex turn to stop');
     queued.delete(threadId);
@@ -358,13 +419,17 @@ function create({ notify = () => {}, approval, permission = () => null, project 
     if (h.error && done?.time > since) return { time: done.time, text: 'Failed: ' + h.error.slice(0, 200) };
     if (last?.role === 'assistant' && last.time > since) return { time: last.time, text: last.text.slice(0, 240) };
   }
-  async function model(id) { return stats.info(await info(id), true); }
+  const modeFor = id => approval ? edits.has(id) ? 'workspace-write' : 'read-only' : '';
+  async function model(id) {
+    return { ...await stats.info(await info(id), true),
+      watchMode: modeFor(id) };
+  }
   async function setModel(id, model, effort) {
     const t = await info(id);
     if (busy(t) || (await call('thread/turns/list', { threadId: id, limit: 1 })).data[0]?.status === 'inProgress') {
       throw fail(409, 'Wait for Codex to finish before changing the model');
     }
-    return stats.set(t, model, effort);
+    return { ...await stats.set(t, model, effort), watchMode: modeFor(id) };
   }
   async function usage(id, age) {
     await requireAccount();
@@ -372,7 +437,7 @@ function create({ notify = () => {}, approval, permission = () => null, project 
     return { ...await stats.figures(age), context };
   }
   async function login() {
-    if (turns.size || sending.size) throw fail(409, 'Codex is working');
+    if (waiting.size || turns.size || sending.size) throw fail(409, 'Codex is working');
     if (await stats.identity(true)) throw fail(409, 'Already signed in. Add another profile for a different account.');
     signingIn = true;
     try {
@@ -382,12 +447,19 @@ function create({ notify = () => {}, approval, permission = () => null, project 
     } catch (e) { signingIn = false; throw e; }
   }
   async function disconnect() {
-    if (turns.size || sending.size || loaded.size) throw fail(409, 'Codex is working');
+    if (waiting.size || turns.size || sending.size || loaded.size) throw fail(409, 'Codex is working');
     if (await stats.identity(true)) await call('account/logout', {});
     disconnected = true;
     if (rpc) await rpc.shutdown();
   }
-  return { project, name, account: stats.row, login, disconnect, model, setModel, usage,
+  return { project, name, account: stats.row, login, disconnect, model, setModel,
+    async watchMode(id, mode) {
+      const current = await model(id);
+      if (!current.watchMode || !['read-only', 'workspace-write'].includes(mode)) throw fail(400, 'Bad mode');
+      if (mode === 'read-only') edits.delete(id);
+      else edits.add(id);
+      return { ...current, watchMode: mode };
+    }, usage,
     tasks, helper, update: activity.update, question: activity.question, answer: activity.answer, compact: id => send(id, '', '', true), sessions, details, history, send, rename, stop, reply };
 }
 
