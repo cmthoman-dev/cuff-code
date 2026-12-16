@@ -1,12 +1,9 @@
 # Setting up Cuff Code
 
-Cuff Code is unofficial: not affiliated with or endorsed by Anthropic. You need your own Claude Code and Anthropic account.
-
-Two ways: the **[quick start](#quick-start)** below, which uses the setup scripts, or the **[reference steps](#reference-the-manual-steps)**
-under it, which do by hand what the scripts do. Both end the same way.
+Choose Claude Code, OpenAI Codex, or both. Start with the [quick start](#quick-start) for the installer or the [manual steps](#reference-the-manual-steps) to set up the bridge yourself.
 
 ```
-Watch app → phone relay → bridge → claude CLI
+Watch app → phone relay → bridge → Claude Code or Codex CLI
 ```
 
 Bluetooth from the watch to the phone; home Wi-Fi, or the phone's tunnel home, from the phone to the bridge.
@@ -48,10 +45,7 @@ Bluetooth from the watch to the phone; home Wi-Fi, or the phone's tunnel home, f
 
 For Windows. macOS and Linux: [below](#macos-and-linux).
 
-**Claude Code is required, and must be installed first.** Cuff Code works with the
-[Claude Code](https://claude.com/claude-code) you already have: it does not come with Cuff Code, and the installer does
-not install it. Install it, start it once and sign in (`claude auth login`) before anything below. Without it the
-installer stops.
+**Choose a provider.** Install [Claude Code](https://claude.com/claude-code) and run `claude auth login`, or install the [Codex CLI](https://developers.openai.com/codex/cli/) and run `codex login`. For both providers, sign in to each. [Codex setup](OPENAI.md) covers shared history, startup and account switching.
 
 **What else you need.** Node.js comes first, because the bridge and its updater run on it. For the rest, the Windows
 installer checks, and when something is missing it **offers** to install it with the Windows Package Manager
@@ -132,7 +126,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File "$env:LOCALAPPDATA\cuff-code
 (`-ExecutionPolicy Bypass` applies to that one run only; Windows' default setting may refuse to run a script file
 at all.) It works in three parts, and only the first needs you:
 
-1. **It finds Claude Code, checks this computer and asks its questions, all at once.** It shows where it found Claude
+1. **Choose your providers.** Select Codex only to skip the Claude checks. If you select Claude, setup shows where it found Claude
    Code, its own folder (login and settings) and, if you have it, the Claude desktop app's data. Confirm them, choose
    other locations, or exit. If it does not find Claude Code, choose its location, install it and retry, or
    exit: nothing has changed yet. Node.js and git must be there too. If one of those is missing, the first question is
@@ -151,7 +145,7 @@ at all.) It works in three parts, and only the first needs you:
    - *Add the Claude Code plugin?* It starts the bridge with every Claude session and sends permission prompts to
      the watch ([step 2 of the reference](#2-start-the-bridge-with-claude)); a release candidate gets
      `cuff-code-pre`.
-   - *Start the bridge when you sign in to Windows?* A logon task, for a bridge that is up whether or not Claude is.
+   - *Start the bridge when you sign in to Windows?* This starts the bridge even if you never open a desktop chat.
    - *Set up dictation?* Asked when Python 3.12 is installed, or can be: without it the question says that yes
      also installs the pinned Python 3.12 ([step 6](#6-optional-dictation-on-your-computer)).
    - *Set up Tontaube, the natural computer voice?* Asked when WSL 2 is installed (a Windows feature that needs an
@@ -194,11 +188,13 @@ unattended runs:
 | `-Yes` | Unattended: no questions at all. It never asks Windows for administrator rights; the firewall command is printed. |
 | `-InstallMissing` | Installs what is missing (Node.js, git; Python 3.12 with `-Dictation`; never Claude Code) with `winget` at the pinned versions, without asking. By using it you accept each package's own licence. |
 | `-Lan` | The home network may reach the bridge: `CUFF_HOST` (if you have not set it) becomes `0.0.0.0`, every network adapter, and the firewall rule is added. For one address only, answer the question in a plain run, or set `CUFF_HOST` yourself. |
+| `-Provider` | Choose `Claude`, `Codex` or `Both`. Enabling Codex shares its chats with paired watches and approved MCP readers. |
+| `-CodexPlugin` | Install the [Codex startup hook](OPENAI.md#start-the-bridge-automatically). |
 | `-Plugin` | Adds the Claude Code plugin. |
 | `-StartAtSignIn` | Adds the logon task "Cuff Code bridge". |
 | `-Dictation` | Makes the speech server's Python environment (several GB; in `%LOCALAPPDATA%\cuff-code\stt` for a release install, shared by every version so an update keeps it, or in `bridge\stt` of a clone) from the pinned package list, from pypi.org only (no extra index, none of your pip settings, ready-built packages only; every hash is checked when the repository has a hash-locked list). The speech models download the first time you dictate, at the exact versions in `bridge\stt\models.json`. |
 | `-Tts` | Sets up the natural computer voice in its own WSL distro (several GB) by running `bridge\tts\setup.sh` in it. The server's files belong to an unprivileged user in the distro, not root. |
-| `-McpUrl https://name` | Optional, off without it (a guided setup asks instead, and leaves it off unless you say yes): also runs the [MCP server](MCP.md), which lets a Claude on another account read your chats, at that public address (saved as `CUFF_MCP_URL`). It starts with the bridge on this computer only; reaching it from the internet needs a route you set up yourself, and every client needs your approval on this computer. |
+| `-McpUrl https://name` | Optional, off without it (a guided setup asks instead, and leaves it off unless you say yes): also runs the [MCP server](MCP.md), which lets approved clients read your chats at that address (saved as `CUFF_MCP_URL`). It starts with the bridge on this computer only; reaching it from the internet needs a route you set up yourself, and every client needs your approval on this computer. |
 | `-ClaudePath`, `-ClaudeConfigDir`, `-ClaudeDesktopDir` | Where Claude Code's program (`claude.exe`, or its folder), Claude Code's own folder and the Claude desktop app's data are. Without them they are found automatically; a place that is named and is not right stops setup. |
 | `-ConfigFile places.json` | The same, from a file ([below](#naming-the-places-in-a-file)). |
 | `-InstallDir D:\cuff-code`, `-DataDir D:\cuff-data`, `-ToolsDir D:\tools` | The folders for Cuff Code itself (from an unpacked bundle), for dictation and the computer voice, and for Node.js, git and Python when setup installs them. Without them: the usual places. |
@@ -207,7 +203,7 @@ unattended runs:
 
 #### Unattended installs, and naming the places in a file
 
-A run with options finds Claude by itself. If it does not find Claude Code, or Claude Code's own folder, it stops with
+When Claude is selected, a run with options finds Claude by itself. If it does not find Claude Code, or Claude Code's own folder, it stops with
 exit code 1 and changes nothing. (The Claude desktop app is optional, so without it setup carries on.) Where they are
 somewhere unusual, name them with the options above or in a JSON file; every line is optional:
 
@@ -253,7 +249,7 @@ put the phone app on the phone and the watch app on the watch
 node bridge\start.js --doctor          # or: .\doctor.ps1
 ```
 
-One line per check, `OK`, `WARN` or `FAIL`, and what to do about each: Node.js and Claude Code
+One line per check, `OK`, `WARN` or `FAIL`, and what to do about each: Node.js and the selected CLIs
 versions; the address the bridge listens on, and whether that is all interfaces; whether
 the port answers and really is your bridge (it proves it knows the token without sending it); the
 firewall rule's scope; who can open the bridge folder and the token; whether the speech server is up and
@@ -288,7 +284,7 @@ everything the project keeps.
 ### macOS and Linux
 
 `./install.sh` does the bridge and pairing only (no dictation, no computer voice: those are
-Windows-only): it checks Node.js, Claude Code and git (installs nothing), asks before each step, makes
+Windows-only): it checks Node.js, the selected CLIs and git (installs nothing), asks before each step, makes
 the folder mode 700 and the token mode 600, writes settings only where missing, starts the bridge and
 opens the setup page. `--dry-run` shows the steps, `--yes` does not ask, `--lan` listens on your home
 network (and prints the firewall command; it never uses `sudo`). **It has not been run on macOS or
@@ -390,7 +386,7 @@ getting the watch app onto the watch, because it is not in the Play Store
 
 ## What you need
 
-- **A computer** that stays on, with [Claude Code](https://claude.com/claude-code) installed and
+- **A computer** that stays on, with Claude Code or Codex installed and
   signed in (`claude auth login`), and [Node.js](https://nodejs.org) 18 or later (see the
   [quick start](#quick-start) for which to pick). Windows is what
   the project is used on; macOS and Linux are covered

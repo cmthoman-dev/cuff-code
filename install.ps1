@@ -7,17 +7,12 @@
     Run with no options, it checks this computer, asks every question once at the start, shows what it is
     going to do, and then does it without stopping:
 
-      1. Finds Claude Code, which must be installed first (it does not come with Cuff Code, and setup does not
-         install it), and asks you to confirm what it found, pick the places yourself, or cancel. Then it checks
-         what else is installed (Node.js 18+, git; Python 3.12 and WSL only matter for the two speech options). Something missing: it offers to install it with the Windows Package Manager
-         (winget), at the exact version pinned in scripts\prerequisites.json and no other; say no, or have no
-         winget, and it gives the publisher's download page and stops. Nothing is installed unasked.
-      2. Asks: who may reach the bridge (this computer only, or your home network), whether to add the
-         Claude Code plugin, whether to start the bridge when you sign in, and whether to set up dictation
-         and the natural computer voice.
+      1. Checks the CLIs you selected. Install them and sign in before running setup.
+         Setup can install missing tools such as Node.js and git with winget if you agree.
+      2. Lets you choose network access, startup plugins, Windows sign-in and speech options.
       3. Shows the plan and asks once whether to go ahead.
-      4. Does it: keeps the bridge folder private to your account, saves settings in config.json only where
-         they are missing, adds the firewall rule, sets up what you chose, starts the bridge, checks it, and
+      4. Does it: keeps the bridge folder private to your account, saves your provider choices and missing settings
+         in config.json, adds the firewall rule, sets up what you chose, starts the bridge, checks it, and
          opens the pairing page.
 
     Nothing needs administrator rights except the firewall rule for the home network. For that one command
@@ -34,6 +29,10 @@
 .PARAMETER Lan
     Let your phone reach the bridge over your home network (https, with the bridge's own certificate, which the
     pairing code pins). Without it: this computer only.
+.PARAMETER Provider
+    Claude, Codex or Both. Selecting Codex or Both makes local Codex history visible to paired watches and approved MCP readers.
+.PARAMETER CodexPlugin
+    Install a Codex SessionStart hook. Review it with /hooks in Codex.
 .PARAMETER Plugin
     Add the Claude Code plugin: it starts the bridge with every Claude session and sends permission prompts to the watch.
 .PARAMETER StartAtSignIn
@@ -92,6 +91,8 @@ param(
     [switch]$Yes,
     [switch]$Lan,
     [switch]$Plugin,
+    [ValidateSet('Claude','Codex','Both')][string]$Provider,
+    [switch]$CodexPlugin,
     [switch]$StartAtSignIn,
     [switch]$Dictation,
     [switch]$Tts,
@@ -139,7 +140,7 @@ $startJs = Join-Path $root 'bridge\start.js'
 
 # Guided: no option says what to set up, so the questions are asked. Any option that makes a choice (or -Yes)
 # means the caller has decided: nothing is asked but the go-ahead.
-$guided = -not ($Yes -or $Lan -or $Plugin -or $StartAtSignIn -or $Dictation -or $Tts -or $McpUrl)
+$guided = -not ($Yes -or $Lan -or $CodexPlugin -or $Plugin -or $StartAtSignIn -or $Dictation -or $Tts -or $McpUrl)
 # The MCP server's public address: https and a host name, nothing more (it is the OAuth issuer, and the only name it answers).
 if ($McpUrl -and -not (ConvertTo-McpUrl $McpUrl)) {
     Write-Host ''
@@ -199,11 +200,39 @@ $effectivePort = 8477
 if (& $has 'CUFF_PORT') { $effectivePort = [int]$config.Data.CUFF_PORT } elseif ($Port -gt 0) { $effectivePort = $Port }
 if ($env:CUFF_PORT) { $effectivePort = [int]$env:CUFF_PORT }
 
-# ---- 1. Claude Code ------------------------------------------------------------------------------------------
-# It must be there already: it is not part of Cuff Code, and setup does not install it.
+# ---- 1. Choose providers ----
+$priorCodex = (& $has 'CUFF_CODEX') -and [string]$config.Data.CUFF_CODEX -eq '1'
+$priorClaude = -not ((& $has 'CUFF_CLAUDE') -and [string]$config.Data.CUFF_CLAUDE -eq '0')
+$codexBin = if ($env:CUFF_CODEX_BIN) { $env:CUFF_CODEX_BIN } elseif ((& $has 'CUFF_CODEX_BIN') -and $config.Data.CUFF_CODEX_BIN) { $config.Data.CUFF_CODEX_BIN } else { 'codex.exe' }
+$codexCommand = Get-Command -Name $codexBin -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
+$providerChanges = [ordered]@{}
+if (-not $Provider -and $guided -and $codexCommand -and -not ($ClaudePath -or $ClaudeConfigDir -or $ConfigFile)) {
+    $defaultProvider = if (-not $priorClaude) { 2 } elseif ($priorCodex) { 3 } else { 1 }
+    Write-Wrapped -Text 'Enabling Codex lets paired watches and approved MCP readers see your local Codex chats. It does not enable MCP or watch command approvals.'
+    $Provider = @('Claude','Codex','Both')[(Read-Choice -Question 'Which chats should Cuff Code show?' -Options @('Claude only','Codex only','Claude and Codex') -Default $defaultProvider) - 1]
+}
+$useClaude = if ($Provider) { $Provider -ne 'Codex' } else { $priorClaude }
+$useCodex = if ($Provider) { $Provider -ne 'Claude' } else { $priorCodex }
+if (-not ($useClaude -or $useCodex)) { throw 'Select -Provider Claude, Codex or Both.' }
+if ($useCodex -ne $priorCodex) { $providerChanges['CUFF_CODEX'] = [string][int]$useCodex }
+if ($useClaude -ne $priorClaude) { $providerChanges['CUFF_CLAUDE'] = [string][int]$useClaude }
+if ($Plugin -and -not $useClaude) { throw 'Use -CodexPlugin for Codex. -Plugin installs the Claude plugin.' }
+if ($CodexPlugin -and -not $useCodex) { throw 'Select -Provider Codex or -Provider Both to use -CodexPlugin.' }
+if ($useCodex) {
+    Write-Section 'Codex'
+    if (-not $codexCommand -or $codexCommand.Source -notlike '*.exe') { throw 'Install the Codex CLI and sign in first. If codex.exe is outside PATH, set CUFF_CODEX_BIN to its full path.' }
+    $codexBin = $codexCommand.Source
+    $codexVersion = & $codexBin --version
+    if ($LASTEXITCODE -ne 0) { throw 'Could not run Codex. Check codex.exe --version.' }
+    Write-Done "$codexVersion ($codexBin)"
+    Write-Wrapped -Text 'Your paired watches and approved MCP readers can read Codex chats. Sign in with codex login if needed.'
+    if ($env:CUFF_CODEX_BIN -and -not (& $has 'CUFF_CODEX_BIN')) { $providerChanges['CUFF_CODEX_BIN'] = $codexBin }
+}
+$claudeSettings = [ordered]@{}
+if ($useClaude) {
 Write-Section 'Looking for Claude Code'
-Write-Wrapped -Text 'Cuff Code works with Claude Code, which must be installed first: it does not come with Cuff Code, and setup does not install it.'
-$claudeHelp = 'Install Claude Code from ' + $script:Links.Claude + ', sign in (claude auth login), then run setup again.'
+Write-Wrapped -Text 'Use an existing Claude Code installation and login.'
+$claudeHelp = 'Install Claude Code from ' + $script:Links.Claude + ', sign in (claude auth login), then run setup again. For Codex alone, use -Provider Codex.'
 $claude = $null; $claudeDir = ''; $desktopDir = ''; $desktopPicked = $false; $claudePicked = $false
 # Named with an option or in the file: that place and no other.
 if ($ClaudePath) {
@@ -277,7 +306,6 @@ if ($guided) {
     exit 1
 }
 # What config.json has to say so that the bridge finds the same: nothing where it would anyway ('' takes a key out).
-$claudeSettings = [ordered]@{}
 if ($claudePicked -or -not $env:CUFF_CLAUDE_BIN) {
     $onPath = Get-Command claude.exe -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
     $claudeSettings['CUFF_CLAUDE_BIN'] = if ($onPath -and $onPath.Source -ieq $claude.Path) { '' } else { $claude.Path }
@@ -293,6 +321,8 @@ foreach ($k in @($claudeSettings.Keys)) {
 if ($claudePicked) { $env:CUFF_CLAUDE_BIN = $claude.Path }
 # The commands this run gives Claude Code (the plugin) go to that login.
 if ($claudeDir -ieq $usualDir) { Remove-Item Env:CLAUDE_CONFIG_DIR -ErrorAction SilentlyContinue } else { $env:CLAUDE_CONFIG_DIR = $claudeDir }
+
+}
 
 # ---- 1b. what else is installed ----------------------------------------------------------------------------------
 $pins = Get-Prerequisites -Root $root
@@ -376,7 +406,7 @@ $hostIsLocal = $hostSet -match '^(127\.|localhost$|::1$)'
 $wantHost = ''          # what to save as CUFF_HOST when config.json has none
 $lanChosen = [bool]$Lan
 $pluginName = Get-PluginName -Root $root
-$pluginHave = if ($guided -or $Plugin) { Get-InstalledPlugin -Claude $claude.Path } else { '' }
+$pluginHave = if ($useClaude -and ($guided -or $Plugin)) { Get-InstalledPlugin -Claude $claude.Path } else { '' }
 $taskHave = [bool](Get-ScheduledTask -TaskName 'Cuff Code bridge' -ErrorAction SilentlyContinue)
 $doPlugin = [bool]$Plugin
 $doTask = [bool]$StartAtSignIn
@@ -411,10 +441,11 @@ if ($guided) {
         $wantHost = $options[$pick - 1].Host
         $lanChosen = [bool]$wantHost
     }
-    if ($pluginHave) { Write-Host ('  Plugin: ' + $pluginHave + ' is already installed in Claude Code.') }
-    else { $doPlugin = Read-YesNo -Question 'Add the Claude Code plugin? It starts the bridge with every Claude session and sends permission prompts to the watch.' -Default $true }
+    if ($useCodex -and -not $CodexPlugin) { $CodexPlugin = Read-YesNo -Question 'Install the Codex plugin to start the bridge when a chat starts or resumes? Review it with /hooks in Codex.' -Default $false }
+    if ($useClaude -and $pluginHave) { Write-Host ('  Plugin: ' + $pluginHave + ' is already installed in Claude Code.') }
+    elseif ($useClaude) { $doPlugin = Read-YesNo -Question 'Add the Claude Code plugin? It starts the bridge with every Claude session and sends permission prompts to the watch.' -Default $true }
     if ($taskHave) { Write-Host '  Sign-in: the logon task "Cuff Code bridge" already exists.' }
-    else { $doTask = Read-YesNo -Question 'Start the bridge when you sign in to Windows, whether or not Claude is open?' -Default $false }
+    else { $doTask = Read-YesNo -Question 'Start the bridge when you sign in to Windows?' -Default $false }
     if ($python) { $doDictation = Read-YesNo -Question 'Set up dictation on this computer? It needs about 4 GB and takes several minutes.' -Default $false }
     elseif ($pythonInstallable) {
         $doDictation = Read-YesNo -Question 'Set up dictation on this computer? It needs about 4 GB and takes several minutes. This also installs Python 3.12 from the Windows Package Manager catalogue (winget). Windows may ask for administrator approval.' -Default $false
@@ -422,8 +453,8 @@ if ($guided) {
     }
     if ($wslOk) { $doTts = Read-YesNo -Question ('Set up Tontaube, the natural computer voice, in WSL? It needs about 20 GB. Learn more at: ' + $script:Links.Tontaube) -Default $false }
     if (& $has 'CUFF_MCP_URL') { Write-Host ('  MCP server: config.json already sets its address (' + [string]$config.Data.CUFF_MCP_URL + '). Left as you have it.') }
-    elseif (Read-YesNo -Question ('Also run the MCP server? It lets Claude on another account (claude.ai, the Claude app) read your chats here, at a public https address that you route to this computer yourself (a tunnel or a reverse proxy). Every client needs your approval on this computer. Off unless you say yes. Learn more at: ' + $script:Links.Mcp) -Default $false) {
-        $McpUrl = Read-McpUrl -Question 'Its public address, as Claude will reach it (https://<name>, no path):'
+    elseif (Read-YesNo -Question ('Also run the MCP server? Approved clients can read your chats through a public HTTPS address you provide. Leave this off unless you have a tunnel or reverse proxy ready. Learn more at: ' + $script:Links.Mcp) -Default $false) {
+        $McpUrl = Read-McpUrl -Question 'Its public address, as clients will reach it (https://<name>, no path):'
         if (-not $McpUrl) { Write-Host '  No address given: the MCP server is left off. install.ps1 -McpUrl <address> turns it on later.' }
     }
     if ($toInstall.Count -gt 0 -and -not $ToolsDir -and @($toInstall | Where-Object { Get-ToolLocation -Key $_ -ToolsDir 'C:\x' }).Count -gt 0) {
@@ -532,6 +563,12 @@ if ($missing.Count -gt 0) {
     }
 }
 
+if ($providerChanges.Count -gt 0) {
+    Add-Step 'Save chat providers' ("Claude enabled = $useClaude, Codex enabled = $useCodex") {
+        Set-ConfigSettings -Config (Read-ConfigFile -StateDir $state) -Changes $providerChanges
+        'saved'
+    }
+}
 if ($claudeSettings.Count -gt 0) {
     $lines = @($claudeSettings.Keys | ForEach-Object { $_ + $(if ($claudeSettings[$_]) { ' = ' + $claudeSettings[$_] } else { ': taken out' }) }) -join ', '
     Add-Step 'Save where Claude is, in config.json' ($lines + '.') {
@@ -645,6 +682,13 @@ if ($doTts) {
 }
 
 # The plugin.
+if ($CodexPlugin) {
+    Add-Step 'Install the Codex plugin' 'Start the bridge for local Codex chats. Review and trust the hook with /hooks before first use.' {
+        & $node.Path (Join-Path $root 'bridge\codex-plugin.js') $codexBin $state $startJs
+        if ($LASTEXITCODE -ne 0) { throw 'Codex plugin installation failed. Check codex plugin --help.' }
+        'installed'
+    }
+}
 if ($doPlugin) {
     if (-not $pluginHave) { $pluginHave = Get-InstalledPlugin -Claude $claude.Path }
     if ($pluginHave) {
@@ -681,13 +725,13 @@ if ($doTask) {
 
 # Start or restart the bridge.
 $running = Test-Port -Port $effectivePort
-$settingsWillChange = $missing.Count -gt 0 -or $claudeSettings.Count -gt 0 -or $doInstall
+$settingsWillChange = $providerChanges.Count -gt 0 -or $missing.Count -gt 0 -or $claudeSettings.Count -gt 0 -or $doInstall
 if ($NoStart) {
     [void]$notes.Add('The bridge is not started (-NoStart).')
 } elseif ($running -and -not $settingsWillChange) {
     [void]$already.Add('The bridge is running on port ' + $effectivePort)
 } elseif ($running) {
-    Add-Step 'Restart the bridge' 'It reads its settings when it starts. Claude chats it runs carry on.' {
+    Add-Step 'Restart the bridge' 'It reads its settings when it starts. Finish active turns before restarting.' {
         & $node.Path $startJs --restart | Out-Null
         if (Wait-Port -Port $effectivePort -Seconds 20) { 'running' } else { throw ('Nothing answers on port ' + $effectivePort + ': see bridge.log and bridge.err.log in ' + $state) }
     }

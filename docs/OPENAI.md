@@ -1,6 +1,29 @@
-# ChatGPT, Codex and Claude
+# Set up Codex
 
-There are two independent connections. Use the first to ask ChatGPT to talk to Claude. Add the second for a local Codex chat you can reach from Claude or your watch. Neither connection requires changing your Claude login.
+You can use Cuff Code with Codex alone, with Claude alone, or with both. A watch chat runs on your computer through the Codex CLI. The optional MCP server lets another client, such as ChatGPT, read and relay messages. You can leave MCP off and still use Codex from the watch.
+
+## First install
+
+1. Install the [Codex CLI](https://developers.openai.com/codex/cli/) on the computer that runs the bridge. Run `codex --version`, then `codex login` if you haven't signed in. On Windows the bridge needs the native `codex.exe`. If it isn't on PATH, set `CUFF_CODEX_BIN` to its full path.
+2. Follow the [setup guide](SETUP.md#quick-start). On Windows choose **Codex only** or **Claude and Codex**. You can also pass `-Provider Codex` or `-Provider Both` to `install.ps1`. On macOS or Linux pass `--provider codex` or `--provider both` to `install.sh`.
+3. Pair your phone and watch. Open **New chat** on the watch and choose **OpenAI**. If your account is missing, check the Codex sign-in on the bridge setup page.
+
+**Who can see your chats?** Enabling Codex shares local Codex history with paired watches and all approved MCP readers. The installer leaves MCP and watch command approvals off unless you enable them separately. Selecting Claude alone hides Codex chats without deleting them.
+
+## Start the bridge automatically
+
+For access before you open a chat, choose **Start the bridge when you sign in to Windows** or pass `-StartAtSignIn`. This works with either provider.
+
+To start the bridge with a local Codex chat, choose the Codex plugin during setup or pass `-CodexPlugin` on Windows or `--codex-plugin` on macOS and Linux. This requires a CLI with `codex plugin add`. Open `/hooks` in Codex, review the Cuff Code **SessionStart** command, and trust it if you want it to run. Start or resume a chat to try it.
+
+The plugin runs your installed launcher and leaves an existing bridge running. It doesn't grant command approvals or forward prompts from unrelated desktop sessions. Watch notifications and approval requests for bridge-started turns use the bridge's existing Codex connection. You can use both startup options together.
+
+To remove the plugin, run these commands before deleting the bridge folder.
+
+```sh
+codex plugin remove cuff-code@cuff-code-local
+codex plugin marketplace remove cuff-code-local
+```
 
 ## ChatGPT as an MCP client
 

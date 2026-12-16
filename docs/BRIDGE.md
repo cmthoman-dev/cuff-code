@@ -1,12 +1,6 @@
 # The bridge
 
-`bridge/bridge.js` is a Node server in one file (plus the small `qr.js`, `tasks.js`, `chat-lines.js`, `decisions.js`, `answers.js` and `permissions.js` beside it) with no dependencies. It runs on the computer where
-Claude Code is installed and signed in, reads Claude Code's and the Claude desktop app's session
-files there, and runs the `claude` CLI for what the watch sends. How it fits with the watch, the
-phone and the speech servers: [ARCHITECTURE.md](ARCHITECTURE.md). Installing it:
-[SETUP.md](SETUP.md).
-
-For optional ChatGPT accounts, enable `CUFF_CODEX` and restart. See [Codex setup and profile storage](OPENAI.md#local-codex-chats-on-watch-phone-and-mcp) for the CLI path, new chat directory and access granted to paired devices and MCP readers.
+The bridge runs on the computer where you use Claude Code or Codex. It connects your paired devices to the local CLI for each provider you enable. See [setup](SETUP.md), [Codex accounts and startup](OPENAI.md) and the [architecture overview](ARCHITECTURE.md).
 
 ## Contents
 
@@ -440,6 +434,8 @@ Restart the bridge after a change.
 | `CUFF_HOST` | `127.0.0.1` | Listen address. `0.0.0.0` lets your home network reach it, on every interface: the setup page warns about that. The network gets https only ([https on the home network](#https-on-the-home-network)); plain http is served on loopback. Prefer this computer's one home-network address ([SETUP.md](SETUP.md#1-settings-for-your-home-network)): with one specific address the bridge also listens on `127.0.0.1` (the same handler and token check), which the setup page, permission hook, tray icon and `start.js` use; `0.0.0.0` and `127.0.0.1` behave as they always did. The setup page is only served to a request that arrived on the loopback address. |
 | `CUFF_PORT` | `8477` | Listen port, for https and plain http alike. |
 | `CUFF_TOKEN` | generated | Overrides the access token. At least 16 characters: a shorter one stops the bridge from starting, with a message saying so. The permission hook reads the token from `token` in the state folder, not from this variable, so keep that file in step with it if you set this. |
+| `CUFF_CLAUDE` | `1` | Set to `0` to skip Claude logins and history. Restart the bridge after changing providers. |
+| `CUFF_CODEX` | `0` | Set to `1` to share Codex chats with paired watches and approved MCP readers. |
 | `CUFF_CLAUDE_BIN` | `claude` | The Claude Code CLI to run. |
 | `CUFF_MODEL` | Claude Code's default | Model for bridge-run sessions that have no choice of their own. Chats started from the watch always have one. |
 | `CUFF_PERMISSION_MODE` | Claude Code's default | e.g. `acceptEdits`. Tools that need approval are refused unless you allow them here or in your Claude Code settings, or a prompt a session raises is answered on the watch (see [Permission prompts](#permission-prompts)). |

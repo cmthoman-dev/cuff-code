@@ -255,3 +255,17 @@ test('Home still returns accounts when Codex stalls listing threads', async t =>
   assert.ok(home.accounts.some(a => a.id === project));
   assert.ok(!home.sessions.some(s => s.id === session));
 });
+
+test('Codex-only home omits existing Claude history and never invokes Claude', async t => {
+  const b = make();
+  t.after(() => b.stop());
+  b.fake({ who: { [b.at('cfg')]: 'example' } });
+  b.transcript(b.at('work'), next);
+  await b.start({ ...fixture(b), CUFF_CLAUDE: '0' });
+  const home = (await b.ask('GET', '/api/home')).json;
+  assert.deepEqual(home.accounts.map(a => a.id), [project]);
+  assert.deepEqual(home.sessions.map(s => s.id), [session]);
+  assert.equal((await b.ask('POST', '/api/send', { project: home.quickId, text: 'no' })).status, 404);
+  assert.equal((await b.ask('POST', '/api/send', { project, text: 'wait' })).status, 200);
+  assert.deepEqual(b.calls(), []);
+});

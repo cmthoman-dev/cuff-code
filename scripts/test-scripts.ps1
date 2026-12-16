@@ -50,7 +50,7 @@ $standinSource = @(
     'class StandIn { static int Main(string[] a) {'
     '  string me = Path.GetFileNameWithoutExtension(System.Reflection.Assembly.GetEntryAssembly().Location).ToLowerInvariant();'
     '  string all = string.Join(" ", a);'
-    '  if (me == "claude") { if (all == "--version") { Console.WriteLine("2.1.999 (Claude Code)"); return 0; } return all.StartsWith("plugin") ? 0 : 1; }'
+    '  if (me == "claude" || me == "codex") { if (all == "--version") { Console.WriteLine("2.1.999 (Claude Code)"); return 0; } return all.StartsWith("plugin") ? 0 : 1; }'
     '  if (all == "--status") return 0;'
     '  if (all == "--list --quiet") { byte[] b = Encoding.Unicode.GetBytes("cw-test-distro\r\n"); Stream o = Console.OpenStandardOutput(); o.Write(b, 0, b.Length); o.Flush(); return 0; }'
     '  if (Array.IndexOf(a, "bash") >= 0) {'
@@ -745,10 +745,10 @@ Start-Group 'Finding Claude'
 # unable to ask when there are none.
 function Invoke-InstallIn {
     param([string]$Profile, [string[]]$Arguments, [string[]]$Answers = @(), [string]$Path = '')
-    $names = 'HOMEDRIVE', 'HOMEPATH', 'USERPROFILE', 'APPDATA', 'LOCALAPPDATA', 'PATH', 'CUFF_CLAUDE_BIN', 'CUFF_CLAUDE_CONFIG_DIR', 'CLAUDE_CONFIG_DIR', 'CUFF_DESKTOP_DIR', 'CUFF_STATE_DIR', 'CUFF_INSTALL_DIR', 'CUFF_PORT'
+    $names = 'HOMEDRIVE', 'HOMEPATH', 'USERPROFILE', 'APPDATA', 'LOCALAPPDATA', 'PATH', 'CUFF_CODEX_BIN', 'CUFF_CLAUDE_BIN', 'CUFF_CLAUDE_CONFIG_DIR', 'CLAUDE_CONFIG_DIR', 'CUFF_DESKTOP_DIR', 'CUFF_STATE_DIR', 'CUFF_INSTALL_DIR', 'CUFF_PORT'
     $saved = @{}; foreach ($n in $names) { $saved[$n] = [Environment]::GetEnvironmentVariable($n) }
     try {
-        foreach ($n in 'CUFF_CLAUDE_BIN', 'CUFF_CLAUDE_CONFIG_DIR', 'CLAUDE_CONFIG_DIR', 'CUFF_DESKTOP_DIR', 'CUFF_STATE_DIR', 'CUFF_INSTALL_DIR') { [Environment]::SetEnvironmentVariable($n, $null) }
+        foreach ($n in 'CUFF_CODEX_BIN', 'CUFF_CLAUDE_BIN', 'CUFF_CLAUDE_CONFIG_DIR', 'CLAUDE_CONFIG_DIR', 'CUFF_DESKTOP_DIR', 'CUFF_STATE_DIR', 'CUFF_INSTALL_DIR') { [Environment]::SetEnvironmentVariable($n, $null) }
         $env:HOMEDRIVE = $Profile.Substring(0, 2); $env:HOMEPATH = $Profile.Substring(2); $env:USERPROFILE = $Profile
         $env:APPDATA = Join-Path $Profile 'AppData\Roaming'; $env:LOCALAPPDATA = Join-Path $Profile 'AppData\Local'
         foreach ($d in $env:APPDATA, $env:LOCALAPPDATA) { New-Item -ItemType Directory -Force $d | Out-Null }
@@ -806,6 +806,21 @@ Test-Case 'settings: the ones named are set or taken out, the rest stay' {
     Assert-Equal $c.CUFF_CLAUDE_BIN 'C:\new.exe'; Assert-Equal $c.CUFF_HOST '127.0.0.1'
     Assert-That ($c.PSObject.Properties.Name -notcontains 'CUFF_DESKTOP_DIR') 'not taken out'
 }
+Test-Case 'Codex alone needs no Claude installation. Both checks each CLI. Plugins are optional.' {
+    $bin = Join-Path $tmp 'codex-bin'
+    New-Item -ItemType Directory $bin | Out-Null
+    Copy-Item (Join-Path $standinBin 'claude.exe') (Join-Path $bin 'codex.exe')
+    $r = Invoke-InstallIn -Profile $bare -Path $bin -Arguments @('-Yes','-Provider','Codex','-StartAtSignIn')
+    Assert-Equal $r.Code 0 $r.Text
+    Assert-That ($r.Text.Contains('Claude enabled = False, Codex enabled = True') -and -not $r.Text.Contains('Install the Codex plugin') -and -not $r.Text.Contains('CUFF_MCP_URL')) $r.Text
+    $r = Invoke-InstallIn -Profile $full -Path $bin -Arguments @('-Yes','-Provider','Both','-CodexPlugin')
+    Assert-Equal $r.Code 0 $r.Text
+    Assert-That ($r.Text.Contains('Claude enabled = True, Codex enabled = True') -and $r.Text.Contains('Install the Codex plugin')) $r.Text
+    $r = Invoke-InstallIn -Profile $bare -Path $bin -Arguments @('-Yes','-Provider','Both')
+    Assert-Equal $r.Code 1 $r.Text
+    $r = Invoke-InstallIn -Profile $full -Arguments @('-Yes','-Provider','Codex')
+    Assert-Equal $r.Code 1 $r.Text
+}
 Test-Case 'unattended: found by itself where it is not on the PATH; not found, setup fails, says it is required, and changes nothing' {
     $r = Invoke-InstallIn -Profile $full -Arguments @('-Yes')
     Assert-Equal $r.Code 0 $r.Text
@@ -814,7 +829,7 @@ Test-Case 'unattended: found by itself where it is not on the PATH; not found, s
         $r = Invoke-InstallIn -Profile $bare -Arguments $p
         Assert-Equal $r.Code 1 $r.Text
         $flat = $r.Text -replace '\s+', ' '
-        Assert-That ($flat.Contains('Claude Code was not found') -and $flat.Contains('must be installed first') -and $flat.Contains('https://claude.com/claude-code') -and $flat.Contains('-ClaudePath')) $r.Text
+        Assert-That ($flat.Contains('Claude Code was not found') -and $flat.Contains('-Provider Codex') -and $flat.Contains('https://claude.com/claude-code') -and $flat.Contains('-ClaudePath')) $r.Text
     }
     # Claude Code there, but never signed in: no folder of its own.
     $r = Invoke-InstallIn -Profile $bare -Arguments @('-Yes', '-ClaudePath', (Join-Path $odd 'bin'))

@@ -2,18 +2,14 @@
 
 # Cuff Code
 
-Claude Code on your wrist.
+Use Claude Code or OpenAI Codex from your Wear OS watch.
 
-> **Unofficial.** Cuff Code is not affiliated with or endorsed by Anthropic. "Claude" and "Claude Code"
-> are Anthropic's trademarks, used here only to say what it works with. You need your own Claude Code
-> and Anthropic account.
+Start a chat while you're away from your desk, dictate a reply, or check what a background task is doing.
+Your computer runs the session. The Android phone app connects your watch to the bridge on that computer.
 
-A Wear OS watch app, an Android phone app and a bridge on your computer let you work with Claude Code
-sessions from your wrist. Claude Code keeps running on the computer, and you build conversationally on
-the go: talk a change through with Claude, then answer its questions and prompts as it works. The
-watch lists your projects and sessions, shows what Claude wrote, takes a reply by voice or keyboard, shows
-Claude's questions as options you tap, and lets you allow or deny a permission prompt. A tile shows your
-latest chats. The watch has six colour themes, chosen in Settings.
+[Set up Codex](docs/OPENAI.md) or [get started with Claude Code](docs/SETUP.md#quick-start). You can use both on the same watch.
+
+> Cuff Code is an independent project. Neither Anthropic nor OpenAI endorses it. You need an account for each provider you use.
 
 <a href="https://cmthoman-dev.github.io/cuff-code/demo/"><img src="https://cmthoman-dev.github.io/cuff-code/demo/poster.jpg" width="680" alt="Watch the four-minute demo video"></a>
 
@@ -35,7 +31,7 @@ Beyond reading and replying, you can:
 - dictate on the watch, or to a speech server on your computer (it runs on the CPU), and have replies read aloud
 - conversation mode: replies are read aloud and the microphone opens by itself for your answer, so you can talk back and forth hands-free
 - check weekly usage and the context window
-- use more than one claude.ai account
+- switch between Claude and ChatGPT accounts
 
 Chats from the claude.ai chat app are not included, because Anthropic has no public API for reading
 them. Every screen is covered in the [user guide](docs/GUIDE.md).
@@ -44,7 +40,7 @@ them. Every screen is covered in the [user guide](docs/GUIDE.md).
 
 - Windows 10 or 11. The project is built and tested there. macOS and Linux are untested: the bridge is
   plain Node.js and should run, but `install.sh` and the plugin's hooks have only been tried under Git Bash.
-- [Claude Code](https://claude.com/claude-code), installed first and signed in. It does not come with Cuff Code.
+- [Claude Code](https://claude.com/claude-code), [Codex CLI](https://developers.openai.com/codex/cli/), or both. Install and sign in before setup.
 - [Node.js](https://nodejs.org/en/download) 18 or later (use a current LTS release) and
   [git](https://git-scm.com/downloads).
 - A Wear OS watch, paired with an Android phone that has Google Play services. It is used on Wear OS 3
@@ -73,7 +69,7 @@ them. Every screen is covered in the [user guide](docs/GUIDE.md).
 
    To pair a phone, answer that your home network may reach the bridge; otherwise it listens on
    this computer only. The network gets https only, with the bridge's own certificate, whose key the
-   pairing code pins. The same questions add the Claude Code plugin and the two speech servers.
+   pairing code pins. Choose your chat providers, startup options and speech tools during setup.
    `node bridge/start.js --doctor` checks the result, and `.\uninstall.ps1` removes it.
 3. Open the phone APK on the phone. Install the watch app over wireless debugging, because Wear OS
    cannot open an APK ([steps](docs/SETUP.md#4-install-and-pair)).
@@ -101,27 +97,22 @@ agree before you trust a first download ([how](docs/SETUP.md#verifying-a-downloa
 | Ed25519 | `f8e84a18fb026548` | `f8e84a18fb026548e7cc6bf976f61695e75c6efba7df6c88f6d58edd18f1e57b` |
 | ML-DSA-65 | `98e73aa225bbfb2f` | `98e73aa225bbfb2f601f132153dfde4ba2a9a7b534f3b0272cc534397c990b79` |
 
-The installer starts the bridge once. It does not start again after a reboot unless you install the
-`cuff-code` plugin, which starts it with each Claude Code session, or add a logon task
-([how](docs/SETUP.md#2-start-the-bridge-with-claude)). The plugin also sends permission prompts to
-the watch.
+To start the bridge automatically, choose Windows sign-in, the [Codex startup plugin](docs/OPENAI.md#start-the-bridge-automatically), or the [Claude plugin](docs/SETUP.md#2-start-the-bridge-with-claude). You can combine these options.
 
 ## How it works
 
 ```
-Watch app → phone relay → bridge → claude CLI
+Watch app → phone relay → bridge → Claude Code or Codex CLI
 ```
 
-The watch talks to the phone over the usual Wear OS link (Bluetooth). The phone forwards requests to
-the bridge over HTTPS held to the bridge's own key (pinned when you pair), however the phone reaches home, and the bridge runs the `claude` command and reads Claude Code's own session files.
+The phone relays requests over HTTPS using the bridge key saved during pairing. The bridge uses the local CLI for the selected provider.
 [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) has the details.
 
 ## Privacy
 
-There is no telemetry, and Cuff Code runs no server. Your voice is processed on your computer and is not
-stored. Only the computer talks to the internet, through Claude Code, with one exception: the bridge
-reads the Claude CLI's saved login token, on your computer only, to make three read requests for usage
-figures. Those endpoints are not documented public APIs and may change. Read Anthropic's
+Cuff Code has no telemetry. Your chosen provider processes the messages you send. If you enable Codex,
+paired watches and approved MCP readers can see local Codex chats. The MCP server is optional.
+For Claude usage figures, the bridge uses the Claude CLI login on your computer. Those endpoints are not documented public APIs and may change. Read Anthropic's
 [Commercial](https://www.anthropic.com/legal/commercial-terms) and
 [Consumer](https://www.anthropic.com/legal/consumer-terms) terms to see how they apply to you.
 [docs/PRIVACY.md](docs/PRIVACY.md) lists what is kept and how to delete it
