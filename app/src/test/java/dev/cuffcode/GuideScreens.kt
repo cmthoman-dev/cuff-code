@@ -1426,7 +1426,7 @@ class GuideScreens {
                 "busy" to false, "error" to "", "cloud" to "", "context" to 46, "ask" to "", "model" to if ("s-codex" in query) "GPT-6.3 Astra \u00b7 high" else "Opus 5.5 · high",
             )
             "/api/model" -> if ("s-codex" in query) obj(
-                "model" to "gpt-a", "name" to "GPT-6.3 Astra", "effort" to "high", "how" to "codex", "watchMode" to "read-only",
+                "model" to "gpt-a", "name" to "GPT-6.3 Astra", "effort" to "high", "how" to "codex", "watchMode" to "read-only", "watchFolder" to "/work/trails",
                 "models" to arr(obj("id" to "gpt-a", "name" to "GPT-6.3 Astra", "efforts" to arr("high", "max")),
                     obj("id" to "gpt-b", "name" to "GPT-6.2 Sol", "efforts" to arr("low", "medium"))),
                 "efforts" to arr("high", "max"),

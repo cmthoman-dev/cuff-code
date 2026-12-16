@@ -169,7 +169,7 @@ project's threads are chats like any other, with their own tasks page and update
 
 <img src="guide/annotated/chat-top.png" width="340" alt="Top of a chat">
 
-1. **Model badge**: the model's initial and five bars for the effort level. Tap to change them
+1. **Model badge**: the provider initial, a short model name and effort bars. Tap to change them
    ([Model and effort](#model-and-effort)).
 2. **Title** of the chat. Scrolled to the top, it stops clear of the model badge. Tap it for the
    chat's details ([Details and Rename](#details-and-rename)). A Claude Code chat from the watch

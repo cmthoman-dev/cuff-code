@@ -116,6 +116,12 @@ function create({ notify = () => {}, approval, permission = () => null, project 
       ? { type: 'workspaceWrite', writableRoots: [], networkAccess: false, excludeTmpdirEnvVar: true, excludeSlashTmp: true }
       : { type: 'readOnly', networkAccess: false };
   }
+  const queueErrors = new Map();
+  function queueFailed(session, text) {
+    if (queueErrors.size >= 100) queueErrors.delete(queueErrors.keys().next().value);
+    queueErrors.set(session, text);
+    notify({ project, session, time: Date.now(), text });
+  }
   const queued = new Map(), interactive = new Set(), draining = new Set();
   const stats = metrics({ call, home, name, state, project });
   let signingIn = false, disconnected = false;
@@ -149,7 +155,7 @@ function create({ notify = () => {}, approval, permission = () => null, project 
         return;
       }
       if (queued.get(id)?.length) {
-        notify({ project, session: id, time: Date.now(), text: 'Codex stopped. Queued messages were not sent.' });
+        queueFailed(id, 'Codex stopped. Queued messages were not sent.');
       }
       queued.delete(id);
       interactive.delete(id);
@@ -190,7 +196,7 @@ function create({ notify = () => {}, approval, permission = () => null, project 
     } catch (e) {
       queued.delete(id);
       interactive.delete(id);
-      notify({ project, session: id, time: Date.now(), text: 'Queued message failed: ' + e.message });
+      queueFailed(id, 'Queued message failed: ' + e.message);
       release(id);
     } finally {
       draining.delete(id);
@@ -216,7 +222,7 @@ function create({ notify = () => {}, approval, permission = () => null, project 
       activity.clear();
       for (const timer of monitors.values()) clearTimeout(timer);
       monitors.clear();
-      for (const [session, list] of queued) if (list.length) notify({ project, session, time: Date.now(), text: 'Codex disconnected. Queued messages were not sent.' });
+      for (const [session, list] of queued) if (list.length) queueFailed(session, 'Codex disconnected. Queued messages were not sent.');
       for (const pending of waiting.values()) clearTimeout(pending.timer);
       waiting.clear();
       queued.clear();
@@ -293,7 +299,7 @@ function create({ notify = () => {}, approval, permission = () => null, project 
     const desktop = !loaded.has(threadId) && (waiting.has(threadId) || t.status?.type === 'active' || last?.status === 'inProgress');
     return { messages: items, ...activity.question(threadId), permission: permission(threadId), queued: queued.get(threadId)?.length || 0,
       desktop, canQueue: (desktop || (turns.has(threadId) && interactive.has(threadId))) && !permission(threadId) && !activity.question(threadId).ask, busy: busy(t) || last?.status === 'inProgress', context: m.context, model: m.line, effort: m.effort, usage,
-      error: last?.error?.message || (done && done.id === last?.id ? done.error : '') };
+      queueFailed: queueErrors.has(threadId), error: queueErrors.get(threadId) || last?.error?.message || (done && done.id === last?.id ? done.error : '') };
   }
   // A desktop writer owns its turn. Retry only before turn/start, never after an
   // ambiguous response. Keep the first input in the FIFO until resume succeeds.
@@ -301,6 +307,7 @@ function create({ notify = () => {}, approval, permission = () => null, project 
     if (pending && waiting.get(id) !== pending) return id;
     if (!pending) {
       pending = { deadline: Date.now() + 30 * 60 * 1000 };
+      queueErrors.delete(id);
       waiting.set(id, pending);
       queued.set(id, [input]);
     }
@@ -312,9 +319,12 @@ function create({ notify = () => {}, approval, permission = () => null, project 
         await send(id, '', WATCH_MARK, false, true, pending);
       } catch (e) {
         if (waiting.get(id) !== pending && !pending.started) return;
+        if (!pending.started && [502, 503].includes(e.status) && Date.now() < pending.deadline) {
+          return defer(id, input, pending);
+        }
         waiting.delete(id);
         queued.delete(id);
-        notify({ project, session: id, time: Date.now(), text: 'Queued message failed: ' + e.message });
+        queueFailed(id, 'Queued message failed: ' + e.message);
       }
     }, 3000);
     pending.timer.unref();
@@ -326,6 +336,7 @@ function create({ notify = () => {}, approval, permission = () => null, project 
       if (activity.question(id).ask || permission(id)) throw fail(409, 'Answer the pending request first');
       const list = queued.get(id) || [];
       if (list.length >= 10) throw fail(409, 'Codex queue is full');
+      queueErrors.delete(id);
       list.push(input);
       queued.set(id, list);
       return id;
@@ -377,7 +388,7 @@ function create({ notify = () => {}, approval, permission = () => null, project 
         await call('thread/compact/start', { threadId }).catch(e => { release(threadId); throw e; });
         return { ok: true };
       }
-      if (watch) interactive.add(threadId);
+      if (watch) { queueErrors.delete(threadId); interactive.add(threadId); }
       const choice = stats.preference(id);
       const model = choice?.model || t?.model;
       const effort = choice ? choice.effort : t?.reasoningEffort;
@@ -421,15 +432,15 @@ function create({ notify = () => {}, approval, permission = () => null, project 
   }
   const modeFor = id => approval ? edits.has(id) ? 'workspace-write' : 'read-only' : '';
   async function model(id) {
-    return { ...await stats.info(await info(id), true),
-      watchMode: modeFor(id) };
+    const t = await info(id);
+    return { ...await stats.info(t, true), watchMode: modeFor(id), watchFolder: t.cwd || '' };
   }
   async function setModel(id, model, effort) {
     const t = await info(id);
     if (busy(t) || (await call('thread/turns/list', { threadId: id, limit: 1 })).data[0]?.status === 'inProgress') {
       throw fail(409, 'Wait for Codex to finish before changing the model');
     }
-    return { ...await stats.set(t, model, effort), watchMode: modeFor(id) };
+    return { ...await stats.set(t, model, effort), watchMode: modeFor(id), watchFolder: t.cwd || '' };
   }
   async function usage(id, age) {
     await requireAccount();

@@ -89,7 +89,7 @@ Replies, pending questions and background completions can appear in **Updates** 
 
 A watch-started chat can present supported Codex questions as buttons or take a typed or dictated answer. Secret questions are excluded. For one-time command approvals and the watch permission picker, enable `CUFF_CODEX_APPROVALS` in the bridge settings by setting it to `1` and restart. This lets Codex request permission to run a command outside its read-only sandbox. **Review the entire command and folder before allowing it.** No answer within five minutes declines the request. Network policy changes, session-wide grants, file-change approvals and additional permission requests are unsupported. MCP relays do not receive interactive approvals.
 
-In the model menu, tap **Read only** and confirm **Allow edits?** to let future watch turns edit the chat?s working folder. Check the folder in chat details first. Tap **Workspace edits** to return to read-only. The choice lasts for this chat until you switch back or restart the bridge. It leaves the running turn and relay messages unchanged. Commands outside the sandbox can still require approval.
+In the model menu, tap **Read only** and confirm **Allow edits?** to let future watch turns edit the working folder shown on the watch. Check that folder before confirming. Tap **Workspace edits** to return to read-only. The choice lasts for this chat until you switch back or restart the bridge. It leaves the running turn and relay messages unchanged. Commands outside the sandbox can still require approval.
 
 ### From Claude
 

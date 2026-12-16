@@ -2641,7 +2641,8 @@ fun ChatScreen(api: Api, chat: Screen.Chat, go: (Screen) -> Unit) {
     // the bridge restarted, would otherwise have the last twenty messages read out as new.)
     var turnText by remember { mutableStateOf("") }
     var turnAt by remember { androidx.compose.runtime.mutableLongStateOf(0L) }
-    fun answerOf(all: List<Message>): List<Message> {
+    fun answerOf(all: List<Message>, waitingForDesktop: Boolean = desktop): List<Message> {
+        if (waitingForDesktop && voiceTurn && !follow) return emptyList()
         if (follow || turnText.isEmpty()) return all
         val mine = turnText.take(60)
         val i = all.indexOfLast { it.fromUser && it.text.contains(mine) }
@@ -2729,9 +2730,15 @@ fun ChatScreen(api: Api, chat: Screen.Chat, go: (Screen) -> Unit) {
                         }
                     }
                 }
+                if (thread.queueFailed && (voiceTurn || pending != null)) {
+                    voiceTurn = false
+                    pending = null
+                    watching = false
+                    Waiting.stop(context)
+                }
                 // Conversation mode reads each part of the reply as it arrives.
                 if ((Voice.on && voiceTurn || follow) && !listening && Showing.resumed) {
-                    for (m in answerOf(thread.messages)) {
+                    for (m in answerOf(thread.messages, thread.desktop)) {
                         if (m.fromUser || m.text.isBlank()) continue
                         // By paragraph: the bridge may join or split messages as a turn goes on.
                         val fresh = paragraphs(m.text).filter { read.add(it) }
@@ -3232,7 +3239,7 @@ fun ChatScreen(api: Api, chat: Screen.Chat, go: (Screen) -> Unit) {
                             }
                             // The bridge stops a chat it runs; one the Claude app runs is stopped there, through a Watch relay thread.
                             busy -> Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.fillMaxWidth()) {
-                                Note(if (stopping) "Stopping…" else if (desktop) "Waiting for desktop" else if (cloud) "Thread is working…" else "$assistant is working…")
+                                Note(if (stopping) "Stopping…" else if (desktop && queued > 0) "Waiting for desktop" else if (cloud) "Thread is working…" else "$assistant is working…")
                                 if (queued > 0) Note(if (desktop) "$queued queued" else "$queued queued. Stop clears the queue.")
                                 val id = session
                                 if (id != null && !stopping && (!desktop || queued > 0)) {
@@ -3246,7 +3253,12 @@ fun ChatScreen(api: Api, chat: Screen.Chat, go: (Screen) -> Unit) {
                                             scope.launch {
                                                 try {
                                                     api.stop(chat.project, id, queueOnly = clearOnly)
-                                                    if (clearOnly) stopping = false
+                                                    if (clearOnly) {
+                                                        pending = null
+                                                        queued = 0
+                                                        Waiting.stop(context)
+                                                        stopping = false
+                                                    }
                                                 } catch (e: CancellationException) {
                                                     throw e
                                                 } catch (e: Exception) {
@@ -3572,9 +3584,10 @@ private fun WatchPermissions(api: Api, chat: Screen.Model, now: ModelInfo, enabl
     val edit = now.watchMode == "workspace-write"
     Column(horizontalAlignment = Alignment.CenterHorizontally) {
         Header("Permissions")
+        if (confirm) Note("Future watch turns can edit files in\n" + now.watchFolder)
         RowChip(if (saving) "Saving..." else if (edit) "Workspace edits" else if (confirm) "Allow edits?" else "Read only",
-            if (edit) "Tap for read only" else if (confirm) "Future watch turns" else "Tap to allow edits",
-            enabled = enabled && !saving) {
+            if (edit) "Tap for read only" else if (confirm) "Tap again to confirm" else "Tap to allow edits",
+            enabled = enabled && !saving && (edit || now.watchFolder.isNotBlank())) {
             if (!edit && !confirm) confirm = true
             else scope.launch {
                 saving = true

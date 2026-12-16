@@ -82,6 +82,7 @@ data class ModelInfo(
     val effortsByModel: Map<String, List<String>> = emptyMap(),
     val watchMode: String = "",
     val reportedEffort: String = "",
+    val watchFolder: String = "",
     val defaultEfforts: Map<String, String> = emptyMap(),
 ) {
     fun levels(id: String) = effortsByModel[id] ?: efforts
@@ -111,6 +112,7 @@ data class Thread(
     val queued: Int = 0,
     val canQueue: Boolean = false,
     val desktop: Boolean = false,
+    val queueFailed: Boolean = false,
 )
 
 /**
@@ -466,6 +468,7 @@ object Parse {
                 .associate { it.getString("id") to it.optJSONArray("efforts").strings() },
             o.optString("watchMode"),
             o.optString("reportedEffort"),
+            o.optString("watchFolder"),
             o.optJSONArray("models")?.objects().orEmpty().filter { it.has("defaultEffort") }
                 .associate { it.getString("id") to it.optString("defaultEffort") },
         )
@@ -778,7 +781,7 @@ class Api(private val settings: Settings, private val context: Context) {
         val messages = List(a.length()) { a.getJSONObject(it) }.map {
             Message(it.getString("role") == "user", it.getString("text"), it.optString("label"), it.optLong("time"), Parse.cards(it.optJSONArray("cards")))
         }
-        Thread(messages, o.getBoolean("busy"), o.optString("error"), o.optString("cloud"), o.optInt("context", -1), o.optString("ask"), o.optString("model"), Parse.pending(o.optJSONObject("pending")), Parse.permission(o.optJSONObject("permission")), o.optJSONObject("usage")?.let(::usageOf), o.optInt("queued"), o.optBoolean("canQueue"), o.optBoolean("desktop"))
+        Thread(messages, o.getBoolean("busy"), o.optString("error"), o.optString("cloud"), o.optInt("context", -1), o.optString("ask"), o.optString("model"), Parse.pending(o.optJSONObject("pending")), Parse.permission(o.optJSONObject("permission")), o.optJSONObject("usage")?.let(::usageOf), o.optInt("queued"), o.optBoolean("canQueue"), o.optBoolean("desktop"), o.optBoolean("queueFailed"))
     }
 
     /** A chat's task list and the background jobs it started (the chat's second page). */
