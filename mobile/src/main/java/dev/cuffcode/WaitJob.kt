@@ -17,12 +17,18 @@ import kotlin.concurrent.thread
 
 /**
  * Replies the watch asked to be told about: after it sends a message, the phone asks the bridge
- * when Claude's turn has ended and then tells the watch, which shows a notification.
+ * when the chat's turn has ended and then tells the watch, which shows a notification.
  *
  * A wait is {node, url, token, project, session, title, since, added}. It is kept in this app's
  * private storage only until the reply is in, or for half an hour.
  */
 object Waits {
+    // A new chat may not have a title yet. Keep the watch from labelling a Codex reply as Claude.
+    internal fun title(wait: JSONObject) = wait.optString("title").ifBlank {
+        val project = wait.optString("project")
+        if (project == "openai.codex" || project.startsWith("openai.codex.")) "Codex" else "Claude"
+    }
+
     private const val MAX_AGE = 30 * 60_000L
     private val lock = Any()
     @Volatile var working = false
@@ -45,7 +51,7 @@ object Waits {
         require(Bridge.learn(context, wait.optString("url"), Bridge.pinIn(wait))) { "That is not a bridge address" }
         synchronized(lock) {
             wait.put("node", node).put("added", System.currentTimeMillis())
-            save(context, load(context).filter { it.optString("session") != wait.optString("session") } + wait)
+            save(context, load(context).filter { it.optString("session") != wait.optString("session") || it.optString("project") != wait.optString("project") } + wait)
         }
         if (working) return
         start(context)
@@ -118,7 +124,7 @@ class WaitJob : JobService() {
         return Waits.load(this).isNotEmpty()
     }
 
-    /** The bridge's answer ({done, text, time}) once the turn has ended; null while Claude is still working. */
+    /** The bridge's answer ({done, text, time}) once the turn has ended; null while a turn is in progress. */
     private fun ask(wait: JSONObject): JSONObject? {
         val enc = { s: String -> URLEncoder.encode(s, "UTF-8") }
         val url = wait.getString("url") + "/api/wait?project=" + enc(wait.getString("project")) +
@@ -140,7 +146,7 @@ class WaitJob : JobService() {
         val note = JSONObject()
             .put("project", wait.getString("project"))
             .put("session", wait.getString("session"))
-            .put("title", wait.optString("title"))
+            .put("title", Waits.title(wait))
             .put("since", wait.optLong("since"))
             .put("text", text)
         // When the reply was written, where the bridge says: the watch shows each reply once.

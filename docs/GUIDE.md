@@ -57,7 +57,7 @@ scroll. A long press does something extra where this guide says so. In a chat, s
 
 <img src="guide/annotated/home.png" width="340" alt="Home screen">
 
-1. **New chat**: start a quick chat or a Claude Code session ([New chat](#new-chat)).
+1. **New chat**: choose a provider and start a conversation ([New chat](#new-chat)).
 2. **Projects**: your Claude Projects, newest first, with how many threads they have and whether
    any are working. Threads whose project the bridge can't tell sit together in a row called *Other
    project threads*, which opens as a plain list of threads, with no coordinator chat.
@@ -100,13 +100,16 @@ Long-press one of your sessions or a quick chat:
 
 <img src="guide/annotated/new-chat.png" width="340" alt="New chat">
 
-1. **Account**: which claude.ai account the new chat uses, with its weekly usage. Tap to switch
-   when the bridge is signed in to more than one. If two of the bridge's logins turn out to be the
-   same account, a note says so instead; sign one in to the other account on the bridge's setup
-   page ([SETUP.md](SETUP.md)).
-2. **Chat**: a quick question, on Haiku at low effort. It can search the web but has no file or
-   shell tools.
-3. **Claude Code**: a coding session in a folder, on Opus at medium effort.
+The watch lists each provider with a signed-in account, even when only one provider is available.
+
+1. **Anthropic** offers **Chat** for a quick question and **Claude Code** for a coding session in a folder.
+2. **OpenAI** offers **Codex** for a new conversation through the computer's [Codex installation](OPENAI.md).
+
+<img src="guide/screens/new-anthropic-chat.png" width="260" alt="Anthropic account and chat options"> <img src="guide/screens/new-codex-chat.png" width="260" alt="OpenAI account and Codex button">
+
+Check the selected account, email, plan and usage before starting. The watch shows the figures the bridge can read. The outer ring follows the selected account's weekly usage. **Switch account** appears only when that provider has multiple accounts. Tap to cycle through them. The watch remembers each provider's choice separately. Swipe back to choose another provider.
+
+If two Claude logins refer to the same account, the watch counts it once. You can sign in to another account on the [bridge setup page](SETUP.md). Open existing conversations from Home or Folders.
 
 ## Projects
 
@@ -371,6 +374,8 @@ Below that, **Background workers**:
    Project's threads don't have these: their project sets the rules for helpers.
 
 ### Tasks and background jobs
+
+[Codex conversations](OPENAI.md#tasks-and-background-work) use this page too. They show the goal, any shared plan steps, commands and helper agents. During a watch-started turn, **Queue** adds a follow-up. Stopping also clears the queue.
 
 <img src="guide/annotated/chat-tasks.png" width="340" alt="A chat's tasks">
 
@@ -962,7 +967,7 @@ These two sections are explained under [Voice settings](#voice-settings).
 
 <img src="guide/annotated/settings-6.png" width="340" alt="Settings: notifications">
 
-1. **Reply notifications**: a notification when Claude answers something you sent from the
+1. **Reply notifications**: a notification when Claude or Codex answers something you sent from the
    watch, or stops to ask you a question, and that chat isn't open. Tapping it opens the chat (and reads it in conversation mode).
    Off to start with.
 

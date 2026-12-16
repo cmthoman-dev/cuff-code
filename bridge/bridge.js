@@ -25,7 +25,7 @@ const net = require('net');
 const { qrSvg } = require('./qr.js');
 const { tasksOf } = require('./tasks.js');
 const { staleBusy, turnMarks, noTurn } = require('./background.js');
-const { WATCH_MARK, WATCH_ACK, DUET_MARK, relayRefusal, CARD_NOTE, unmark, chatLine, directLines } = require('./chat-lines.js');
+const { WATCH_MARK, WATCH_ACK, CHATGPT_MARK, DUET_MARK, relayRefusal, CARD_NOTE, unmark, chatLine, directLines } = require('./chat-lines.js');
 const { DecisionBook, answerText } = require('./decisions.js');
 const { pickRecent, needsOf, permissionRows, duetRows, WINDOW_MS } = require('./recent.js');
 const { askNote, coordinatorNote, foundAt } = require('./questions.js');
@@ -84,6 +84,20 @@ try {
   for (const [k, v] of Object.entries(saved)) if (/^CUFF_[A-Z_]+$/.test(k) && k !== 'CUFF_INSTALL_DIR' && process.env[k] === undefined) process.env[k] = String(v);
 } catch {}
 claudePaths.applyConfigDir();
+const { profiles, isCodex } = require('./codex-profiles.js');
+const codex = process.env.CUFF_CODEX === '1' ? profiles(STATE_DIR, {
+  notify: codexNotify,
+  approval: process.env.CUFF_CODEX_APPROVALS === '1' ? codexApproval : null,
+  permission: sessionPermission,
+}) : null;
+function openCodex(project) {
+  if (!codex) throw httpError(404, 'Codex is disabled');
+  return codex.get(project);
+}
+async function codexSessions(project) {
+  const list = await (project ? openCodex(project) : codex).sessions();
+  return list.filter(s => !hidden(s.id));
+}
 
 const PORT = Number(process.env.CUFF_PORT || 8477);
 const HOST = process.env.CUFF_HOST || '127.0.0.1';
@@ -1638,7 +1652,7 @@ function accountsRefresh() {
       // the account working after the app switches.
       if (same) { dupes.set(dir, { email: String(j.email || ''), of: same.base ? "this computer's login" : path.basename(same.dir), standby: !!same.base, org: j.orgId }); continue; }
       const email = String(j.email || '');
-      found.push({ dir, base, org: j.orgId, email, name: email.split('@')[0] || String(j.orgName || 'Account').slice(0, 24) });
+      found.push({ dir, base, org: j.orgId, email, plan: typeof j.subscriptionType === 'string' ? j.subscriptionType : undefined, name: email.split('@')[0] || String(j.orgName || 'Account').slice(0, 24) });
     }
     if (found.length || !accounts.length) accounts.splice(0, accounts.length, ...found);
     accountDupes.clear();
@@ -1858,10 +1872,10 @@ async function sendOpen(id, text, from) {
   else if (rcSaved[id]) await rcStopSession(id);
   return true;
 }
-// A message to a chat, wherever it runs. Resolves with its session id. [from] 'duet': relayed by another Claude
-// (the MCP server's write tools), marked so wherever it lands (DUET_MARK), never as typed on the watch.
+// A message to a chat, wherever it runs. Resolves with its session id. [from] identifies the relay
+// (the MCP server's write tools), marked wherever it lands, never as typed on the watch.
 async function sendChat(project, session, text, account, from = '') {
-  const plain = from === 'duet' ? DUET_MARK + '\n' + text : text; // a run of the bridge's own: the mark is in the prompt
+  const plain = from ? relayMark(from) + '\n' + text : text; // a run of the bridge's own: the mark is in the prompt
   if (session) lentSending.add(session);
   try {
     if (session && await sendOpen(session, text, from)) return session;
@@ -1882,7 +1896,7 @@ async function sendChat(project, session, text, account, from = '') {
 
 const accountList = () => accounts.map((a) => {
   const u = usageNow(a);
-  return { id: a.org, name: a.name, email: a.email, usage: u, app: a.org === appOrg() };
+  return { id: a.org, name: a.name, email: a.email, plan: a.plan, usage: u, app: a.org === appOrg() };
 });
 
 function desktopRecord(j) {
@@ -2368,8 +2382,11 @@ function archivedList() {
 
 // Puts a chat away or brings it back. Only chats outside Claude Projects: a project's threads
 // belong to its coordinator.
-function archiveSet(project, session, on) {
-  if (on) {
+async function archiveSet(project, session, on) {
+  if (on && isCodex(project)) {
+    const { title } = await openCodex(project).details(session);
+    archived[session] = { project, title, at: Date.now() };
+  } else if (on) {
     const idx = sessionIndex();
     for (const p of idx.projects.values()) if (p.threads.some((r) => r.id === session)) throw httpError(400, 'This is a project thread');
     const file = sessionFile(project, session);
@@ -2389,21 +2406,41 @@ function archiveSet(project, session, on) {
   return { sessions: archivedList() };
 }
 
-function listHome() {
+async function listHome() {
   const idx = sessionIndex();
   const known = new Set(idx.all.map((r) => r.id));
   for (const r of desktopRecords()) known.add(r.id); // archived ones too
   const sessions = idx.top.filter((r) => !hidden(r.id)).slice(0, 40).map((r) => sessionItem(r, idx, false))
     .concat(cliSessions(known).filter((s) => !hidden(s.id)));
+  // Share one time budget across Codex lookups so a stalled app-server
+  // cannot exhaust the watch's Home timeout. Keep any results already ready.
+  const deadline = codex && new Promise(resolve => setTimeout(() => resolve([]), 4000).unref());
+  const withinBudget = work => Promise.race([work, deadline]);
+  const [extra, profiles] = codex ? await Promise.all([withinBudget(codexSessions()), withinBudget(codex.rows())]) : [[], []];
+  sessions.push(...extra);
   sessions.sort((a, b) => b.updated - a.updated);
   const projects = [...idx.projects.values()].map(projectSummary)
     .sort((a, b) => (a.id === OTHER) - (b.id === OTHER) || b.updated - a.updated);
-  return { sessions: sessions.slice(0, 40), projects, recent: recentUpdates(idx, sessions), quick: sessionFiles(QUICK_ID).filter((s) => !hidden(s.id)).length, quickId: QUICK_ID, usage: usageNow(appAccount() || defaultAccount()), accounts: accountList(),
+  const recent = recentUpdates(idx, sessions);
+  if (codex) await withinBudget(Promise.all(recent.filter(c => isCodex(c.project) && !c.text).map(async c => {
+    const hit = snippets.get(c.id);
+    if (hit && hit.updated === c.updated && Date.now() - hit.at < 60000) {
+      c.text = hit.text;
+      return;
+    }
+    const note = await openCodex(c.project).reply(c.id, 0).catch(() => null);
+    if (note) {
+      c.text = oneLine(note.text).slice(0, 140);
+      snippets.set(c.id, { updated: c.updated, text: c.text, at: Date.now() });
+      while (snippets.size > 100) snippets.delete(snippets.keys().next().value);
+    }
+  })));
+  return { sessions: sessions.slice(0, 40), projects, recent, quick: sessionFiles(QUICK_ID).filter((s) => !hidden(s.id)).length, quickId: QUICK_ID, usage: usageNow(appAccount() || defaultAccount()), accounts: accountList().concat(profiles),
     // Logins that are signed in to an account an earlier one already has: the watch says why it lists fewer.
     sameLogins: [...accountDupes].filter(([, v]) => !v.standby).map(([d, v]) => ({ name: path.basename(d), of: v.of })),
     // The relays this bridge marks as such (`"from"` on a send, relayFrom): the MCP server writes only to a bridge
     // that says so, as an older one would send a relay under the watch's "typed by the user" header.
-    relays: ['duet'] };
+    ...(codex && { codex: true }), relays: ['duet', 'chatgpt'] };
 }
 
 // What lately replied, finished a turn or needs you: the watch's Updates page (a swipe from any
@@ -2453,15 +2490,16 @@ function recentUpdates(idx, sessions) {
     const cands = [];
     const add = (it, where) => {
       if (it.updated < now - WINDOW_MS) return;
-      const ask = askOf(it);
+      const ask = isCodex(it.project) ? openCodex(it.project).question(it.id).ask || '' : askOf(it);
       const perm = waiting.get(it.id);
+      const update = isCodex(it.project) && openCodex(it.project).update(it.id);
       const text = perm ? `Allow ${perm.tool}? ${perm.summary}` : ask;
       cands.push({
         project: it.project, id: it.id, title: it.title, where, updated: it.updated, busy: it.busy,
-        needs: needsOf(ask, !!perm), text: text ? oneLine(text).slice(0, 140) : undefined, cloud: it.cloud || '', helpers: (it.helpers || 0) + (it.threads || 0),
+        needs: needsOf(ask, !!perm), activity: !!update && update.time >= it.updated, text: text ? oneLine(text).slice(0, 140) : update && update.time >= it.updated ? update.text : undefined, cloud: it.cloud || '', helpers: (it.helpers || 0) + (it.threads || 0),
       });
     };
-    for (const s of sessions) add(s, '');
+    for (const s of sessions) add(s, isCodex(s.project) ? 'Codex' : '');
     for (const p of idx.projects.values()) {
       for (const r of p.threads) if (!isRelay(r) && r.updated >= now - WINDOW_MS) add(sessionItem(r, idx, true), p.id === OTHER ? '' : p.name);
       const direct = p.id === OTHER ? null : directOf(p.id);
@@ -2483,7 +2521,7 @@ function recentUpdates(idx, sessions) {
     cands.push(...duetRows(duetWrites(), now, (id) => titles.get(id)));
     // What it waits on you for, else what it last said.
     return pickRecent(cands, now).map((c) => {
-      const out = { project: c.project, id: c.id, title: c.title, where: c.where, updated: c.updated, needs: c.needs, text: c.text !== undefined ? c.text : snippetOf(c.project, c.id, c.updated) };
+      const out = { project: c.project, id: c.id, title: c.title, where: c.where, updated: c.updated, needs: c.needs, text: c.text ?? (isCodex(c.project) ? '' : snippetOf(c.project, c.id, c.updated)) };
       if (c.cloud) out.cloud = c.cloud;
       if (c.helpers) out.helpers = c.helpers;
       if (c.coordinator) out.coordinator = true;
@@ -2934,6 +2972,17 @@ async function news(since) {
   for (const s of cliSessions(known)) all.push({ project: s.project, id: s.id, title: s.title, updated: s.updated });
   for (const s of sessionFiles(QUICK_ID).slice(0, 20)) all.push({ project: QUICK_ID, id: s.id, title: '', updated: Math.round(s.stat.mtimeMs) });
   const items = [];
+  if (codex) {
+    const chats = await codexSessions().catch(() => []);
+    for (const c of chats) {
+      const update = openCodex(c.project).update(c.id);
+      if (update?.time > since) items.push({ project: c.project, session: c.id, title: c.title, ...update });
+    }
+    await Promise.all(chats.filter(c => (!c.busy || c.asking) && c.updated + 999 > since).slice(0, 40).map(async c => {
+      const note = await openCodex(c.project).reply(c.id, since).catch(() => null);
+      if (note) items.push({ project: c.project, session: c.id, title: c.title, ...note });
+    }));
+  }
   for (const c of all) {
     let from = since;
     if (newsHold.has(c.id)) {
@@ -2989,6 +3038,31 @@ async function news(since) {
 const BOOT = crypto.randomBytes(4).toString('hex');
 const PUSH_EVERY = Math.max(15, Number(process.env.CUFF_PUSH_SEC) || 60) * 1000;
 const push = { waiters: new Set(), cursor: 0, seq: 0, items: [], busy: false, seen: new Set() };
+function codexNotify(item) {
+  if (hidden(item.session)) return;
+  snippets.delete(item.session);
+  const key = item.session + ':' + item.time;
+  if (push.seen.has(key)) return;
+  push.seen.add(key);
+  if (push.seen.size > 500) push.seen.delete(push.seen.values().next().value);
+  push.items.push({ title: 'Codex', ...item, seq: ++push.seq });
+  if (push.items.length > 40) push.items.shift();
+  for (const wake of [...push.waiters]) wake();
+}
+
+function codexApproval(prompt, decide) {
+  while (permissions.size >= MAX_PERMISSIONS) permissions.values().next().value.resolve('none');
+  function publish(done) {
+    push.items.push({ kind: 'permission', done, seq: ++push.seq, id: prompt.id, session: prompt.session,
+      time: Date.now(), project: prompt.project, title: prompt.tool, text: prompt.summary });
+    if (push.items.length > 40) push.items.shift();
+    for (const wake of [...push.waiters]) wake();
+  }
+  permissions.set(prompt.id, { ...prompt, resolve: result => decide(result === 'allow') });
+  publish(false);
+  return () => { if (permissions.delete(prompt.id)) publish(true); };
+}
+
 async function pushTick() {
   if (push.busy || !push.waiters.size) return;
   push.busy = true;
@@ -3591,8 +3665,8 @@ async function coordinatorSend(project, text) {
 async function cloudSend({ project, session }, text, from = '') {
   let target = session;
   let r;
-  // Typed on the watch (the header your CLAUDE.md's rule names), or relayed by another Claude (DUET_MARK).
-  const head = from === 'duet' ? DUET_MARK : WATCH_MARK + '\n' + WATCH_ACK;
+  // Typed on the watch (the header your CLAUDE.md's rule names), or relayed by an MCP client.
+  const head = from ? relayMark(from) : WATCH_MARK + '\n' + WATCH_ACK;
   if (project) {
     r = await coordinatorSend(project, head + '\n' + text);
     target = r.session;
@@ -3609,7 +3683,7 @@ async function cloudSend({ project, session }, text, from = '') {
     if (!directOf(project)) relayFollow(project, Date.now() - 5000).catch(() => {});
   }
   // (An answer to a question card ends with the card's id for the coordinator; the chat's log leaves it out, as chat-lines.js does.)
-  const record = { target: project || target, session: target, text: text.replace(CARD_NOTE, ''), time: Date.now(), ok: !!r.ok, ...(from === 'duet' && { from }) };
+  const record = { target: project || target, session: target, text: text.replace(CARD_NOTE, ''), time: Date.now(), ok: !!r.ok, ...(from && { from }) };
   try { fs.appendFileSync(SENT_LOG, JSON.stringify(record) + '\n'); } catch {}
   console.log(`[${new Date().toISOString()}] cloud ${target} ${r.ok ? 'sent' : 'failed: ' + r.error}`);
   if (!r.ok) throw httpError(502, String(r.error || 'Not sent').slice(0, 300));
@@ -4180,22 +4254,21 @@ function runExit(run, code, spawnErr) {
 
 // Stops the turn a chat of the bridge's own is in: asks the CLI to interrupt it (the process and
 // the conversation stay), and ends the process if it hasn't within a few seconds.
-// Who a send, card answer or stop comes from: '' (the watch or phone, as always) or 'duet' (`"from": "duet"`,
-// another Claude through the MCP server's write tools). A relay's [text] may not carry a header that would make it
-// read as yours (chat-lines.js relayRefusal).
+// Only watch and phone requests omit the relay sender.
+function relayMark(from) { return from === 'chatgpt' ? CHATGPT_MARK : DUET_MARK; }
 function relayFrom(body, text = '') {
   if (body.from === undefined || body.from === '') return '';
-  if (body.from !== 'duet') throw httpError(400, 'Bad from');
+  if (body.from !== 'duet' && body.from !== 'chatgpt') throw httpError(400, 'Bad from');
   const why = relayRefusal(text);
   if (why) throw httpError(400, why);
-  return 'duet';
+  return body.from;
 }
 
 async function stopTurn(project, session, from = '') {
   if (rcSaved[session] && rcLive.has(session)) return rcStopTurn(session);
   const run = runs.get(session);
   // A relay only interrupts a turn: it never ends a process (and the background jobs it started) outright.
-  if (from === 'duet' && run && run.turn && !run.input) throw httpError(409, 'This turn can only be stopped by ending its process: only you can do that, on the watch.');
+  if (from && run && run.turn && !run.input) throw httpError(409, 'This turn can only be stopped by ending its process: only you can do that, on the watch.');
   if (run && run.turn && !run.input) {
     // Carried over a restart, or closing: it takes no more input, so it is ended outright.
     run.stopped = true;
@@ -4209,7 +4282,7 @@ async function stopTurn(project, session, from = '') {
     const rec = idx.all.find((r) => r.id === session);
     if (!(rec && rec.cloud) || bridgeRuns(session)) {
       // Nothing runs it, yet its transcript reads mid-turn: what ran it was cut off. Clear that.
-      if (from !== 'duet' && project && sessionInTurn(project, session)) {
+      if (!from && project && sessionInTurn(project, session)) {
         if (activeElsewhere(project, session)) throw httpError(409, 'This thread is busy in another app');
         cutOff.set(session, Date.now());
         runsSave();
@@ -4219,7 +4292,7 @@ async function stopTurn(project, session, from = '') {
       throw httpError(409, 'Nothing is running here');
     }
     // The relay thread is asked as for your own tap on the watch (the rule in your CLAUDE.md): not for a relay.
-    if (from === 'duet') throw httpError(409, 'The Claude app runs this session: only you can stop it, in the app or on the watch.');
+    if (from) throw httpError(409, 'The Claude app runs this session: only you can stop it, in the app or on the watch.');
     const helper = modelHelper(idx, rec);
     if (!helper) throw httpError(409, 'The Claude app runs this session, and there is no other Watch relay thread to stop it. Stop it in the app.');
     const r = await cloudSendRetry(helper.cloud, 'The watch is asking, for the user: stop the turn the session "' + noteText(rec.title || 'untitled')
@@ -4232,7 +4305,7 @@ async function stopTurn(project, session, from = '') {
   run.stopped = true;
   try { run.input.write(JSON.stringify({ type: 'control_request', request_id: crypto.randomUUID(), request: { subtype: 'interrupt' } }) + '\n'); } catch {}
   // Still in the turn a few seconds on: the watch's Stop ends the process; a relay's leaves it be.
-  if (from !== 'duet') setTimeout(() => { if (run.turn && run.stopped) liveEnd(run, true); }, 4000);
+  if (!from) setTimeout(() => { if (run.turn && run.stopped) liveEnd(run, true); }, 4000);
   return { ok: true };
 }
 
@@ -4918,6 +4991,8 @@ async function route(req) {
     const project = q.get('project') || '';
     const session = q.get('session') || '';
     if (session) checkIds(project, session);
+    const target = project || q.get('account');
+    if (isCodex(target)) return openCodex(target).usage(session, max * 1000);
     // The ring is of the account the chat belongs to (the usual one where that is not known); with no chat, the app's.
     const acct = session ? sessionAccount(project, session) : accountOf(q.get('account')) || appAccount() || defaultAccount();
     const best = await usageFresh(max * 1000, acct);
@@ -4967,13 +5042,25 @@ async function route(req) {
     if (chat) { await sendChat(chat.project, chat.id, text, '', from); return { ok: true, session: body.session, at }; }
     return { ...(await cloudSend({ project: body.project, session: body.session }, text, from)), at };
   }
-  if (key === 'GET /api/projects') return { projects: listProjects() };
+  if (key === 'GET /api/projects') {
+    const projects = listProjects();
+    if (codex) {
+      const chats = await codexSessions();
+      projects.unshift(...[...codex.clients.values()].map(c => {
+        const own = chats.filter(s => s.project === c.project);
+        return { id: c.project, name: c.name + ' (Codex)', sessions: own.length, updated: own[0]?.updated || 0 };
+      }));
+    }
+    return { projects };
+  }
   if (key === 'POST /api/relay/setup') return relaySetup(String((await readBody(req)).project || ''));
   if (key === 'POST /api/stop') {
     const body = await readBody(req);
     checkIds(body.project, body.session);
     if (!body.session) throw httpError(400, 'Bad session');
-    return await stopTurn(body.project, body.session, relayFrom(body));
+    const from = relayFrom(body);
+    if (isCodex(body.project)) return openCodex(body.project).stop(body.session);
+    return await stopTurn(body.project, body.session, from);
   }
   if (key === 'GET /api/archived') return { sessions: archivedList() };
   if (key === 'POST /api/archive') {
@@ -4984,7 +5071,7 @@ async function route(req) {
   }
   if (key === 'GET /api/sessions') {
     checkIds(q.get('project'));
-    return { sessions: listSessions(q.get('project')) };
+    return { sessions: isCodex(q.get('project')) ? await codexSessions(q.get('project')) : listSessions(q.get('project')) };
   }
   if (key === 'GET /api/messages') {
     const project = q.get('project');
@@ -4992,6 +5079,11 @@ async function route(req) {
     checkIds(project, session);
     if (!session) throw httpError(400, 'Bad session');
     const n = Math.min(Math.max(Number(q.get('n')) || 20, 1), 100);
+    if (isCodex(project)) {
+      const client = openCodex(project);
+      const agent = q.get('agent');
+      return agent ? client.helper(session, agent, n) : client.history(session, n);
+    }
     const agent = q.get('agent') || '';
     if (agent) {
       if (!/^[A-Za-z0-9]+$/.test(agent)) throw httpError(400, 'Bad helper');
@@ -5028,6 +5120,7 @@ async function route(req) {
     const session = q.get('session');
     checkIds(project, session);
     if (!session) throw httpError(400, 'Bad session');
+    if (isCodex(project)) return openCodex(project).tasks(session);
     const found = tasksOf(transcriptFile(project, session));
     // A helper agent's job opens that helper's own chat on the watch, and shows what it ran on.
     for (const j of found.jobs) {
@@ -5043,7 +5136,10 @@ async function route(req) {
   if (key === 'POST /api/permission/ask') return permissionAsk(await readBody(req, 8 * 1024 * 1024), req);
   if (key === 'GET /api/permissions') return permissionList();
   if (key === 'POST /api/permission/answer') return permissionAnswer(await readBody(req));
-  if (key === 'POST /api/session/answer') return answerQuestion(await readBody(req));
+  if (key === 'POST /api/session/answer') {
+    const body = await readBody(req);
+    return isCodex(body.project) ? openCodex(body.project).answer(body) : answerQuestion(body);
+  }
   if (key === 'GET /api/push') return pushWait(req, q.get('boot') || '', Number(q.get('after')) || 0, Number(q.get('hold')) || 0);
   if (key === 'GET /api/settings') return settingsReply();
   if (key === 'POST /api/settings') {
@@ -5089,6 +5185,13 @@ async function route(req) {
     checkIds(project, session);
     if (!session) throw httpError(400, 'Bad session');
     for (;;) {
+      if (isCodex(project)) {
+        const note = await openCodex(project).reply(session, since);
+        if (note) return { done: true, ...note };
+        if (Date.now() > until) return { done: false };
+        await new Promise(resolve => setTimeout(resolve, 1500));
+        continue;
+      }
       // Ended: no run of ours, the transcript's turn closed, and nothing written for a few seconds.
       let quiet = true;
       let asked = null;
@@ -5134,17 +5237,20 @@ async function route(req) {
   if (key === 'GET /api/model') {
     checkIds(q.get('project'), q.get('session'));
     if (!q.get('session')) throw httpError(400, 'Bad session');
+    if (isCodex(q.get('project'))) return openCodex(q.get('project')).model(q.get('session'));
     return modelInfo(q.get('project'), q.get('session'));
   }
   if (key === 'GET /api/details') {
     checkIds(q.get('project'), q.get('session'));
     if (!q.get('session')) throw httpError(400, 'Bad session');
+    if (isCodex(q.get('project'))) return openCodex(q.get('project')).details(q.get('session'));
     return sessionDetails(q.get('project'), q.get('session'));
   }
   if (key === 'POST /api/rename') {
     const body = await readBody(req);
     checkIds(body.project, body.session);
     if (!body.session) throw httpError(400, 'Bad session');
+    if (isCodex(body.project)) return openCodex(body.project).rename(body.session, String(body.title || ''));
     return renameSession(body.project, body.session, String(body.title || ''));
   }
   // A chat's own limits on background workers, over the defaults; only for chats the bridge runs.
@@ -5174,6 +5280,7 @@ async function route(req) {
     const body = await readBody(req);
     checkIds(body.project, body.session);
     if (!body.session) throw httpError(400, 'Bad session');
+    if (isCodex(body.project)) return openCodex(body.project).setModel(body.session, body.model, body.effort);
     modelLines.delete(body.session);
     // Opt a chat out of (or back into) background sessions with Remote Control. Out: its session is
     // stopped, and its next message runs the older way.
@@ -5194,6 +5301,7 @@ async function route(req) {
     const body = await readBody(req);
     checkIds(body.project, body.session);
     if (!body.session) throw httpError(400, 'Bad session');
+    if (isCodex(body.project)) return openCodex(body.project).compact(body.session);
     const idx = sessionIndex();
     for (const p of idx.projects.values()) if (p.threads.some((r) => r.id === body.session)) throw httpError(400, "A project's threads are compacted in the Claude app");
     const project = body.project;
@@ -5220,6 +5328,11 @@ async function route(req) {
     // (Unless the app is on another account than the session's: see sendRoute.)
     // [at]: this clock when the message came in, for telling the reply from what was there before.
     const at = Date.now();
+    if (isCodex(body.project)) {
+      const session = await openCodex(body.project).send(body.session, text, from ? relayMark(from) : WATCH_MARK, false, !from && body.queue === true);
+      snippets.delete(session);
+      return { session, at };
+    }
     return { session: await sendChat(body.project, body.session || '', text, String(body.account || ''), from), at };
   }
   throw httpError(404, 'Not found');
@@ -5248,6 +5361,10 @@ const SETUP_KEYS = [
   ['CUFF_RC_IDLE_HOURS', '24', 'Hours after which an idle background session is stopped (the next message starts it again). 0: never.'],
   ['CUFF_RELAY_RENEW', '', "1 lets the bridge ask a coordinator for a fresh Watch relay thread when the old one's context is full."],
   ['CUFF_RELAY_RENEW_AT', '500000', 'Tokens at which a Watch relay thread is renewed.'],
+  ['CUFF_CODEX', '0', '1 enables Codex chats. Paired devices and all approved MCP readers can read them. Restart after changing.'],
+  ['CUFF_CODEX_APPROVALS', '0', '1 lets watch-started turns request one-time command approvals. Review the command before allowing it. Restart after changing.'],
+  ['CUFF_CODEX_BIN', 'codex', 'Path to the Codex executable.'],
+  ['CUFF_CODEX_CWD', '', 'Folder for new Codex chats (default: your home folder).'],
   ['CUFF_CLAUDE_CONFIG_DIR', '', "Claude Code's own folder: login, settings, chats (empty: CLAUDE_CONFIG_DIR, or .claude in your profile)."],
   ['CUFF_DESKTOP_DIR', '', "The Claude desktop app's data folder (empty: found automatically)."],
   ['CUFF_TTS_DISTRO', 'tontaube', 'WSL distro holding the speech server.'],
@@ -5374,6 +5491,7 @@ async function setupState() {
     plainRefused: plainRefused.at ? { at: plainRefused.at, from: plainRefused.from, what: plainRefused.what, remoteAt: plainRefused.remoteAt } : null,
     cpus: { host: cpuInfo('host'), wsl: cpuInfo('wsl') },
     settings: SETUP_KEYS.map(([key, def, help, extra]) => ({ key, def, help, label: (extra || {}).label || '', cpus: (extra || {}).cpus || '', value: cfg[key] === undefined ? '' : String(cfg[key]), env: key !== 'node' && process.env[key] !== undefined && cfg[key] === undefined })),
+    codex: codex ? await codex.rows(true) : null,
     accounts: rows,
     pending,
     desktopLogin: desktopLogin ? desktopLogin.email : '',
@@ -5433,6 +5551,7 @@ async function setupRoute(req, key) {
     fs.writeFileSync(CONFIG_FILE, JSON.stringify(cfg, null, 2));
     return { ok: true };
   }
+  if (key.startsWith('POST /setup/codex/') && codex) return codex.manage(key.split('/').pop(), body);
   if (key === 'POST /setup/account/add') {
     const name = String(body.name || '');
     const email = loginEmail(body.email);
@@ -5795,7 +5914,7 @@ function syncRead(p, maxAge) {
     try {
       // The home list is read as it is: looking through a project's relay thread for news (which a
       // GET of it sets off, and which can cost a turn) is for when someone opens the watch, see syncWait.
-      const payload = p.split('?')[0] === '/api/voicematch' ? voiceMatchInfo() : p === '/api/home' ? listHome()
+      const payload = p.split('?')[0] === '/api/voicematch' ? voiceMatchInfo() : p === '/api/home' ? await listHome()
         : await route({ method: 'GET', url: p, headers: {} });
       data = JSON.stringify(payload);
       v = syncVersion(p, data);

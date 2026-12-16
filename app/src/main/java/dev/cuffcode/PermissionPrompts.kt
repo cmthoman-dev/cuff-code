@@ -36,7 +36,7 @@ object PermissionPrompts {
     fun buttons(p: PermissionPrompt): List<Triple<String, String?, Answer>> =
         listOf(Triple("Allow", "Just this once", Answer(true))) +
             p.options.mapIndexed { n, o -> Triple(o.label, detailLines(o.detail).ifBlank { null }, Answer(true, n)) } +
-            listOf(Triple("Deny", "Claude is told no", Answer(false)))
+            listOf(Triple("Deny", "Decline this request", Answer(false)))
 
     /**
      * A choice's detail as its button shows it: what it allows, then where the rule applies ("this project",
@@ -49,10 +49,10 @@ object PermissionPrompts {
     }
 
     /** What the chat says once an answer is on its way, or in (until the bridge shows the prompt gone). */
-    fun sent(answer: Answer, sending: Boolean): String = when {
+    fun sent(answer: Answer, sending: Boolean, assistant: String = "Claude"): String = when {
         sending -> "Sending…"
-        answer.allow -> "Allowed · Claude carries on"
-        else -> "Denied · Claude is told"
+        answer.allow -> "Allowed · $assistant carries on"
+        else -> "Denied · $assistant is told"
     }
 
     /** Whether an error from the bridge means the prompt no longer waits (answered elsewhere, or it gave up). */

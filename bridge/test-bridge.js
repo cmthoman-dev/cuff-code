@@ -28,7 +28,7 @@ const list = path.join(D, 'agents-' + crypto.createHash('sha256').update(dir).di
 const agents = () => { try { return JSON.parse(fs.readFileSync(list, 'utf8')); } catch { return []; } };
 const note = (o) => fs.appendFileSync(path.join(D, 'calls.jsonl'), JSON.stringify({ args, dir, ...o }) + '\\n');
 if (args[0] === 'agents') console.log(JSON.stringify(agents()));
-else if (args[0] === 'auth') { const org = (fake.who || {})[dir]; console.log(JSON.stringify(org ? { loggedIn: true, orgId: org, email: org.slice(0, 4) + '@example.com' } : { loggedIn: false })); }
+else if (args[0] === 'auth') { const org = (fake.who || {})[dir]; console.log(JSON.stringify(org ? { loggedIn: true, orgId: org, subscriptionType: fake.plan, email: org.slice(0, 4) + '@example.com' } : { loggedIn: false })); }
 else if (args[0] === 'attach') {
   let text = '';
   process.stdin.on('data', (d) => { text += d; if (text.endsWith('\\r')) note({ text }); });
@@ -41,7 +41,16 @@ else if (args[0] === 'attach') {
     console.log('backgrounded ' + id.slice(0, 8));
   } else if (args[0] === 'stop') fs.writeFileSync(list, JSON.stringify(agents().filter((a) => a.id !== args[1])));
   else if (args.includes('--cloud')) console.log(JSON.stringify(fake.cloud || { ok: true }));
-  else if (args[0] === '-p') console.log(fake.turn || '{}');
+  else if (args[0] === '-p' && fake.replyFile) {
+    require('node:readline').createInterface({ input: process.stdin }).once('line', line => {
+      const input = JSON.parse(line);
+      note({ text: input.message.content });
+      const reply = { type: 'assistant', timestamp: new Date().toISOString(),
+        message: { role: 'assistant', content: [{ type: 'text', text: 'Received by Claude.' }], stop_reason: 'end_turn' } };
+      fs.appendFileSync(fake.replyFile, JSON.stringify(reply) + '\\n');
+      console.log(JSON.stringify({ type: 'result', subtype: 'success', result: 'Received by Claude.' }));
+    });
+  } else if (args[0] === '-p') console.log(fake.turn || '{}');
 }
 `;
 // Loaded into the bridge before it starts: its \`claude\` is the pretend one, and nothing goes out to the network.

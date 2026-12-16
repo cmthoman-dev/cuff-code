@@ -17,15 +17,16 @@ const unmark = (text) => {
   return rest.startsWith(WATCH_ACK) ? rest.slice(WATCH_ACK.length).trim() : rest;
 };
 
-// What another Claude sends through the MCP server's write tools (bridge/mcp-server.js) starts with this line
+// What an approved client sends through the MCP server's write tools (bridge/mcp-server.js) starts with this line
 // instead: relayed, not typed by you. Nothing that rule in your CLAUDE.md names covers it, so a session takes it as
-// another Claude's words, never as your own approval.
+// a relay's words, never as your own approval.
+const CHATGPT_MARK = '[Relayed by ChatGPT, not typed by the user]';
 const DUET_MARK = '[Relayed by Claude Duet, not typed by the user]';
 // Text that must not be relayed that way: a header of the watch's, or of these relays, inside it (to pass as yours,
 // or as a second relay), or a line that reads as one of the bridge's asks to a Watch relay thread.
 function relayRefusal(text) {
   const t = String(text).replace(/[\p{Cf}]/gu, '').replace(/\s+/g, ' ').toLowerCase();
-  if (t.includes('typed by the user on their watch') || t.includes('relayed by the cuff code bridge') || t.includes('relayed by claude duet')) return 'The text holds a relay header';
+  if (t.includes('typed by the user on their watch') || t.includes('relayed by the cuff code bridge') || t.includes('relayed by claude duet') || t.includes('relayed by chatgpt')) return 'The text holds a relay header';
   if (/^\s*the watch is asking/im.test(String(text).replace(/[\p{Cf}]/gu, ''))) return 'The text reads as one of the watch\'s asks';
   return '';
 }
@@ -83,4 +84,4 @@ function directLines(e) {
   return l ? [l] : [];
 }
 
-module.exports = { WATCH_MARK, WATCH_ACK, DUET_MARK, relayRefusal, CARD_NOTE, unmark, chatLine, directLines };
+module.exports = { WATCH_MARK, WATCH_ACK, CHATGPT_MARK, DUET_MARK, relayRefusal, CARD_NOTE, unmark, chatLine, directLines };

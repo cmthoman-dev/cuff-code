@@ -30,6 +30,45 @@ class ParseTest {
 
     private val session = """{"project":"p","id":"s1","title":"Fix it","updated":5}"""
 
+    @Test fun codexFreeTextIsExplicit() {
+        val prompt = json("""{"tool":"question","answerable":true,"questions":[{"question":"Which name?","options":[],"freeText":true}]}""")
+        assertTrue(Parse.pending(prompt)!!.questions.single().freeText)
+        prompt.getJSONArray("questions").getJSONObject(0).remove("freeText")
+        assertTrue(Parse.pending(prompt) == null)
+    }
+
+    @Test fun newChatUsesSignedInProviders() {
+        val home = Home(emptyList(), emptyList(), 0, "quick", codex = true)
+        val claude = Account("a", "Personal", 10)
+        val openai = Account(Paths.CODEX, "ChatGPT", 20)
+        assertTrue(home.providers.isEmpty())
+        assertEquals(listOf(ChatProvider.ANTHROPIC), home.copy(accounts = listOf(claude)).providers)
+        assertEquals(listOf(ChatProvider.OPENAI), home.copy(accounts = listOf(openai)).providers)
+        assertEquals(ChatProvider.entries.toList(), home.copy(accounts = listOf(openai, claude, claude.copy(id = "work"))).providers)
+    }
+
+    @Test fun codexIsOptInAndDoesNotShowClaudeUsage() {
+        val payload = json("""{"sessions":[],"quickId":"q"}""")
+        assertTrue(!Parse.home(payload).codex)
+        assertTrue(Parse.home(payload.put("codex", true)).codex)
+        assertEquals(-1, ChatRef().apply { project = Paths.CODEX }.weekly())
+    }
+
+    @Test fun codexModelsOfferOnlyTheirOwnEfforts() {
+        val m = Parse.model(json("""{"model":"a","effort":"high","efforts":["high"],"models":[
+            {"id":"a","name":"A","efforts":["high"]},
+            {"id":"b","name":"B","efforts":["low","medium"],"defaultEffort":"medium"}]}"""))
+        assertEquals(listOf("low", "medium"), m.levels("b"))
+        assertEquals("medium", m.effortFor("b", "high"))
+        assertEquals("low", m.effortFor("b", "low"))
+        val ref = ChatRef().apply { project = "openai.codex.work"; session = "s" }
+        Rings.took(ref, Usage(28, 62, 11, ref.project))
+        assertEquals(28, ref.weekly())
+        assertEquals(62, ref.context.intValue)
+        assertEquals(11, ref.five.intValue)
+        Rings.byAccount.remove(ref.project)
+    }
+
     @Test fun aWellFormedHomeListIsRead() {
         val home = Parse.home(json("""{"sessions":[$session],"quickId":"q","quick":2,"projects":[{"id":"chan_1","name":"Trailhead"}]}"""))
         assertEquals("s1", home.sessions.single().id)

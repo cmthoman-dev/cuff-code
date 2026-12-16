@@ -118,9 +118,12 @@ fun ChatTasksPage(
     LaunchedEffect(session, active, busy) {
         if (!active) return@LaunchedEffect
         while (true) {
+            var working = busy
             owner.awaitFront() // nothing is asked for while the app is away; back here, at once
             try {
-                onInfo(api.tasks(project, session))
+                val result = api.tasks(project, session)
+                working = working || result.busy
+                onInfo(result)
                 onError(null)
             } catch (e: CancellationException) {
                 throw e
@@ -129,7 +132,7 @@ fun ChatTasksPage(
             }
             // The bridge says when the list changed (see Live); where it can't, asked for every
             // three seconds while Claude works, as before.
-            api.tasksChanged(project, session, if (busy) 3000L else null)
+            api.tasksChanged(project, session, if (working) 3000L else null)
         }
     }
     val side = Rings.textPadding.calculateLeftPadding(androidx.compose.ui.unit.LayoutDirection.Ltr)
@@ -142,7 +145,7 @@ fun ChatTasksPage(
             when {
                 info == null && error != null -> item { Note(error) }
                 info == null -> item { Note("Looking…") }
-                info.tasks.isEmpty() -> item { Note("No tasks yet. Claude's task list shows here when it makes one.") }
+                info.tasks.isEmpty() -> item { Note(if (Paths.isCodex(project)) "No plan yet. Steps appear when Codex shares a plan." else "No tasks yet. Claude's task list shows here when it makes one.") }
                 else -> items(info.tasks.size) { TaskRow(info.tasks[it]) }
             }
         }

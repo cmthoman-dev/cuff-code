@@ -50,10 +50,10 @@ const form = (o, ip) => ({ body: new URLSearchParams(o).toString(), headers: { '
 const cli = (...args) => spawnSync(process.execPath, [SCRIPT, ...args], { env, encoding: 'utf8' });
 // The page list reaches --approve a moment after the page opens (written at most every 200 ms).
 const pause = (ms) => new Promise((r) => setTimeout(r, ms));
-const approve = async (ref) => {
+const approve = async (ref, ...flags) => {
   let r;
   for (let i = 0; i < 20; i++) {
-    r = cli('--approve', ref);
+    r = cli('--approve', ref, ...flags);
     const m = /\n {2}([A-Z0-9]{5}-[A-Z0-9]{5})\n/.exec(r.stdout);
     if (m) return m[1];
     await pause(100);
@@ -78,11 +78,11 @@ async function open(client, challenge, state = 'st8') {
 }
 const submit = (page, code, action = 'approve', ip) => req('POST', '/authorize', form({ request: page.id, code, action }, ip));
 // The whole sign-in, as a connector does it: register, open the page, approve it on the computer, trade for tokens.
-async function signIn() {
+async function signIn(...flags) {
   const client = await registerClient();
   const { verifier, challenge } = pkce();
   const p = await open(client, challenge);
-  const r = await submit(p, (await approve(p.ref)));
+  const r = await submit(p, (await approve(p.ref, ...flags)));
   assert.strictEqual(r.status, 302, r.text);
   const back = new URL(r.headers.location);
   assert.strictEqual(back.origin + back.pathname, REDIRECT);
@@ -99,8 +99,8 @@ test.before(async () => {
   b = make();
   const work = b.at('work');
   project = b.encodeCwd(work);
-  b.transcript(work, session);
-  await b.start();
+  b.fake({ replyFile: b.transcript(work, session) });
+  await b.start(require('./test-codex.js').fixture(b));
   fs.writeFileSync(b.at('state', 'token'), b.token + '\n'); // the bridge took its token from CUFF_TOKEN
   port = await freePort();
   base = 'http://127.0.0.1:' + port;
@@ -148,8 +148,8 @@ test('discovery documents name this server', async () => {
   assert.strictEqual(as.json.authorization_response_iss_parameter_supported, true);
 });
 
-test('registration: public clients that send you back only to Claude or localhost', async () => {
-  for (const uris of [[], ['https://evil.example/cb'], ['https://claude.ai/cb'], ['https://claude.ai/share/x'], [REDIRECT + '?x=1'], [REDIRECT + '/'], ['https://claude.ai.evil.example/api/mcp/auth_callback'], ['https://claude.ai:8443/api/mcp/auth_callback'], ['http://claude.ai/api/mcp/auth_callback'], ['http://client.example/cb'], ['javascript:alert(1)'], [REDIRECT + '#x'], REDIRECT]) {
+test('registration: public clients that send you back only to approved callbacks or localhost', async () => {
+  for (const uris of [[], ['https://chatgpt.com/connector_platform_oauth_redirect?x=1'], ['https://evil.example/cb'], ['https://claude.ai/cb'], ['https://claude.ai/share/x'], [REDIRECT + '?x=1'], [REDIRECT + '/'], ['https://claude.ai.evil.example/api/mcp/auth_callback'], ['https://claude.ai:8443/api/mcp/auth_callback'], ['http://claude.ai/api/mcp/auth_callback'], ['http://client.example/cb'], ['javascript:alert(1)'], [REDIRECT + '#x'], REDIRECT]) {
     assert.strictEqual((await req('POST', '/register', { body: { redirect_uris: uris } })).status, 400, JSON.stringify(uris));
   }
   assert.strictEqual((await req('POST', '/register', { body: { redirect_uris: [REDIRECT], token_endpoint_auth_method: 'client_secret_basic' } })).status, 400);
@@ -364,6 +364,30 @@ test('refreshes are limited per client', async () => {
   }
   assert.strictEqual(r.status, 429);
   assert.strictEqual((await call(cur.access_token, 'tools/list')).status, 200, 'and what it has keeps working');
+});
+
+test('two MCP sign-ins exchange messages through the bridge with the approved sender on each hop', async () => {
+  fs.writeFileSync(b.at('state', 'config.json'), JSON.stringify({ CUFF_MCP_WRITES: '1' }));
+  const claude = await signIn('--write');
+  const codex = await signIn('--write', '--chatgpt');
+  const tool = async (who, name, args) => {
+    const { result } = (await call(who.access_token, 'tools/call', { name, arguments: args })).json;
+    assert.ok(!result.isError, JSON.stringify(result));
+    return result.structuredContent;
+  };
+  const account = (await tool(claude, 'list_accounts', {})).accounts.find(a => a.provider === 'codex');
+  assert.equal((await tool(claude, 'get_usage', { account: account.id })).weekly, 25);
+  const [target] = (await tool(claude, 'list_sessions', { account: account.id })).sessions;
+  assert.equal(target.effort, 'low');
+  const chat = { project: target.project, session: target.session };
+  await tool(claude, 'send_session_message', { ...chat, text: 'Hello Codex' });
+  const { messages } = await tool(claude, 'get_session', chat);
+  assert.deepStrictEqual(messages.map(m => m.text), ['[Relayed by Claude Duet, not typed by the user]\nHello Codex', 'Hello Claude']);
+  await tool(codex, 'send_session_message', { project, session, text: messages[1].text });
+  await b.until('the Claude prompt includes the ChatGPT header', () => b.calls().some(c =>
+    c.text === '[Relayed by ChatGPT, not typed by the user]\nHello Claude'));
+  const transcript = await tool(codex, 'get_session', { project, session });
+  assert.ok(transcript.messages.some(m => m.text === 'Received by Claude.'));
 });
 
 test('--revoke <client> signs that one client out, and the others stay in', async () => {

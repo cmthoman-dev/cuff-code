@@ -157,8 +157,9 @@ sealed interface Screen {
     /** The computer's voices and speaking styles, to pick from. */
     data object Voices : Screen
     data object Folders : Screen
-    /** New chat: choose a plain chat or a Claude Code session in a folder. */
     data object NewChat : Screen
+    data class Provider(val provider: ChatProvider) : Screen
+    data object ClaudeFolders : Screen
     /** A Claude Project: opens on the chat with its coordinator, like the Claude app. */
     /** [readFrom]: opened from a reply notification, conversation mode reads the coordinator's replies after that time. */
     data class Project(val id: String, val name: String, val readFrom: Long = 0) : Screen
@@ -488,7 +489,7 @@ fun WatchApp(stack: SnapshotStateList<Screen>, api: Api, settings: Settings, exi
                         // The caps belong to the chat itself: they fade as the page beside it comes in.
                         val shown = 1f - chatRef.position.floatValue.coerceIn(0f, 1f)
                         if (shown > 0.02f) Box(Modifier.fillMaxSize().graphicsLayer { alpha = shown }) {
-                            chatRef.badge.value?.let { (line, open) -> ModelBadge(line, open) }
+                            chatRef.badge.value?.let { (line, open) -> ModelBadge(line, open, if (Paths.isCodex(chatRef.project)) chatRef.five.intValue else Rings.fiveHour) }
                             chatRef.top.value?.let { (label, open) -> TopCap(label, open) }
                             // A chat reading aloud in conversation mode: the playback overlay a long press opens (under Reply).
                             if (chatRef.reply.value != null && !isBackground) ReadingOverlayHost()
@@ -538,6 +539,12 @@ object Rings {
     /** Shows figures the bridge gave for [ref]'s chat. */
     fun took(ref: ChatRef, u: Usage) {
         if (u.account.isNotEmpty() && u.weekly >= 0) byAccount[u.account] = u.weekly
+        if (Paths.isCodex(ref.project)) {
+            byAccount[ref.project] = u.weekly
+            ref.five.intValue = u.fiveHour
+            ref.context.intValue = u.context
+            return
+        }
         if (ref.session.isEmpty()) {
             if (u.weekly >= 0) weekly = u.weekly
         } else ref.account.value = u.account
@@ -555,16 +562,22 @@ object Rings {
  * not known).
  */
 class ChatRef {
-    var project = ""
+    var project by mutableStateOf("")
     var session by mutableStateOf("")
     /** A helper agent's chat: its session is the parent's, which says the account but not the context. */
     var readOnly = false
     /** The organization id of the account the chat belongs to, once the bridge has said; empty when not known. */
     val account = mutableStateOf("")
     val context = mutableIntStateOf(-1)
+    val five = mutableIntStateOf(-1)
+    var providerWeek by mutableStateOf<Int?>(null)
 
     /** The weekly usage the outer ring shows: the chat's account's, else the default (the app's account). */
-    fun weekly(): Int = (if (session.isEmpty()) null else Rings.byAccount[account.value]) ?: Rings.weekly
+    fun weekly(): Int = providerWeek ?: when {
+        Paths.isCodex(project) -> Rings.byAccount[project] ?: -1
+        session.isEmpty() -> Rings.weekly
+        else -> Rings.byAccount[account.value] ?: Rings.weekly
+    }
 
     /** The chat's model line and what opens its Model screen; drawn over the rings. */
     val badge = mutableStateOf<Pair<String, (() -> Unit)?>?>(null)
@@ -684,6 +697,8 @@ fun Render(screen: Screen, api: Api, settings: Settings, homePager: PagerState, 
         is Screen.Account -> AccountScreen(api, screen)
         Screen.Folders -> FoldersScreen(api, go)
         Screen.NewChat -> NewChatScreen(api, go)
+        is Screen.Provider -> ProviderScreen(api, settings, screen.provider, go)
+        Screen.ClaudeFolders -> FoldersScreen(api, go, claudeOnly = true)
         // Threads whose project isn't known have no coordinator to chat with: just list them.
         is Screen.Project -> if (screen.id == Paths.OTHER_PROJECT) ThreadsScreen(api, Screen.Threads(screen.id, screen.name), go) else ProjectScreen(api, screen, go)
         is Screen.Threads -> ThreadsScreen(api, screen, go)
@@ -1008,7 +1023,7 @@ fun describe(p: ClaudeProject): String {
 fun chatOf(item: Item) = Screen.Chat(item.project, item.id, item.title, cloud = item.cloud, helpers = item.helpers + item.threads)
 
 fun ScalingLazyListScope.sessionRows(list: List<Item>, archive: Boolean = false, go: (Screen) -> Unit) {
-    items(list, key = { "s:" + it.id }) { s ->
+    items(list, key = { "s:" + it.project + ":" + it.id }) { s ->
         // Chats of your own can be archived; a project's threads are its coordinator's.
         val long = if (archive) ({ go(Screen.Archive(s.project, s.id, s.title)) }) else null
         RowChip(s.title, describe(s), onLong = long) { go(chatOf(s)) }
@@ -1041,7 +1056,7 @@ private fun HomeList(load: Load<Home>, go: (Screen) -> Unit) {
     ListScreen {
         item { Header("Cuff Code") }
         item {
-            RowChip("New chat", "Chat or Claude Code", primary = true) { go(Screen.NewChat) }
+            RowChip("New chat", home?.providers?.joinToString(" or ") { it.label }?.ifEmpty { null }, primary = true) { go(Screen.NewChat) }
         }
         status(load)
         if (home != null) {
@@ -1483,7 +1498,7 @@ fun DisplayScreen(settings: Settings, api: Api, go: (Screen) -> Unit) {
             val on = settings.notify
             RowChip("Reply notifications", if (!on) "Off" else if (settings.viaPhone) "On, through the phone" else "Needs the phone connection") {
                 go(Screen.Choice(
-                    "Reply notifications", listOf("On" to "When Claude has answered", "Off" to "None"), if (on) 0 else 1,
+                    "Reply notifications", listOf("On" to "When a chat replies", "Off" to "None"), if (on) 0 else 1,
                     permission = { i -> if (i == 0 && android.os.Build.VERSION.SDK_INT >= 33) android.Manifest.permission.POST_NOTIFICATIONS else null },
                 ) { i ->
                     settings.notify = i == 0
@@ -1661,20 +1676,21 @@ fun BoxScope.EdgeCap(top: Boolean, depth: Dp, color: Color, content: @Composable
  * five bars, as many lit as the effort level. Opens the Model screen.
  */
 @Composable
-fun BoxScope.ModelBadge(line: String, onClick: (() -> Unit)?) {
-    val level = listOf("low", "medium", "high", "xhigh", "max").indexOf(line.substringAfter(" · ", "")) + 1
+fun BoxScope.ModelBadge(line: String, onClick: (() -> Unit)?, five: Int = Rings.fiveHour) {
+    val levels = listOf("low", "medium", "high", "xhigh", "max", "ultra", "persistent")
+    val level = levels.indexOf(line.substringAfter(" · ", "")) + 1
     val on = MaterialTheme.colors.primary
     val off = MaterialTheme.colors.onSurface.copy(alpha = 0.25f)
-    val five = Rings.fiveHour
     EdgeCap(top = true, depth = EDGE_DEPTH, color = EDGE_BAND) {
         Column(horizontalAlignment = Alignment.CenterHorizontally) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
                 Text(line.take(1).ifEmpty { "?" }, color = on, fontWeight = FontWeight.Bold, style = MaterialTheme.typography.caption2)
                 if (level > 0) {
                     Canvas(Modifier.size(width = 18.dp, height = 10.dp)) {
-                        val w = size.width / 9
-                        for (i in 0 until 5) {
-                            val h = size.height * (i + 2) / 6
+                        val bars = maxOf(5, level)
+                        val w = size.width / (2 * bars - 1)
+                        for (i in 0 until bars) {
+                            val h = size.height * (i + 2) / (bars + 1)
                             drawRect(if (i < level) on else off, Offset(i * 2 * w, size.height - h), Size(w, h))
                         }
                     }
@@ -2287,34 +2303,104 @@ fun HelpersScreen(api: Api, screen: Screen.Helpers, go: (Screen) -> Unit) {
     }
 }
 
-/** New chat: a plain chat (a question not tied to any folder) or a Claude Code session in a folder. */
+/** Center short menus as a group. Longer account details can still scroll on smaller watches. */
+@Composable
+private fun ChatMenu(content: ScalingLazyListScope.() -> Unit) {
+    ScalingLazyColumn(
+        modifier = Modifier.fillMaxSize(),
+        state = rememberScalingLazyListState(0),
+        autoCentering = null,
+        // Leave room below the last full-width button so its label clears the round edge.
+        contentPadding = PaddingValues(start = 10.dp, end = 10.dp, top = 8.dp, bottom = 48.dp),
+        verticalArrangement = Arrangement.spacedBy(4.dp, Alignment.CenterVertically),
+        content = content,
+    )
+}
+
 @Composable
 fun NewChatScreen(api: Api, go: (Screen) -> Unit) {
     val load = rememberLoad(api, Paths.HOME, Parse::home)
-    val home = load.data
-    ListScreen {
+    ChatMenu {
         item { Header("New chat") }
-        val accounts = home?.accounts.orEmpty()
-        if (accounts.size > 1) {
-            item {
-                var pick by remember { mutableStateOf(accounts.indexOfFirst { it.id == api.newAccount }.coerceAtLeast(0)) }
-                val a = accounts[pick % accounts.size]
-                api.newAccount = a.id
-                RowChip("Account: " + a.name, if (a.weekly >= 0) "${a.weekly}% of the week used · tap to switch" else "Tap to switch") {
-                    pick = (pick + 1) % accounts.size
+        status(load)
+        load.data?.let { home ->
+            val providers = home.providers
+            if (providers.isEmpty()) item { Note("Sign in to an account in bridge setup.") }
+            items(providers) { provider ->
+                RowChip(provider.label, count(provider.accounts(home).size, "account", "accounts")) {
+                    go(Screen.Provider(provider))
                 }
             }
-        } else if (home != null && home.sameLogins.isNotEmpty()) {
-            // A second login that is on the same account adds no choice: say so, rather than hiding the row.
-            item { Note(home.sameLogins.joinToString("; ") + ". Sign it in to the other account at localhost:8477/setup.") }
         }
+    }
+}
+
+@Composable
+fun ProviderScreen(api: Api, settings: Settings, provider: ChatProvider, go: (Screen) -> Unit) {
+    val load = rememberLoad(api, Paths.HOME, Parse::home)
+    val home = load.data
+    val accounts = home?.let(provider::accounts).orEmpty()
+    var selected by remember(provider) { mutableStateOf(settings.selectedAccount(provider)) }
+    val account = accounts.find { it.id == selected } ?: accounts.firstOrNull()
+    val ref = LocalChatRef.current
+    SideEffect { ref.providerWeek = account?.weekly ?: -1 }
+    fun select(a: Account) {
+        selected = a.id
+        settings.selectAccount(provider, a.id)
+    }
+    ChatMenu {
+        item { Header(provider.label) }
+        status(load)
+        if (home == null) return@ChatMenu
+        if (account == null) {
+            item { Note("No account signed in. Check bridge setup.") }
+            return@ChatMenu
+        }
+        val usage = listOfNotNull(
+            account.weekly.takeIf { it >= 0 }?.let { "Week $it%" },
+            account.fiveHour.takeIf { it >= 0 }?.let { "5h $it%" },
+        )
         item {
-            RowChip("Chat", "Ask Claude anything", primary = true, enabled = home != null) {
-                if (home != null) go(Screen.Chat(home.quickId, null, "Quick chat"))
+            Column(
+                Modifier.fillMaxWidth().padding(start = 10.dp, end = 10.dp, bottom = 12.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                Text(listOf(account.name, account.plan).filter { it.isNotBlank() }.joinToString(" \u00b7 "),
+                    style = MaterialTheme.typography.body2, textAlign = TextAlign.Center)
+                if (account.email.isNotBlank()) Text(account.email, style = MaterialTheme.typography.caption2, textAlign = TextAlign.Center)
+                Text(usage.joinToString(" \u00b7 ").ifEmpty { "Usage unavailable" },
+                    style = MaterialTheme.typography.caption1, color = MaterialTheme.colors.primary)
             }
         }
-        item { RowChip("Claude Code", "New session in a folder") { go(Screen.Folders) } }
-        status(load)
+        if (accounts.size > 1) item {
+            RowChip("Switch account") { select(accounts[(accounts.indexOf(account) + 1) % accounts.size]) }
+        }
+        when (provider) {
+            ChatProvider.OPENAI -> item {
+                RowChip("Codex", primary = true) {
+                    select(account)
+                    go(Screen.Chat(account.id, null, account.name))
+                }
+            }
+            ChatProvider.ANTHROPIC -> {
+                item {
+                    RowChip("Chat", "Ask Claude anything", primary = true) {
+                        select(account)
+                        go(Screen.Chat(home.quickId, null, "Quick chat"))
+                    }
+                }
+                item {
+                    RowChip("Claude Code", "New session in a folder") {
+                        select(account)
+                        go(Screen.ClaudeFolders)
+                    }
+                }
+                if (home.sameLogins.isNotEmpty()) item {
+                    Note(home.sameLogins.joinToString("; ") + ". Sign it in to the other account at localhost:8477/setup.")
+                }
+            }
+        }
     }
 }
 
@@ -2396,11 +2482,15 @@ fun AccountScreen(api: Api, screen: Screen.Account) {
                 return@ListScreen
             }
             if (a.email.isNotEmpty()) item { Fact("Email", a.email) }
-            item { Fact("Claude app", if (a.inApp) "Uses this account" else "Uses another account") }
+            if (a.codex) {
+                item { Fact("Provider", "OpenAI Codex") }
+                if (a.plan.isNotEmpty()) item { Fact("Plan", a.plan) }
+                if (a.workspace.isNotEmpty()) item { Fact("Workspace", a.workspace) }
+            } else item { Fact("Claude app", if (a.inApp) "Uses this account" else "Uses another account") }
             if (a.weekly >= 0) item { Fact("Week", usageLine(a.weekly, a.resets)) }
             if (a.fiveHour >= 0) item { Fact("5-hour window", usageLine(a.fiveHour, a.fiveResets)) }
             if (a.fable >= 0) item { Fact("Fable only, week", usageLine(a.fable, a.fableResets)) }
-            if (a.weekly < 0) item { Note("The bridge can't read this account's usage yet.") }
+            if (a.weekly < 0 && a.fiveHour < 0) item { Note("The bridge can't read this account's usage yet.") }
             else if (a.at > 0) item { Fact("Checked", ago(a.at)) }
         }
     }
@@ -2436,13 +2526,13 @@ fun ArchivedScreen(api: Api) {
 }
 
 @Composable
-fun FoldersScreen(api: Api, go: (Screen) -> Unit) {
+fun FoldersScreen(api: Api, go: (Screen) -> Unit, claudeOnly: Boolean = false) {
     val load = rememberLoad(api, Paths.PROJECTS, Parse::projects)
     ListScreen {
         item { Header("Folders") }
         status(load)
         load.data?.let { list ->
-            items(list, key = { it.id }) { p ->
+            items(list.filterNot { claudeOnly && Paths.isCodex(it.id) }, key = { it.id }) { p ->
                 RowChip(p.name, if (p.sessions == 1) "1 thread" else "${p.sessions} threads") { go(Screen.Folder(p.id, p.name)) }
             }
         }
@@ -2466,6 +2556,10 @@ fun FolderScreen(api: Api, folder: Screen.Folder, go: (Screen) -> Unit) {
 
 @Composable
 fun ChatScreen(api: Api, chat: Screen.Chat, go: (Screen) -> Unit) {
+    val codex = Paths.isCodex(chat.project)
+    val assistant = if (codex) "Codex" else "Claude"
+    var canQueue by remember { mutableStateOf(false) }
+    var queued by remember { mutableIntStateOf(0) }
     val context = androidx.compose.ui.platform.LocalContext.current
     val readOnly = chat.agent.isNotEmpty()
     // A thread's Remote Control id: from where it was opened, else as the bridge reports it.
@@ -2667,6 +2761,8 @@ fun ChatScreen(api: Api, chat: Screen.Chat, go: (Screen) -> Unit) {
                 error = thread.error.ifEmpty { null }
                 busy = thread.busy
                 ask = thread.ask
+                canQueue = thread.canQueue
+                queued = thread.queued
                 asked = thread.pending
                 permission = thread.permission
                 model = thread.model
@@ -2753,7 +2849,7 @@ fun ChatScreen(api: Api, chat: Screen.Chat, go: (Screen) -> Unit) {
                     // Queued in the thread: another message can go in while it works.
                     sending = false
                 } else {
-                    session = api.send(chat.project, session, text)
+                    session = api.send(chat.project, session, text, queue = codex && busy && canQueue)
                     // The bridge has it: from here Claude is working, not the message sending.
                     busy = true
                     sending = false
@@ -2770,7 +2866,7 @@ fun ChatScreen(api: Api, chat: Screen.Chat, go: (Screen) -> Unit) {
             }
         }
     }
-    val reply = rememberTextInput("Message Claude", say)
+    val reply = rememberTextInput("Message $assistant", say)
 
     // Conversation mode: read the finished reply, then open the input for your answer. The screen stays
     // awake only while a reply is awaited or being read.
@@ -2953,7 +3049,7 @@ fun ChatScreen(api: Api, chat: Screen.Chat, go: (Screen) -> Unit) {
     DisposableEffect(Unit) { onDispose { Dimmed.release(dimmedBy) } }
     // The dimmed screen's Reply does what the chat's own does in conversation mode (when a reply can go in).
     val dimReply by rememberUpdatedState {
-        if (!readOnly && !sending && !(busy && !cloud && ask.isNotEmpty()) && (cloud || !loading)) {
+        if (!readOnly && !sending && !(busy && !cloud && ((codex && !canQueue) || ask.isNotEmpty())) && (cloud || !loading)) {
             voiceTurn = false; unprompted = false; watching = false; follow = false; speaker.stop(); listen(false)
         } else Dimmed.brighten(context)
     }
@@ -2971,8 +3067,8 @@ fun ChatScreen(api: Api, chat: Screen.Chat, go: (Screen) -> Unit) {
                     // A question that waits comes first, as in the chat itself (the turn is still "busy" on it),
                     // unless its answer is on the way.
                     ask.isNotEmpty() && !(asked != null && asked?.tool == answeredTool) -> "Needs your answer"
-                    busy -> if (cloudId.isNotEmpty()) "Thread is working" else "Claude is working"
-                    waiting || (voiceTurn && !turnDone) -> "Waiting for Claude"
+                    busy -> if (cloudId.isNotEmpty()) "Thread is working" else "$assistant is working"
+                    waiting || (voiceTurn && !turnDone) -> "Waiting for $assistant"
                     error != null -> error.orEmpty()
                     loading -> "Loading"
                     else -> "Your turn"
@@ -3119,7 +3215,7 @@ fun ChatScreen(api: Api, chat: Screen.Chat, go: (Screen) -> Unit) {
                             sending -> Note("Sending…")
                             waiting && !busy -> Note("Sent · waiting for the thread…")
                             // The prompt's answer is on its way (or in): Claude carries on in a moment.
-                            promptAnswer != null -> Note(PermissionPrompts.sent(promptAnswer, permitting))
+                            promptAnswer != null -> Note(PermissionPrompts.sent(promptAnswer, permitting, assistant))
                             prompt != null -> Spacer(Modifier.height(8.dp))
                             // The answer is on its way (or in): Claude carries on in a moment.
                             ask.isNotEmpty() && asked != null && asked?.tool == answeredTool -> Note(if (answering) "Sending…" else "Answer sent")
@@ -3127,11 +3223,12 @@ fun ChatScreen(api: Api, chat: Screen.Chat, go: (Screen) -> Unit) {
                             // Stopped on a question: it is waiting for you, and the answer goes at the computer or in the Claude app.
                             ask.isNotEmpty() -> Column {
                                 Bubble(Message(false, ask, "Needs your answer"))
-                                Note(AnswerQuestions.ELSEWHERE)
+                                Note(if (codex) "Answer at the computer" else AnswerQuestions.ELSEWHERE)
                             }
                             // The bridge stops a chat it runs; one the Claude app runs is stopped there, through a Watch relay thread.
                             busy -> Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.fillMaxWidth()) {
-                                Note(if (stopping) "Stopping…" else if (cloud) "Thread is working…" else "Claude is working…")
+                                Note(if (stopping) "Stopping…" else if (cloud) "Thread is working…" else "$assistant is working…")
+                                if (queued > 0) Note("$queued queued. Stop clears the queue.")
                                 val id = session
                                 if (id != null && !stopping) {
                                     CompactChip(
@@ -3169,9 +3266,9 @@ fun ChatScreen(api: Api, chat: Screen.Chat, go: (Screen) -> Unit) {
                 // A helper agent's chat shows what the helper ran on, with nothing to open.
                 SideEffect { ringRef.badge.value = if (readOnly) (if (model.isNotEmpty()) model to null else null) else if (open != null) model to open else null }
                 if (!readOnly) {
-                    val wait = busy && !cloud && ask.isNotEmpty()
-                    val label = if (sending) "Sending…" else if (wait) "Needs you" else if (session == null) "Message" else "Reply"
-                    val can = !sending && !wait && (cloud || !loading)
+                    val wait = busy && !cloud && (ask.isNotEmpty() || (codex && permission != null))
+                    val label = if (sending) "Sending…" else if (wait) "Needs you" else if (session == null) "Message" else if (busy && codex && canQueue) "Queue" else "Reply"
+                    val can = !sending && !wait && (!codex || !busy || canQueue) && (cloud || !loading)
                     SideEffect {
                         ringRef.reply.value = EdgeAction(
                             label, can,
@@ -3313,7 +3410,8 @@ fun ModelScreen(api: Api, screen: Screen.Model, go: (Screen) -> Unit) {
         ringRef.project = screen.project
         ringRef.session = screen.session
     }
-    val workers = rememberWorkerLimits(api, screen.project to screen.session)
+    val codex = Paths.isCodex(screen.project)
+    val workers = if (codex) null else rememberWorkerLimits(api, screen.project to screen.session)
     var info by remember { mutableStateOf<ModelInfo?>(null) }
     var model by remember { mutableStateOf("") }
     var effort by remember { mutableStateOf("") }
@@ -3344,7 +3442,11 @@ fun ModelScreen(api: Api, screen: Screen.Model, go: (Screen) -> Unit) {
 
     // The figures the rings and the badge's bar show, as numbers.
     var usage by remember { mutableStateOf<Usage?>(null) }
-    LaunchedEffect(Unit) { try { usage = api.usage(screen.project, screen.session, 60) } catch (e: CancellationException) { throw e } catch (e: Exception) {} }
+    LaunchedEffect(Unit) {
+        try {
+            usage = api.usage(screen.project, screen.session, 60).also { Rings.took(ringRef, it) }
+        } catch (e: CancellationException) { throw e } catch (_: Exception) {}
+    }
 
     val now = info
     val fixed = now?.how == "app"
@@ -3372,10 +3474,13 @@ fun ModelScreen(api: Api, screen: Screen.Model, go: (Screen) -> Unit) {
         if (now.asked.isNotEmpty()) item { Note("Asked for ${now.asked}. Waiting for the Claude app…") }
         item { Header("Model") }
         items(now.models, key = { "m:" + it.first }) { (id, name) ->
-            RowChip(name, if (id == now.model) "Current" else null, primary = id == model, enabled = !fixed && !applying) { model = id }
+            RowChip(name, if (id == now.model) "Current" else null, primary = id == model, enabled = !fixed && !applying) {
+                model = id
+                if (codex) effort = now.effortFor(id, effort)
+            }
         }
-        item { Header("Effort") }
-        items(now.efforts, key = { "e:$it" }) { level ->
+        if (now.levels(model).isNotEmpty()) item { Header("Effort") }
+        items(now.levels(model), key = { "e:$it" }) { level ->
             RowChip(level.replaceFirstChar { it.uppercase() }, if (level == now.effort) "Current" else null, primary = level == effort, enabled = !fixed && !applying) { effort = level }
         }
         val failure = error
@@ -3405,7 +3510,7 @@ fun ModelScreen(api: Api, screen: Screen.Model, go: (Screen) -> Unit) {
         // threads and helper agents it started.
         // Compact (Claude Code's /compact): the chat so far is summed up, freeing its context. Only
         // for chats the bridge runs; a second tap confirms.
-        if (now.rc) {
+        if (now.rc || codex) {
             item { Header("Context") }
             item {
                 val label = when (compacting) { 1 -> "Tap again to compact"; 2 -> "Compacting…"; 3 -> "Compacting in the chat"; else -> "Compact" }
@@ -3428,6 +3533,7 @@ fun ModelScreen(api: Api, screen: Screen.Model, go: (Screen) -> Unit) {
             }
         }
         // A project's thread keeps Helpers but has no limits: its project sets the rules for helpers.
+        if (workers == null) return@ListScreen
         if (screen.helpers > 0 || !now.thread) item { Header("Background workers") }
         if (screen.helpers > 0) {
             item { RowChip("Helpers", count(screen.helpers, "helper", "helpers")) { go(Screen.Helpers(screen.project, screen.session, screen.title)) } }

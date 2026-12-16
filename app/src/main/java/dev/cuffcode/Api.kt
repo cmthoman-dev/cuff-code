@@ -79,7 +79,13 @@ data class ModelInfo(
     val thread: Boolean = false,
     /** One of the bridge's background sessions: the watch can compact it. */
     val rc: Boolean = false,
-)
+    val effortsByModel: Map<String, List<String>> = emptyMap(),
+    val defaultEfforts: Map<String, String> = emptyMap(),
+) {
+    fun levels(id: String) = effortsByModel[id] ?: efforts
+    fun effortFor(id: String, selected: String): String =
+        selected.takeIf { it in levels(id) } ?: defaultEfforts[id] ?: levels(id).firstOrNull().orEmpty()
+}
 /**
  * [cloud] is the session's Remote Control id when the desktop app has it open. [context] is how
  * full its context window is, in percent, or -1 when the bridge can't tell.
@@ -100,6 +106,8 @@ data class Thread(
     val permission: PermissionPrompt? = null,
     /** The rings' figures as the bridge had them when it gave the chat (its context is in [context]); null from an older bridge. */
     val usage: Usage? = null,
+    val queued: Int = 0,
+    val canQueue: Boolean = false,
 )
 
 /**
@@ -120,7 +128,7 @@ data class PermissionOption(val label: String, val detail: String)
  */
 data class PendingQuestion(val tool: String, val answerable: Boolean, val questions: List<AskedQuestion>)
 
-data class AskedQuestion(val question: String, val header: String, val multiSelect: Boolean, val options: List<AskedOption>)
+data class AskedQuestion(val question: String, val header: String, val multiSelect: Boolean, val options: List<AskedOption>, val allowOther: Boolean = true, val freeText: Boolean = false)
 
 data class AskedOption(val label: String, val description: String)
 
@@ -159,7 +167,10 @@ data class Account(val id: String, val name: String, val weekly: Int, val email:
     val fiveHour: Int = -1, val fiveResets: Long = 0, val fableResets: Long = 0,
     /** When the bridge read these figures. */
     val at: Long = 0,
-)
+    val plan: String = "", val workspace: String = "",
+) {
+    val codex get() = Paths.isCodex(id)
+}
 
 /**
  * One line of a project's chat. SENT: you to the coordinator. REPLY: a Claude app notification from
@@ -204,8 +215,16 @@ data class Helper(val agent: String, val title: String, val kind: String, val up
 
 data class Helpers(val sessions: List<Item>, val agents: List<Helper>)
 
+enum class ChatProvider(val label: String) {
+    ANTHROPIC("Anthropic"), OPENAI("OpenAI");
+
+    fun accounts(home: Home) = home.accounts.filter { it.codex == (this == OPENAI) }
+}
+
 /** [weekly] is the plan's weekly usage as a percentage of its limit, or -1 when not known. */
-data class Home(val sessions: List<Item>, val projects: List<ClaudeProject>, val quick: Int, val quickId: String, val weekly: Int = -1, val accounts: List<Account> = emptyList(), val sameLogins: List<String> = emptyList())
+data class Home(val sessions: List<Item>, val projects: List<ClaudeProject>, val quick: Int, val quickId: String, val weekly: Int = -1, val accounts: List<Account> = emptyList(), val sameLogins: List<String> = emptyList(), val codex: Boolean = false) {
+    val providers get() = ChatProvider.entries.filter { it.accounts(this).isNotEmpty() }
+}
 
 /** The choices for [Settings.voicePause]. */
 val VOICE_PAUSES = listOf(1, 2, 3, 5)
@@ -245,8 +264,16 @@ class Settings(context: Context) {
     fun pairedWith(link: BridgeUrl.Link): Boolean = url == link.url && pin == link.pin && token == link.token
 
     fun pair(link: BridgeUrl.Link) {
-        prefs.edit().putString("url", link.url).putString("pin", link.pin).apply()
+        val edit = prefs.edit()
+        if (url != link.url || pin != link.pin) ChatProvider.entries.forEach { edit.remove("newChat." + it.name) }
+        edit.putString("url", link.url).putString("pin", link.pin).apply()
         secrets.put("token", link.token)
+    }
+
+    fun selectedAccount(provider: ChatProvider) = prefs.getString("newChat." + provider.name, null).orEmpty()
+
+    fun selectAccount(provider: ChatProvider, id: String) {
+        prefs.edit().putString("newChat." + provider.name, id).apply()
     }
 
     /** Whether a token is set, without opening it: nothing waits for the keystore to find that out. */
@@ -373,6 +400,8 @@ val TEXT_WIDTHS = listOf("Wide" to 10, "Medium" to 14, "Narrow" to 20, "Narrowes
 
 object Paths {
     const val HOME = "/api/home"
+    const val CODEX = "openai.codex"
+    fun isCodex(project: String) = project == CODEX || project.startsWith("$CODEX.")
     const val PROJECTS = "/api/projects"
     /** Chats archived from the watch or in the Claude app. */
     const val ARCHIVED = "/api/archived"
@@ -430,6 +459,10 @@ object Parse {
             o.optString("problem"),
             o.optBoolean("thread"),
             o.optBoolean("rc"),
+            o.optJSONArray("models")?.objects().orEmpty().filter { it.has("efforts") }
+                .associate { it.getString("id") to it.optJSONArray("efforts").strings() },
+            o.optJSONArray("models")?.objects().orEmpty().filter { it.has("defaultEffort") }
+                .associate { it.getString("id") to it.optString("defaultEffort") },
         )
     }
 
@@ -476,9 +509,11 @@ object Parse {
             val now = System.currentTimeMillis()
             Account(it.getString("id"), it.optString("name"), u?.optInt("weekly", -1) ?: -1, it.optString("email"), u?.optLong("resets") ?: 0, it.optBoolean("app"),
                 if (fable >= 0 && fableResets in 1 until now) 0 else fable,
-                if (five >= 0 && fiveResets in 1 until now) 0 else five, fiveResets, fableResets, u?.optLong("at") ?: 0)
+                if (five >= 0 && fiveResets in 1 until now) 0 else five, fiveResets, fableResets, u?.optLong("at") ?: 0,
+                it.optString("plan"), it.optString("workspace"))
         },
         o.optJSONArray("sameLogins")?.objects().orEmpty().map { it.optString("name") + " is on the same account as " + it.optString("of") },
+        o.optBoolean("codex"),
     )
 
     private fun entry(o: JSONObject): FeedEntry {
@@ -530,9 +565,10 @@ object Parse {
                 AskedQuestion(
                     q.getString("question"), q.optString("header"), q.optBoolean("multiSelect"),
                     q.getJSONArray("options").objects().map { AskedOption(it.getString("label"), it.optString("description")) },
+                    q.optBoolean("allowOther", true), q.optBoolean("freeText"),
                 )
             }
-            if (tool.isEmpty() || questions.isEmpty() || questions.any { it.options.isEmpty() }) null
+            if (tool.isEmpty() || questions.isEmpty() || questions.any { it.options.isEmpty() && !(it.freeText && it.allowOther) }) null
             else PendingQuestion(tool, o.optBoolean("answerable"), questions)
         } catch (e: org.json.JSONException) {
             null
@@ -677,7 +713,7 @@ class Api(private val settings: Settings, private val context: Context) {
     /** The rings' figures as a path the bridge keeps current: weekly usage no older than [maxAge] seconds. */
     fun usagePath(project: String, session: String, maxAge: Int): String {
         var path = "/api/usage?max=${maxOf(maxAge, 60)}"
-        if (session.isNotEmpty()) path += "&project=${Paths.enc(project)}&session=${Paths.enc(session)}"
+        if (session.isNotEmpty() || Paths.isCodex(project)) path += "&project=${Paths.enc(project)}&session=${Paths.enc(session)}"
         return path
     }
 
@@ -737,7 +773,7 @@ class Api(private val settings: Settings, private val context: Context) {
         val messages = List(a.length()) { a.getJSONObject(it) }.map {
             Message(it.getString("role") == "user", it.getString("text"), it.optString("label"), it.optLong("time"), Parse.cards(it.optJSONArray("cards")))
         }
-        Thread(messages, o.getBoolean("busy"), o.optString("error"), o.optString("cloud"), o.optInt("context", -1), o.optString("ask"), o.optString("model"), Parse.pending(o.optJSONObject("pending")), Parse.permission(o.optJSONObject("permission")), o.optJSONObject("usage")?.let(::usageOf))
+        Thread(messages, o.getBoolean("busy"), o.optString("error"), o.optString("cloud"), o.optInt("context", -1), o.optString("ask"), o.optString("model"), Parse.pending(o.optJSONObject("pending")), Parse.permission(o.optJSONObject("permission")), o.optJSONObject("usage")?.let(::usageOf), o.optInt("queued"), o.optBoolean("canQueue"))
     }
 
     /** A chat's task list and the background jobs it started (the chat's second page). */
@@ -856,17 +892,18 @@ class Api(private val settings: Settings, private val context: Context) {
         Parse.model(request("/api/model", JSONObject().put("project", project).put("session", session).put("model", model).put("effort", effort)))
 
     /** Sends a prompt; returns the session id (newly created when [session] is null). */
-    suspend fun send(project: String, session: String?, text: String): String {
+    suspend fun send(project: String, session: String?, text: String, queue: Boolean = false): String {
         val body = JSONObject().put("project", project).put("text", text)
+        if (queue && Paths.isCodex(project)) body.put("queue", true)
         if (session != null) body.put("session", session)
-        else if (newAccount.isNotEmpty()) body.put("account", newAccount)
+        else if (!Paths.isCodex(project) && newAccount.isNotEmpty()) body.put("account", newAccount)
         val reply = request("/api/send", body)
         sentAt = reply.optLong("at")
         return readReply { reply.getString("session") }
     }
 
     /** The account a new chat starts on (its organization id); empty for the bridge's usual one. */
-    @Volatile var newAccount = ""
+    private val newAccount get() = settings.selectedAccount(ChatProvider.ANTHROPIC)
 
     /** The bridge's clock when it took the last message sent from here. */
     @Volatile var sentAt = 0L

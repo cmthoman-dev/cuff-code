@@ -65,6 +65,14 @@
       <button class="primary" id="add">Add account</button>
     </div>
     <p class="muted">Add account opens a window that signs in with <code>claude auth login</code>; finish in the browser, then press Refresh. The sign-in opens in a private window of your browser, so it asks which account to use.</p>
+    <h3>ChatGPT through Codex</h3>
+    <p class="muted" id="codexHelp"></p>
+    <div id="codexProfiles"></div>
+    <div id="codexAdd" hidden>
+      <input id="codexName" type="text" placeholder="Profile name, e.g. work" maxlength="32">
+      <button id="addCodex" class="primary">Add ChatGPT account</button>
+    </div>
+    <p><a id="codexLogin" target="_blank" rel="noopener noreferrer" hidden>Continue sign-in with ChatGPT</a></p>
     <button id="refresh">Refresh</button>
   </section>
 
@@ -144,6 +152,25 @@ function render() {
     + (s.candidate ? 'a release candidate, ' : '') + (s.channel === 'git' ? 'from a git checkout' : 'installed from a release') + ')</span></div>'
     + appLine('Watch app', (s.apps || {}).watch) + appLine('Phone app', (s.apps || {}).phone);
 
+  $('codexHelp').textContent = s.codex
+    ? 'Each added account uses a separate Codex profile. Finish sign-in in the browser and press Refresh. The computer login stays unchanged.'
+    : 'To share Codex chats with paired devices and all approved MCP readers, set CUFF_CODEX to 1 in Settings and restart.';
+  $('codexAdd').hidden = !s.codex;
+  $('codexProfiles').innerHTML = (s.codex || []).map(a =>
+    '<div class="row"><div><strong>' + esc(a.name) + '</strong><br>' + esc(a.email || a.plan || (a.signedIn ? 'Signed in' : a.unavailable ? 'Check CUFF_CODEX_BIN' : 'Signed out'))
+    + (a.usage && a.usage.weekly >= 0 ? ' - ' + a.usage.weekly + '% week' : '') + '</div>'
+    + (!a.signedIn && !a.unavailable ? '<button data-codex-login="' + esc(a.id) + '">Sign in</button>' : '')
+    + (a.id !== 'openai.codex' ? '<button data-codex-remove="' + esc(a.id) + '">Remove</button>' : '') + '</div>').join('');
+  document.querySelectorAll('[data-codex-login]').forEach(b => {
+    b.onclick = () => codexLogin('login', { id: b.dataset.codexLogin });
+  });
+  document.querySelectorAll('[data-codex-remove]').forEach(b => {
+    b.onclick = () => {
+      if (confirm('Sign out this Codex profile and set its folder aside in removed-codex-accounts?')) {
+        act('/setup/codex/remove', { id: b.dataset.codexRemove }, 'Removed');
+      }
+    };
+  });
   $('accounts').innerHTML = s.accounts.map((a) =>
     '<div class="acct"><div><strong>' + esc(a.name) + '</strong> <span class="muted">' + esc(a.email) + '</span><br>'
     + '<span class="muted">' + (a.weekly >= 0 ? a.weekly + '% of the week used · ' : '') + (a.desktop ? 'the desktop app\'s account now · ' : '') + '<code>' + esc(a.dir) + '</code></span>'
@@ -281,7 +308,19 @@ async function act(path, body, done) {
   } catch (e) { say(e.message, 8000); }
 }
 
-$('refresh').onclick = load;
+async function codexLogin(action, body) {
+  const link = $('codexLogin');
+  link.hidden = true;
+  try {
+    const r = await call('/setup/codex/' + action, body);
+    link.href = r.url;
+    link.hidden = false;
+    $('codexName').value = '';
+  } catch (e) { say(e.message, 8000); }
+  load();
+}
+$('addCodex').onclick = () => codexLogin('add', { name: $('codexName').value.trim() });
+$('refresh').onclick = () => { $('codexLogin').hidden = true; load(); };
 $('add').onclick = () => {
   const name = $('newName').value.trim();
   if (!name) return say('Give the account a name');

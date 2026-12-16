@@ -79,12 +79,12 @@ function req(method, p, { body, headers = {} } = {}) {
 const form = (o) => ({ body: new URLSearchParams(o).toString(), headers: { 'Content-Type': 'application/x-www-form-urlencoded' } });
 const cli = (...args) => spawnSync(process.execPath, [SCRIPT, ...args], { env, encoding: 'utf8' });
 const config = (o) => fs.writeFileSync(path.join(state, 'config.json'), JSON.stringify(o));
-async function signIn(write) {
-  const reg = await req('POST', '/register', { body: { client_name: 'Duet', redirect_uris: [REDIRECT] }, headers: { 'Content-Type': 'application/json' } });
+async function signIn(write, redirect = REDIRECT) {
+  const reg = await req('POST', '/register', { body: { client_name: 'Duet', redirect_uris: [redirect] }, headers: { 'Content-Type': 'application/json' } });
   const client = reg.json.client_id;
   const verifier = crypto.randomBytes(32).toString('base64url');
   const challenge = crypto.createHash('sha256').update(verifier).digest('base64url');
-  const q = new URLSearchParams({ response_type: 'code', client_id: client, redirect_uri: REDIRECT, code_challenge: challenge, code_challenge_method: 'S256', state: 's' });
+  const q = new URLSearchParams({ response_type: 'code', client_id: client, redirect_uri: redirect, code_challenge: challenge, code_challenge_method: 'S256', state: 's' });
   const pg = await req('GET', '/authorize?' + q);
   const id = /name="request" value="([^"]+)"/.exec(pg.text)[1];
   const ref = /--approve ([A-Z0-9]{4})/.exec(pg.text)[1];
@@ -95,7 +95,7 @@ async function signIn(write) {
     if (!code) await pause(100);
   }
   const back = await req('POST', '/authorize', form({ request: id, code, action: 'approve' }));
-  const t = await req('POST', '/token', form({ grant_type: 'authorization_code', client_id: client, code: new URL(back.headers.location).searchParams.get('code'), redirect_uri: REDIRECT, code_verifier: verifier }));
+  const t = await req('POST', '/token', form({ grant_type: 'authorization_code', client_id: client, code: new URL(back.headers.location).searchParams.get('code'), redirect_uri: redirect, code_verifier: verifier }));
   assert.strictEqual(t.status, 200, t.text);
   return { client, ...t.json };
 }
@@ -160,6 +160,20 @@ test('approved with --write but writes off in config.json: nothing listed, nothi
   config({ CUFF_MCP_WRITES: '1' });
   await pause(1100);
   assert.deepStrictEqual((await names(tok)).filter((n) => WRITES.includes(n)), WRITES);
+});
+
+test('ChatGPT callback binds the sender across refresh and requires bridge support', async () => {
+  const grant = await signIn(true, 'https://chatgpt.com/connector_platform_oauth_redirect');
+  const args = { project: FOLDER, session: S_A, text: 'Hello Claude' };
+  assert.match((await tool(grant.access_token, 'send_session_message', args)).content[0].text, /too old/);
+  const refreshed = await req('POST', '/token', form({ grant_type: 'refresh_token', client_id: grant.client, refresh_token: grant.refresh_token }));
+  relays.push('chatgpt');
+  try {
+    const tok = refreshed.json.access_token;
+    assert.ok(!(await tool(tok, 'send_session_message', args)).isError);
+    assert.deepStrictEqual(asked.at(-1).body, { ...args, from: 'chatgpt' });
+    assert.strictEqual(log().at(-1).from, 'chatgpt');
+  } finally { relays.pop(); }
 });
 
 test('the write tools: on both accounts, as relays, to what is listed; a card only with its own option', async () => {

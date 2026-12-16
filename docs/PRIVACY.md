@@ -306,3 +306,9 @@ Linux (where there is no script).
 
 The project has no copy of any of this to delete: nothing is stored anywhere except on your own
 computer, phone and watch, and with the services named above.
+
+## Optional OpenAI connections
+
+[Connecting ChatGPT](OPENAI.md) lets the approved client read bridge chats. Enabling local Codex also shares recent chat text, folder details, model, usage and account details across signed-in profiles with paired devices and existing MCP readers. Messages sent to Codex are processed through the local Codex profile and its configured tools. The bridge reads the tail of local Codex session logs for context and model details. It saves pending model selections in `<profile-id>-models.json` under bridge state. Added Codex homes there can contain sign-in data and private history. Removing an added account signs it out and retains its folder under `removed-codex-accounts`. MCP writes include message text in the local audit log.
+
+For enabled Codex accounts, task descriptions, command lines and helper status may also be visible to paired devices and approved MCP readers. The bridge holds queued messages and pending questions in memory. Optional one-time command approvals are described in [Interactive requests](OPENAI.md#interactive-requests).

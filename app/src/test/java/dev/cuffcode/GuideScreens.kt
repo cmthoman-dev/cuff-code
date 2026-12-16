@@ -738,7 +738,89 @@ class GuideScreens {
     @Test fun home() = shot("home", Screen.Home, ready = "Trailhead", nudge = 0.18f)
     @Test fun homeUpdates() { seedSeen(); shot("home-updates", Screen.Home, ready = "Trailhead", page = "Pick a map style", settle = 10) }
     @Test fun homeLower() = shot("home-lower", Screen.Home, ready = "Trailhead", scroll = 9)
-    @Test fun newChat() = shot("new-chat", Screen.Home, Screen.NewChat, ready = "Claude Code")
+    @Test fun codexSwitch() {
+        codexEnabled = true
+        twoCodex = true
+        try {
+            shot("codex-switch", Screen.Home, Screen.NewChat, Screen.Provider(ChatProvider.OPENAI), ready = "Switch account", tap = "Switch account")
+            check(shows("ChatGPT - Work"))
+            check(shows("Week 73%"))
+            check(!shows("5h 11%"))
+            check(Settings(context).selectedAccount(ChatProvider.OPENAI) == "openai.codex.work")
+        } finally {
+            twoCodex = false
+            codexEnabled = false
+        }
+    }
+
+    @Test fun codexModel() {
+        shot("codex-model", Screen.Home, Screen.Model(Paths.CODEX, "s-codex", "Review changes"),
+            ready = "GPT-6.3 Astra", settle = 10, scroll = 1)
+    }
+
+    @Test fun codexAccount() {
+        codexEnabled = true
+        try {
+            shot("codex-account", Screen.Home, Screen.Account(Paths.CODEX, "ChatGPT"),
+                ready = "OpenAI Codex", scroll = 3)
+        } finally { codexEnabled = false }
+    }
+
+    @Test fun newCodexChat() {
+        codexEnabled = true
+        try {
+            shot("new-codex-chat", Screen.Home, Screen.NewChat, ready = "OpenAI", tap = "OpenAI")
+            check(shows("ChatGPT") && shows("Plus") && shows("Week 28%") && shows("5h 11%"))
+            check(shows("Codex") && !shows("Switch account") && !shows("Claude Code"))
+        } finally { codexEnabled = false }
+    }
+    @Test fun newChat() {
+        codexEnabled = true
+        try {
+            shot("new-chat", Screen.Home, Screen.NewChat, ready = "OpenAI")
+            check(shows("Anthropic") && !shows("Switch account") && !shows("ChatGPT"))
+        } finally { codexEnabled = false }
+    }
+
+    @Test fun newChatRemembersProfileAfterSwipeBack() {
+        codexEnabled = true
+        twoCodex = true
+        try {
+            val stack = mutableStateListOf<Screen>(Screen.Home, Screen.NewChat)
+            openChat(stack, "OpenAI")
+            fun tap(label: String) {
+                until("Missing $label") { shows(label) }
+                compose.onNode(hasText(label) and androidx.compose.ui.test.hasClickAction()).performClick()
+                repeat(6) { org.robolectric.shadows.ShadowLooper.idleMainLooper(); step() }
+            }
+            tap("OpenAI")
+            tap("Switch account")
+            check(shows("Week 73%"))
+            swipeLeft(back = true)
+            until("Expected provider list") { stack.last() == Screen.NewChat && shows("Anthropic") }
+            tap("OpenAI")
+            until("Lost the selected account") { shows("Week 73%") }
+            swipes(2)
+            tap("Codex")
+            val chat = stack.last() as Screen.Chat
+            check(chat.project == "openai.codex.work" && chat.session == null)
+        } finally {
+            twoCodex = false
+            codexEnabled = false
+        }
+    }
+
+    @Test fun newChatAnthropic() {
+        Settings(context).selectAccount(ChatProvider.OPENAI, "openai.codex.work")
+        shot("new-anthropic-chat", Screen.Home, Screen.NewChat, ready = "Anthropic", tap = "Anthropic")
+        check(shows("Personal") && shows("Week 42%") && shows("Switch account"))
+        compose.onNode(hasText("Switch account")).performClick()
+        repeat(6) { org.robolectric.shadows.ShadowLooper.idleMainLooper(); step() }
+        check(shows("Week 18%") && shows("you@work.example"))
+        check(Settings(context).selectedAccount(ChatProvider.OPENAI) == "openai.codex.work")
+        swipes(3)
+        check(shows("Claude Code") && !shows("Codex"))
+    }
     @Test fun project() = shot("project", Screen.Home, project, ready = "release notes")
     @Test fun projectRelay() = shot("project-relay", Screen.Home, Screen.Project("chan_harbor", "Harbor"), ready = "Set up relay")
     @Test fun threads() = shot("threads", Screen.Home, project, Screen.Threads("chan_trail", "Trailhead"), ready = "Working")
@@ -765,6 +847,9 @@ class GuideScreens {
     }
     @Test fun planCards() = shot("chat-plan", Screen.Home, Screen.Chat(PROJECT, "s-plan", "Offline maps plan"), ready = "Plan", scroll = -6)
     @Test fun fileCard() = shot("chat-file", Screen.Home, Screen.Chat(PROJECT, "s-plan", "Offline maps plan"), ready = "Plan")
+    @Test fun codexTasks() = shot("codex-tasks", Screen.Home, Screen.Chat(Paths.CODEX, "s-codex", "Review changes"),
+        ready = "Next step", page = "Check the build", settle = 10)
+
     @Test fun chatTasks() = shot("chat-tasks", Screen.Home, chat, ready = "Next step", page = "Update the guide", settle = 10)
     @Test fun chatTasksJobs() = shot("chat-tasks-jobs", Screen.Home, chat, ready = "Next step", page = "Update the guide", settle = 10, scroll = 8)
     @Test fun chatTasksEmpty() = shot("chat-tasks-empty", Screen.Home, Screen.Chat(PROJECT, "s-plan", "Offline maps plan"), ready = "Plan", page = "No tasks yet")
@@ -1163,6 +1248,8 @@ class GuideScreens {
         } + " · this project"
 
         /** The home list's working chat is blocked on a permission prompt (the pictures and tests of that set this). */
+        @Volatile var twoCodex = false
+        @Volatile var codexEnabled = false
         @Volatile var homePermission = false
 
         /** A chat on the Updates page (the home list's "recent"). */
@@ -1202,14 +1289,20 @@ class GuideScreens {
                     update("s-trail", "Trail map offline mode", 35, text = "Offline mode is in. The map now keeps the tiles for your saved trails."),
                     update("s-icons", "Swap the app icons for the new set", 190, text = "The new set is in, all four sizes."),
                 ),
-                "quick" to 3, "quickId" to "quick", "usage" to usage,
+                "codex" to codexEnabled, "quick" to 3, "quickId" to "quick", "usage" to usage,
                 "accounts" to arr(
                     obj("id" to "a1", "name" to "Personal", "email" to "you@example.com", "app" to true, "usage" to obj(
                         "weekly" to 42, "resets" to now + 3 * 86_400_000L, "at" to now - 4 * 60_000L,
                         "fiveHour" to 40, "fiveResets" to now + 2 * 3_600_000L, "fable" to 12, "fableResets" to now + 3 * 86_400_000L)),
                     obj("id" to "a2", "name" to "Work", "email" to "you@work.example", "usage" to obj("weekly" to 18, "at" to now, "fable" to 6), "app" to false),
                 ),
-            )
+            ).also { home ->
+                if (codexEnabled) home.getJSONArray("accounts").put(obj("id" to Paths.CODEX,
+                    "name" to "ChatGPT", "email" to "you@example.com", "plan" to "Plus",
+                    "usage" to obj("weekly" to 28, "fiveHour" to 11, "at" to now)))
+                if (twoCodex) home.getJSONArray("accounts").put(obj("id" to "openai.codex.work",
+                    "name" to "ChatGPT - Work", "usage" to obj("weekly" to 73, "at" to now)))
+            }
             // A project whose coordinator has no Watch relay thread yet: its chat shows the Set up relay row.
             "/api/project" -> if ("chan_harbor" in query) obj(
                 "id" to "chan_harbor", "name" to "Harbor", "threads" to 2, "updated" to ago(50), "busy" to false, "asking" to false,
@@ -1322,7 +1415,12 @@ class GuideScreens {
                 ),
                 "busy" to false, "error" to "", "cloud" to "", "context" to 46, "ask" to "", "model" to "Opus 5.5 · high",
             )
-            "/api/model" -> obj(
+            "/api/model" -> if ("s-codex" in query) obj(
+                "model" to "gpt-a", "name" to "GPT-6.3 Astra", "effort" to "high", "how" to "codex",
+                "models" to arr(obj("id" to "gpt-a", "name" to "GPT-6.3 Astra", "efforts" to arr("high", "max")),
+                    obj("id" to "gpt-b", "name" to "GPT-6.2 Sol", "efforts" to arr("low", "medium"))),
+                "efforts" to arr("high", "max"),
+            ) else obj(
                 "model" to "claude-opus-5-5", "name" to "Opus 5.5", "effort" to "high", "how" to "bridge",
                 "models" to arr(obj("id" to "claude-fable-5-2", "name" to "Fable 5.2"), obj("id" to "claude-opus-5-5", "name" to "Opus 5.5"),
                     obj("id" to "claude-sonnet-5-5", "name" to "Sonnet 5.5"), obj("id" to "claude-haiku-5-5", "name" to "Haiku 5.5")),
@@ -1334,7 +1432,11 @@ class GuideScreens {
                 "title" to "Trail map offline mode", "folder" to "~/code/trailhead-app", "runs" to "The Claude app",
                 "account" to "sam@example.com", "model" to "Opus 5.5 · high", "started" to ago(1500), "updated" to ago(35),
             )
-            "/api/tasks" -> if ("s-plan" in query) obj("tasks" to arr(), "jobs" to arr(), "busy" to false) else obj(
+            "/api/tasks" -> if ("s-codex" in query) obj(
+                "tasks" to arr(obj("text" to "Read the project guide", "state" to 2), obj("text" to "Check the build", "state" to 1)),
+                "jobs" to arr(obj("kind" to "agent", "text" to "Review changes", "agent" to "worker", "state" to "running", "secs" to 24)),
+                "busy" to true,
+            ) else if ("s-plan" in query) obj("tasks" to arr(), "jobs" to arr(), "busy" to false) else obj(
                 "tasks" to arr(
                     obj("text" to "Show storage used in Settings", "state" to 1, "owner" to "", "blocked" to false),
                     obj("text" to "Check the phone and tablet layouts", "state" to 0, "owner" to "", "blocked" to false),
@@ -1377,7 +1479,8 @@ class GuideScreens {
             )
             "/api/voicematch" -> voiceMatch
             "/api/setup" -> obj("dictation" to dictationSetUp, "voice" to voiceSetUp)
-            "/api/usage" -> obj("weekly" to 42, "at" to now, "context" to 46, "fable" to 12).also { if (fiveHour >= 0) it.put("fiveHour", fiveHour) }
+            "/api/usage" -> if ("s-codex" in query) obj("account" to Paths.CODEX,
+                "weekly" to 28, "context" to 62, "fiveHour" to 11) else obj("weekly" to 42, "at" to now, "context" to 46, "fable" to 12).also { if (fiveHour >= 0) it.put("fiveHour", fiveHour) }
             "/api/settings" -> obj("workers" to obj("max" to 3, "model" to "sonnet", "effort" to "high"), "version" to "2.2.0", "candidate" to "", "channel" to "release", "apps" to obj("watch" to "2.2.0", "phone" to "2.2.0"))
             else -> obj()
         }
