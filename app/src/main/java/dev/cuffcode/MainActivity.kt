@@ -2641,10 +2641,12 @@ fun ChatScreen(api: Api, chat: Screen.Chat, go: (Screen) -> Unit) {
     // the bridge restarted, would otherwise have the last twenty messages read out as new.)
     var turnText by remember { mutableStateOf("") }
     var turnAt by remember { androidx.compose.runtime.mutableLongStateOf(0L) }
-    var previousMatch by remember { mutableStateOf<Long?>(null) }
+    var prompts by remember { mutableStateOf(CodexPrompts()) }
+    LaunchedEffect(Voice.on) { if (!Voice.on) prompts = prompts.closed() }
+    var sentAt by remember { androidx.compose.runtime.mutableLongStateOf(0L) }
     fun answerOf(all: List<Message>, waitingForDesktop: Boolean = desktop): List<Message> {
         if (follow || turnText.isEmpty()) return all
-        if (codex) return codexAnswer(all, turnText, previousMatch, waitingForDesktop)
+        if (codex) return prompts.answers(all, waitingForDesktop)
         val mine = turnText.take(60)
         val i = all.indexOfLast { it.fromUser && it.text.contains(mine) }
         return if (i >= 0) all.drop(i + 1) else all.filter { it.time >= turnAt - 30_000 }
@@ -2675,6 +2677,7 @@ fun ChatScreen(api: Api, chat: Screen.Chat, go: (Screen) -> Unit) {
     LaunchedEffect(session, sends) {
         val id = session ?: return@LaunchedEffect
         val waitUntil = if (sends > 0 && cloud) System.currentTimeMillis() + 90_000 else 0L
+        var refresh = codex && sends > 0
         var started = false
         val begun = System.currentTimeMillis()
         var fails = 0
@@ -2688,12 +2691,18 @@ fun ChatScreen(api: Api, chat: Screen.Chat, go: (Screen) -> Unit) {
             var failed = false
             try {
                 val beforeSend = sends
-                val thread = api.thread(chat.project, id, chat.agent)
+                val thread = api.thread(chat.project, id, chat.agent, fresh = refresh)
                 // A refresh started before a resend can still carry the previous queue failure.
                 if (codex && (sending || sends != beforeSend)) {
                     while (sending) delay(100)
                     continue
                 }
+                if (codex && staleQueueFailure(thread.queueFailedAt, sentAt)) {
+                    refresh = true
+                    delay(400)
+                    continue
+                }
+                refresh = false
                 messages = thread.messages
                 val replies = thread.messages.filter { !it.fromUser && it.text.isNotBlank() }.map { it.text }
                 Heard.markCut(replies, read)
@@ -2737,6 +2746,7 @@ fun ChatScreen(api: Api, chat: Screen.Chat, go: (Screen) -> Unit) {
                     }
                 }
                 if (thread.queueFailed && pending != null) {
+                    prompts = prompts.closed()
                     voiceTurn = false
                     pending = null
                     watching = false
@@ -2795,6 +2805,10 @@ fun ChatScreen(api: Api, chat: Screen.Chat, go: (Screen) -> Unit) {
                 error = e.message ?: "Can't reach the bridge"
                 failed = true
             }
+            if (failed && refresh) {
+                delay(1500)
+                continue
+            }
             // Couldn't be fetched, and Claude isn't known to be working (where it is, the next look
             // follows anyway): a few more tries, as a blip would otherwise leave the chat empty until
             // you went out and came back in.
@@ -2809,6 +2823,7 @@ fun ChatScreen(api: Api, chat: Screen.Chat, go: (Screen) -> Unit) {
             if (!busy && !waiting) {
                 if (!settled) {
                     settled = true
+                    prompts = prompts.closed()
                     sending = false
                     waiting = false
                     pending = null
@@ -2842,12 +2857,12 @@ fun ChatScreen(api: Api, chat: Screen.Chat, go: (Screen) -> Unit) {
     val beginVoiceTurn: (String) -> Unit = { text ->
         // Everything already here counts as read; only what answers this message is spoken.
         speaker.stop()
-        for (m in messages) if (!m.fromUser) read.addAll(paragraphs(m.text))
+        if (!codex || !prompts.open) for (m in messages) if (!m.fromUser) read.addAll(paragraphs(m.text))
         unprompted = false
         watching = false
         voiceTurn = true
         turnText = text.trim()
-        previousMatch = messages.lastOrNull { it.fromUser && it.text.trim() == turnText }?.time
+        if (codex && turnText.isNotEmpty()) prompts = prompts.add(turnText, messages)
         turnAt = System.currentTimeMillis()
         turnDone = false
         spoke = false
@@ -2857,7 +2872,9 @@ fun ChatScreen(api: Api, chat: Screen.Chat, go: (Screen) -> Unit) {
         if (!Showing.awaitingVoice) Waiting.start(context, chat.title)
     }
     val say: (String) -> Unit = { text ->
-        if (Voice.on) beginVoiceTurn(text)
+        val earlier = prompts
+        val priorPending = pending
+        if (Voice.on) beginVoiceTurn(text) else prompts = CodexPrompts()
         sending = true
         pending = text
         error = null
@@ -2868,7 +2885,9 @@ fun ChatScreen(api: Api, chat: Screen.Chat, go: (Screen) -> Unit) {
                     // Queued in the thread: another message can go in while it works.
                     sending = false
                 } else {
-                    session = api.send(chat.project, session, text, queue = codex && busy && canQueue)
+                    val result = api.send(chat.project, session, text, queue = codex && busy && canQueue)
+                    sentAt = result.at
+                    session = result.session
                     // The bridge has it: from here Claude is working, not the message sending.
                     busy = true
                     sending = false
@@ -2880,8 +2899,16 @@ fun ChatScreen(api: Api, chat: Screen.Chat, go: (Screen) -> Unit) {
             } catch (e: Exception) {
                 error = "Not sent: ${e.message ?: "can't reach the bridge"}"
                 sending = false
-                pending = null
-                Waiting.notSent(context) // no reply is coming (dimmed, the effect on `expecting` waits for a redraw)
+                if (codex && Voice.on && earlier.open && prompts.open) {
+                    prompts = earlier
+                    turnText = earlier.latest?.text.orEmpty()
+                    pending = priorPending
+                    voiceTurn = true
+                } else {
+                    if (codex) { prompts = CodexPrompts(); voiceTurn = false }
+                    pending = null
+                    Waiting.notSent(context)
+                }
             }
         }
     }
@@ -3141,7 +3168,7 @@ fun ChatScreen(api: Api, chat: Screen.Chat, go: (Screen) -> Unit) {
             // (A long press opens the playback overlay, in conversation mode.)
             // (A message's long press comes first, and may already have opened it: one buzz.)
             onLongPress = { if (!ReadingOverlay.open && ReadingOverlay.longPress()) haptics.performHapticFeedback(HapticFeedbackType.LongPress) },
-        ) { voiceTurn = false; unprompted = false; watching = false; follow = false; speaker.stop() }
+        ) { prompts = prompts.closed(); voiceTurn = false; unprompted = false; watching = false; follow = false; speaker.stop() }
     } else Modifier).then(touchedNote)
     // Scrolled to the top, the title stops a little above the middle, clear of the model badge
     // (by default the list stops with the item after it in the middle, which can push the title
@@ -3178,7 +3205,7 @@ fun ChatScreen(api: Api, chat: Screen.Chat, go: (Screen) -> Unit) {
                         // Long-press one of Claude's messages to hear the chat from there on; a tap stops the reading.
                         val hold = if (m.fromUser || m.text.isBlank()) Modifier else Modifier.pointerInput(n, shown.size) {
                             detectTapGestures(
-                                onTap = { if (speaker.speaking) { voiceTurn = false; unprompted = false; watching = false; follow = false; speaker.stop() } },
+                                onTap = { if (speaker.speaking) { prompts = prompts.closed(); voiceTurn = false; unprompted = false; watching = false; follow = false; speaker.stop() } },
                                 onLongPress = {
                                     haptics.performHapticFeedback(HapticFeedbackType.LongPress)
                                     // (While a reply is read in conversation mode, the long press opens the playback overlay instead.)
@@ -3252,6 +3279,7 @@ fun ChatScreen(api: Api, chat: Screen.Chat, go: (Screen) -> Unit) {
                                 if (id != null && !stopping && (!desktop || queued > 0)) {
                                     CompactChip(
                                         onClick = {
+                                            prompts = prompts.closed()
                                             val clearOnly = desktop
                                             stopping = true
                                             voiceTurn = false; unprompted = false; watching = false
@@ -3572,13 +3600,29 @@ fun ModelScreen(api: Api, screen: Screen.Model, go: (Screen) -> Unit) {
 }
 
 
-// Opening a chat reads its unread replies. A new watch turn, however, must
-// appear in the transcript before we speak anything as its answer.
-internal fun codexAnswer(all: List<Message>, text: String, previous: Long?, desktop: Boolean): List<Message> {
-    if (text.isEmpty()) return all
-    if (desktop) return emptyList()
-    val sent = all.indexOfLast { it.fromUser && it.text.trim() == text && (previous == null || it.time > previous) }
-    return if (sent < 0) emptyList() else all.drop(sent + 1)
+internal fun staleQueueFailure(failedAt: Long, sentAt: Long) = failedAt > 0 && failedAt < sentAt
+
+internal data class CodexPrompt(val text: String, val previous: Long?) {
+    fun indexIn(all: List<Message>) = all.indexOfLast {
+        it.fromUser && it.text.trim() == text && (previous == null || it.time > previous)
+    }
+}
+
+// Closing ends carry-over, but keeps the boundaries for resuming interrupted speech.
+internal data class CodexPrompts(val first: CodexPrompt? = null, val latest: CodexPrompt? = null, val open: Boolean = false) {
+    fun add(text: String, all: List<Message>): CodexPrompts {
+        val prompt = CodexPrompt(text, all.lastOrNull { it.fromUser && it.text.trim() == text }?.time)
+        return CodexPrompts(if (open) first else prompt, prompt, true)
+    }
+
+    fun closed() = copy(open = false)
+
+    fun answers(all: List<Message>, desktop: Boolean): List<Message> {
+        val start = first ?: return all
+        if (desktop) return emptyList()
+        val index = start.indexIn(all).takeIf { it >= 0 } ?: latest?.indexIn(all) ?: -1
+        return if (index < 0) emptyList() else all.drop(index + 1)
+    }
 }
 
 internal fun badgeName(line: String): String {

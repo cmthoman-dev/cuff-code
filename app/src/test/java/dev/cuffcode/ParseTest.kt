@@ -56,12 +56,32 @@ class ParseTest {
 
     @Test fun codexVoiceWaitsForTheNewWatchMessageButReadsUnreadHistory() {
         val older = listOf(Message(true, "retry", time = 1), Message(false, "Desktop answer", time = 2))
-        assertEquals(older, codexAnswer(older, "", null, true))
-        assertTrue(codexAnswer(older, "retry", 1L, true).isEmpty())
-        assertTrue(codexAnswer(older, "retry", 1L, false).isEmpty())
-        assertTrue(codexAnswer(older, "new question", null, false).isEmpty())
+        assertEquals(older, CodexPrompts().answers(older, true))
+        val p = CodexPrompts().add("retry", older)
+        assertTrue(p.answers(older, true).isEmpty())
+        assertTrue(p.answers(older, false).isEmpty())
         val answer = Message(false, "Watch answer", time = 4)
-        assertEquals(listOf(answer), codexAnswer(older + Message(true, "retry", time = 3) + answer, "retry", 1L, false))
+        assertEquals(listOf(answer), p.closed().answers(older + Message(true, "retry", time = 3) + answer, false))
+    }
+
+    @Test fun queuedVoicePromptsKeepTheFirstAnswerAndFallBackToTheLatest() {
+        val a = listOf(Message(true, "A"), Message(false, "first"))
+        val b = listOf(Message(true, "B"), Message(false, "second"))
+        val first = CodexPrompts().add("A", emptyList())
+        val both = first.add("B", emptyList())
+        fun heard(p: CodexPrompts, rows: List<Message>) = p.answers(rows, false).filterNot { it.fromUser }.map { it.text }
+        assertEquals(listOf("first", "second"), heard(both, a + b))
+        assertEquals(listOf("second"), heard(both, b))
+        assertEquals(listOf("first"), heard(first, a))
+        assertEquals(listOf("second"), heard(first.closed().add("B", a), a + b))
+        assertEquals(listOf("second"), heard(CodexPrompts().add("B", a), a + b))
+    }
+
+    @Test fun onlyOlderQueueFailuresAreStale() {
+        assertTrue(staleQueueFailure(10, 11))
+        for ((failed, sent) in listOf(11L to 10L, 0L to 10L, 10L to 0L, 10L to 10L)) {
+            assertTrue(!staleQueueFailure(failed, sent))
+        }
     }
 
     @Test fun reportedEffortDoesNotSetThePicker() {

@@ -328,7 +328,10 @@ test('a failed queued start stays visible until the next send, without replay', 
   const chat = async () => (await b.ask('GET', '/api/messages?' + new URLSearchParams({ project, session }))).json;
   assert.equal((await send('fail me')).status, 200);
   await b.until('queue error', async () => (await chat()).queueFailed);
-  assert.match((await chat()).error, /Failed to start/);
+  const failure = await chat();
+  assert.match(failure.error, /Failed to start/);
+  assert.ok(failure.queueFailedAt > 0);
+  assert.equal((await chat()).queueFailedAt, failure.queueFailedAt);
   assert.equal((await chat()).queued, 0);
   const since = Date.now() - 10;
   assert.equal((await b.ask('POST', '/api/send', { project, session, text: 'relay', from: 'duet' })).status, 200);
@@ -349,6 +352,7 @@ test('a watch retry clears stale failure before the slow resume completes', asyn
   const retry = send('retry');
   await b.until('resuming', async () => (await chat()).busy);
   assert.equal((await chat()).queueFailed, false);
+  assert.equal((await chat()).queueFailedAt, 0);
   assert.equal((await retry).status, 200);
   assert.equal((await chat()).error, '');
   assert.equal(inputs(b).length, 1);

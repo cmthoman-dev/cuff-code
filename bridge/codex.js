@@ -119,8 +119,9 @@ function create({ notify = () => {}, approval, permission = () => null, project 
   const queueErrors = new Map();
   function queueFailed(session, text) {
     if (queueErrors.size >= 100) queueErrors.delete(queueErrors.keys().next().value);
-    queueErrors.set(session, text);
-    notify({ project, session, time: Date.now(), text });
+    const time = Date.now();
+    queueErrors.set(session, { time, text });
+    notify({ project, session, time, text });
   }
   const queued = new Map(), interactive = new Set(), draining = new Set();
   const stats = metrics({ call, home, name, state, project });
@@ -301,7 +302,7 @@ function create({ notify = () => {}, approval, permission = () => null, project 
     const desktop = !loaded.has(threadId) && (waiting.has(threadId) || t.status?.type === 'active' || last?.status === 'inProgress');
     return { messages: items, ...activity.question(threadId), permission: permission(threadId), queued: queued.get(threadId)?.length || 0,
       desktop, canQueue: (desktop || (turns.has(threadId) && interactive.has(threadId))) && !permission(threadId) && !activity.question(threadId).ask, busy: busy(t) || last?.status === 'inProgress', context: m.context, model: m.line, effort: m.effort, usage,
-      queueFailed: !!queueError, error: [turnError, queueError].filter(Boolean).join(' ') };
+      queueFailed: !!queueError, queueFailedAt: queueError?.time || 0, error: [turnError, queueError?.text].filter(Boolean).join(' ') };
   }
   // A desktop writer owns its turn. Retry only before turn/start, never after an
   // ambiguous response. Keep the first input in the FIFO until resume succeeds.

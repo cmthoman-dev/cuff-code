@@ -114,10 +114,12 @@ function make() {
     app(account) { fs.writeFileSync(at('desktop', 'config.json'), JSON.stringify({ lastKnownAccountUuid: account })); },
     async start(env = {}) {
       port = await freePort();
+      // Only the fixture decides which providers and features are enabled.
+      const inherited = Object.fromEntries(Object.entries(process.env).filter(([k]) => !/^CUFF_/i.test(k)));
       proc = spawn(process.execPath, [path.join(__dirname, 'bridge.js')], {
         stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true,
         env: {
-          ...process.env, NODE_OPTIONS: '--require ' + JSON.stringify(at('fake', 'preload.js').replace(/\\/g, '/')), FAKE_DIR: at('fake'),
+          ...inherited, NODE_OPTIONS: '--require ' + JSON.stringify(at('fake', 'preload.js').replace(/\\/g, '/')), FAKE_DIR: at('fake'),
           CUFF_CLAUDE_BIN: 'fake-claude', CLAUDE_CONFIG_DIR: at('cfg'), CUFF_STATE_DIR: at('state'), CUFF_DESKTOP_DIR: at('desktop'),
           CUFF_ACCOUNTS: '', CUFF_HOST: '127.0.0.1', CUFF_PORT: String(port), CUFF_TOKEN: TOKEN, CUFF_TRAY: '0', ...env,
         },
