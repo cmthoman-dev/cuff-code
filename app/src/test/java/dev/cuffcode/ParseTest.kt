@@ -77,6 +77,15 @@ class ParseTest {
         assertEquals(listOf("second"), heard(CodexPrompts().add("B", a), a + b))
     }
 
+    @Test fun identicalQueuedPromptsKeepBothAnswersAndExcludeEarlierDesktopReplies() {
+        val old = listOf(Message(true, "continue", time = 1), Message(false, "Desktop", time = 2))
+        val first = old + Message(true, "continue", time = 3) + Message(false, "First", time = 4)
+        val both = first + Message(true, "continue", time = 5) + Message(false, "Second", time = 6)
+        val prompts = CodexPrompts().add("continue", old).add("continue", first)
+        assertEquals(old, prompts.before(both))
+        assertEquals(listOf("First", "Second"), prompts.closed().answers(both, false).filterNot { it.fromUser }.map { it.text })
+    }
+
     @Test fun onlyOlderQueueFailuresAreStale() {
         assertTrue(staleQueueFailure(10, 11))
         for ((failed, sent) in listOf(11L to 10L, 0L to 10L, 10L to 0L, 10L to 10L)) {

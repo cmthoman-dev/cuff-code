@@ -2752,6 +2752,11 @@ fun ChatScreen(api: Api, chat: Screen.Chat, go: (Screen) -> Unit) {
                     watching = false
                     Waiting.stop(context)
                 }
+                // A desktop response skipped while queuing must not become an unread
+                // reply when the watch turn finishes.
+                if (codex && prompts.open && !thread.desktop) {
+                    for (m in prompts.before(messages)) if (!m.fromUser) read.addAll(paragraphs(m.text))
+                }
                 // Conversation mode reads each part of the reply as it arrives.
                 if ((Voice.on && voiceTurn || follow) && !listening && Showing.resumed) {
                     for (m in answerOf(thread.messages, thread.desktop)) {
@@ -2767,7 +2772,7 @@ fun ChatScreen(api: Api, chat: Screen.Chat, go: (Screen) -> Unit) {
                 // A reply out of turn (none of yours is on): in conversation mode it is read, then the microphone
                 // opens if it asks you something. Not read: what came in while away, while you dictate, or
                 // after you stopped the reading (it stays on screen).
-                if (voiceTurn || follow) rebase = false
+                if (voiceTurn || follow || (codex && listening && prompts.open)) rebase = false
                 else if (primed) {
                     val others = thread.messages.filter { !it.fromUser && it.text.isNotBlank() }
                     if (!Voice.on || readOnly || rebase || !watching) {
@@ -2857,7 +2862,9 @@ fun ChatScreen(api: Api, chat: Screen.Chat, go: (Screen) -> Unit) {
     val beginVoiceTurn: (String) -> Unit = { text ->
         // Everything already here counts as read; only what answers this message is spoken.
         speaker.stop()
-        if (!codex || !prompts.open) for (m in messages) if (!m.fromUser) read.addAll(paragraphs(m.text))
+        if (!codex || text.isBlank() || !prompts.open) {
+            for (m in messages) if (!m.fromUser) read.addAll(paragraphs(m.text))
+        }
         unprompted = false
         watching = false
         voiceTurn = true
@@ -3603,7 +3610,7 @@ fun ModelScreen(api: Api, screen: Screen.Model, go: (Screen) -> Unit) {
 internal fun staleQueueFailure(failedAt: Long, sentAt: Long) = failedAt > 0 && failedAt < sentAt
 
 internal data class CodexPrompt(val text: String, val previous: Long?) {
-    fun indexIn(all: List<Message>) = all.indexOfLast {
+    fun indexIn(all: List<Message>) = all.indexOfFirst {
         it.fromUser && it.text.trim() == text && (previous == null || it.time > previous)
     }
 }
@@ -3617,10 +3624,15 @@ internal data class CodexPrompts(val first: CodexPrompt? = null, val latest: Cod
 
     fun closed() = copy(open = false)
 
+    private fun boundary(all: List<Message>): Int =
+        first?.indexIn(all)?.takeIf { it >= 0 } ?: latest?.indexIn(all) ?: -1
+
+    fun before(all: List<Message>): List<Message> = all.take(boundary(all).coerceAtLeast(0))
+
     fun answers(all: List<Message>, desktop: Boolean): List<Message> {
-        val start = first ?: return all
+        if (first == null) return all
         if (desktop) return emptyList()
-        val index = start.indexIn(all).takeIf { it >= 0 } ?: latest?.indexIn(all) ?: -1
+        val index = boundary(all)
         return if (index < 0) emptyList() else all.drop(index + 1)
     }
 }
