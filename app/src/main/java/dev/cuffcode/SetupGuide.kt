@@ -12,13 +12,13 @@ import androidx.wear.remote.interactions.RemoteActivityHelper
  */
 enum class Missing(val text: String, val section: String) {
     /** Dictation switched to the computer, with no speech server installed there. */
-    DICTATION("The dictation speech server isn't installed on your computer.", "#6-optional-dictation-on-your-computer"),
+    DICTATION("Install the speech server on your computer to use dictation there.", "#6-optional-dictation-on-your-computer"),
 
     /** Voice match, which the computer's speech server makes. */
-    VOICE_MATCH("Voice match needs the dictation speech server. It isn't installed on your computer.", "#6-optional-dictation-on-your-computer"),
+    VOICE_MATCH("Install the speech server on your computer to use Voice match.", "#6-optional-dictation-on-your-computer"),
 
     /** The computer voice (its server is not installed). */
-    VOICE("The computer voice server (Tontaube) isn't installed on your computer.", "#7-optional-a-natural-voice-from-your-computer"),
+    VOICE("Install Tontaube on your computer to use its voices.", "#7-optional-a-natural-voice-from-your-computer"),
 
 }
 

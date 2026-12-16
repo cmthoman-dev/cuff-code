@@ -424,7 +424,7 @@ object Paths {
  * that holds something else). It is the watch's ordinary error: a screen shows [message] with its
  * Retry, as it does when the bridge can't be reached. Not a crash.
  */
-class BadReply(cause: Throwable? = null) : Exception("The bridge sent an answer the watch can't read. Is it the same version as the app?", cause)
+class BadReply(cause: Throwable? = null) : Exception("Can’t read the response. Check that the app and bridge versions match.", cause)
 
 /** Reads the bridge's answer with [read]; a field missing or of the wrong kind becomes a [BadReply]. */
 inline fun <T> readReply(read: () -> T): T = try {
@@ -1039,7 +1039,7 @@ class Api(private val settings: Settings, private val context: Context) {
     private suspend fun request(path: String, body: JSONObject?): JSONObject = withContext(Dispatchers.IO) {
         val base = settings.url
         // Not paired, or paired before the bridge used https: nothing is asked (it would be refused).
-        if (!settings.configured) throw BridgeTls.NotPaired("Pair the watch again: scan the code on the bridge's setup page with the phone app")
+        if (!settings.configured) throw BridgeTls.NotPaired("Pair again. Use your phone to scan the code from the bridge setup page.")
         val (code, text) = when {
             !settings.viaPhone -> direct(base + path, body)
             // The phone couldn't reach the bridge a moment ago and the watch's own Wi-Fi could: stay on that.
@@ -1123,8 +1123,8 @@ class Api(private val settings: Settings, private val context: Context) {
         node = ""
         // Not connected: the request never left, so it can safely be made another way (see [request]).
         val away = (e.cause as? com.google.android.gms.common.api.ApiException)?.statusCode == 4000 // TARGET_NODE_NOT_CONNECTED
-        if (away) throw PhoneAway("Can't reach the Cuff Code app on the phone")
-        throw Exception("Can't reach the Cuff Code app on the phone")
+        if (away) throw PhoneAway("Can’t reach Cuff Code on your phone")
+        throw Exception("Can’t reach Cuff Code on your phone")
     } catch (e: TimeoutException) {
         throw Exception("The phone didn't answer")
     }

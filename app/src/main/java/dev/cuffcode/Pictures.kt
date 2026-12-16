@@ -25,7 +25,7 @@ object Pictures {
     fun decode(bytes: ByteArray, side: Int = SIDE): Bitmap {
         val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
         BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
-        if (bounds.outWidth <= 0 || bounds.outHeight <= 0) throw Exception("The watch can't read this kind of picture")
+        if (bounds.outWidth <= 0 || bounds.outHeight <= 0) throw Exception("Unsupported image format")
         var sample = 1
         while (max(bounds.outWidth, bounds.outHeight) / (sample * 2) >= side) sample *= 2
         val read = BitmapFactory.decodeByteArray(bytes, 0, bytes.size, BitmapFactory.Options().apply { inSampleSize = sample })

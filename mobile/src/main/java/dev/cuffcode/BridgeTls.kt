@@ -64,7 +64,7 @@ object BridgeTls {
             throw CertificateException("Not for clients")
 
         override fun checkServerTrusted(chain: Array<out X509Certificate>?, authType: String?) {
-            if (!matches(chain, pin)) throw CertificateException("This is not the bridge you paired with: its key is not the one in the pairing code")
+            if (!matches(chain, pin)) throw CertificateException("Connection blocked. The bridge key doesn’t match the pairing code.")
         }
 
         override fun getAcceptedIssuers(): Array<X509Certificate> = emptyArray()
@@ -92,8 +92,8 @@ object BridgeTls {
 
     /** The pinned factory and name check for [pin]; [NotPaired] when there is none, or it is not a pin's shape. */
     private fun pinnedFor(pin: String?): Pinned {
-        if (pin.isNullOrEmpty()) throw NotPaired("No pin for the bridge's key: pair the watch again (scan the code on the bridge's setup page with the phone app)")
-        if (!isPin(pin)) throw NotPaired("The bridge's certificate pin is damaged: pair the watch again")
+        if (pin.isNullOrEmpty()) throw NotPaired("Missing key fingerprint. Use your phone to scan a new pairing code.")
+        if (!isPin(pin)) throw NotPaired("Invalid key fingerprint. Pair your watch again.")
         return pinned.getOrPut(pin) { Pinned(pin) }
     }
 
@@ -102,7 +102,7 @@ object BridgeTls {
      * address, or no pin, is refused ([NotPaired]) without connecting.
      */
     fun open(url: String, pin: String?): HttpURLConnection {
-        if (!isHttps(url)) throw NotPaired("The bridge is reached over https only: pair the watch again (scan the code on the bridge's setup page with the phone app)")
+        if (!isHttps(url)) throw NotPaired("The bridge requires HTTPS. Use your phone to scan a new pairing code.")
         val p = pinnedFor(pin)
         val conn = URL(url).openConnection() as HttpsURLConnection
         conn.sslSocketFactory = p.factory

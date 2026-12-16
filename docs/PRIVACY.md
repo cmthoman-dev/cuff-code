@@ -148,9 +148,8 @@ Dictated audio and chat text are not stored.
 
 Things the project does **not** do: it has no server of its own, no calls home, no update check,
 and no analytics or crash-reporting library of its own in either app (the one component in the
-phone app that reports metrics is Google's code scanner, in the table above). The apps talk to the
-bridge address you gave them and to no other: the phone app only makes requests for the watch to
-the bridge the watch is paired with.
+phone app that reports metrics is Google's code scanner, in the table above). The apps connect only to the
+paired bridge. Your phone checks the destination before forwarding a watch request.
 
 ### The Claude CLI's saved login
 
