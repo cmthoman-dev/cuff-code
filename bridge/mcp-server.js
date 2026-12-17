@@ -2,13 +2,13 @@
 'use strict';
 // A remote MCP server over the bridge: lets Claude, ChatGPT or Codex read the chats
 // this computer's bridge knows, on every account it is signed in to. It reads what the watch's lists and chats show
-// (GETs on a fixed list). A client you approve with --write, while CUFF_MCP_WRITES is 1 in config.json, also gets four
-// write tools (send to a project or session, answer a card, stop a turn): each marked with the approved sender,
+// (GETs on a fixed list). A client you approve with --write, while CUFF_MCP_WRITES is 1 in config.json, also gets
+// write tools (send, answer, stop, and optionally start a session): each marked with the approved sender,
 // never as typed by you, limited, logged, and shown on the watch's Updates page (see "the write tools" below).
 //
 // Off unless started: `node bridge/mcp-server.js` (see docs/MCP.md). It is a program of its own beside the
 // bridge, which it reaches as the watch does (https held to the bridge's key, with the bridge's token after
-// the bridge has proved it knows it); the bridge's API is not changed and never faces the internet.
+// the bridge has proved it knows it); the bridge API never faces the internet.
 //
 // What faces the internet is this server, and only through OAuth 2.1 (authorization code with PKCE, dynamic
 // client registration, rotating refresh tokens), as Claude's custom connectors need. A new client is let in
@@ -18,7 +18,7 @@
 //
 //   node bridge/mcp-server.js                     run it
 //   node bridge/mcp-server.js --approve [<ref>]   list the sign-ins waiting; make the code for one (one use)
-//   ... --approve <ref> --write [--chatgpt]                   the same, with the write tools
+//   ... --approve <ref> --write [--chatgpt | --codex]                   the same, with the write tools
 //   node bridge/mcp-server.js --revoke            sign every client out, at once
 //   node bridge/mcp-server.js --revoke <client>   sign one client out (its id, as --status shows it)
 //   node bridge/mcp-server.js --status            the clients let in, and when each was last used
@@ -79,7 +79,7 @@ const WRITES_PER_HOUR = 30;
 // you sign in on (http://localhost or 127.0.0.1, any port and path: the MCP Inspector). CUFF_MCP_REDIRECT_URIS adds
 // whole https addresses.
 const CHATGPT_CALLBACK = 'https://chatgpt.com/connector_platform_oauth_redirect';
-const relayName = (from) => from === 'chatgpt' ? 'ChatGPT' : 'Claude Duet';
+const relayName = (from) => from === 'codex' ? 'Codex' : from === 'chatgpt' ? 'ChatGPT' : 'Claude Duet';
 const REDIRECT_URIS = [CHATGPT_CALLBACK, 'https://claude.ai/api/mcp/auth_callback', 'https://claude.com/api/mcp/auth_callback', ...setting('CUFF_MCP_REDIRECT_URIS', '').split(',').map((s) => s.trim()).filter((s) => /^https:\/\//.test(s))];
 // Who a caller is, for the per-caller limits: the address the connection comes from, which is the caller's own when
 // the server faces the internet directly. Behind a reverse proxy or tunnel every connection comes from the proxy, so
@@ -253,7 +253,7 @@ function newRef() {
 }
 
 // The command line's --approve: lists the sign-in pages open, and makes the code for the one named.
-function approveCommand(ref, write = false, chatgpt = false) {
+function approveCommand(ref, write = false, chatgpt = false, codex = false) {
   const now = Date.now();
   const open = ((readJson(PENDING_FILE, {}).pending) || []).filter((p) => p && p.exp > now && typeof p.ref === 'string');
   const ago = (t) => { const m = Math.max(0, Math.round((now - t) / 60000)); return m < 1 ? 'just now' : m < 120 ? m + ' min ago' : Math.round(m / 60) + ' h ago'; };
@@ -267,11 +267,11 @@ function approveCommand(ref, write = false, chatgpt = false) {
   const code = shortCode(10);
   const a = readJson(APPROVALS_FILE, {});
   for (const [k, v] of Object.entries(a)) if (!v || v.exp < now) delete a[k];
-  const from = chatgpt || p.back === CHATGPT_CALLBACK ? 'chatgpt' : 'duet';
+  const from = chatgpt || p.back === CHATGPT_CALLBACK ? 'chatgpt' : codex ? 'codex' : 'duet';
   a[p.ref] = { hash: sha(code), exp: p.exp, ...(write && { write: true, from }) };
   writePrivate(APPROVALS_FILE, JSON.stringify(a));
   const what = write
-    ? '\nWith the write tools: it may send messages to your sessions and projects, answer their question cards and stop their turns (marked as relayed by ' + relayName(from) + ', at most ' + WRITES_PER_HOUR + ' an hour), while CUFF_MCP_WRITES is 1 in config.json' + (writesOn() ? '.' : ' (it is not, now: until you set it, it can only read).') + '\n'
+    ? '\nWith the write tools: it may ' + (startsOn() ? 'start sessions, ' : '') + 'send messages to your sessions and projects, answer their question cards and stop their turns (marked as relayed by ' + relayName(from) + ', at most ' + WRITES_PER_HOUR + ' an hour), while CUFF_MCP_WRITES is 1 in config.json' + (writesOn() ? '.' : ' (it is not, now: until you set it, it can only read).') + '\n'
     : '\nRead-only (approve with --write to give it the write tools too).\n';
   return { ok: true, text: 'Sign-in ' + p.ref + ':\n' + show(p) + '\n' + what + '\nCheck that your sign-in page shows ' + p.ref + ' and that you started it yourself. Then type this on it (one use, works for ' + p.ref + ' only):\n\n  ' + code.slice(0, 5) + '-' + code.slice(5) + '\n' + (open.length > 1 ? '\nOther sign-ins are waiting too. If you did not start them, someone else did: do not approve them.\n' : '') };
 }
@@ -325,11 +325,11 @@ function bridgeAt(host, method, pathAndQuery, tok, body, timeout = 120000) {
   });
 }
 
-// The only requests this server makes of the bridge: reads the watch makes, and (the write tools) the four writes
+// The only requests this server makes of the bridge: reads the watch makes, and (the write tools) the writes
 // below, each marked with its approved relay sender, never as typed on the
-// watch. Nothing that renames, archives, starts a chat or changes a setting is on either list.
+// watch. Nothing that renames, archives or changes a setting is on either list.
 const READS = new Set(['/api/home', '/api/sessions', '/api/messages', '/api/details', '/api/tasks', '/api/project', '/api/projects', '/api/usage']);
-const WRITES = new Set(['/api/send', '/api/cloud/send', '/api/project/answer', '/api/stop']);
+const WRITES = new Set(['/api/relay/start', '/api/send', '/api/cloud/send', '/api/project/answer', '/api/stop']);
 async function bridge(route, params = {}) {
   if (!READS.has(route)) throw new Error('not a read');
   const q = new URLSearchParams();
@@ -382,7 +382,7 @@ const tools = [
     inputSchema: { type: 'object', properties: {}, additionalProperties: false },
     async run() {
       const r = await bridge('/api/projects');
-      return { folders: (r.projects || []).map((p) => ({ project: p.id, name: p.name, sessions: p.sessions, updated: iso(p.updated) })) };
+      return { folders: (r.projects || []).map((p) => ({ project: p.id, provider: /^openai\.codex(?:\.|$)/.test(p.id) ? 'codex' : 'claude', name: p.name, sessions: p.sessions, updated: iso(p.updated) })) };
     },
   },
   {
@@ -526,10 +526,28 @@ function relayText(text) {
 }
 
 const TEXT = { type: 'string', maxLength: 8000 };
+const startsOn = () => setting('CUFF_MCP_STARTS', '1') === '1';
 const writeTools = [
   {
+    name: 'start_session',
+    description: 'Start one agent conversation only when no suitable session exists. Use list_folders project id for a Claude folder or Codex profile. For Codex, optionally pass a listed Claude folder id as folder to work there. Reuse the returned project and session with get_session and send_session_message. Never start a chain of agents.',
+    inputSchema: { type: 'object', properties: { project: ID, folder: ID, text: TEXT }, required: ['project', 'text'], additionalProperties: false },
+    async run({ project, folder, text }, log) {
+      if (!startsOn()) throw refused('Relay starts disabled');
+      const t = relayText(text);
+      const { projects = [] } = await bridge('/api/projects');
+      const target = projects.find(p => p.id === project);
+      if (!target || (folder !== undefined && !projects.some(p => p.id === folder))) throw refused('Choose a target from list_folders.');
+      Object.assign(log, { title: target.name, folder, text: t });
+      const { session, at } = await bridgeWrite('/api/relay/start', { project, folder, text: t }, log.from);
+      if (!session) throw refused('Missing start receipt. Check list_sessions before retrying.');
+      log.session = session;
+      return { project, session, at };
+    },
+  },
+  {
     name: 'send_project_message',
-    description: 'Post a message to a Claude Project\'s coordinator chat (a project from list_projects). It arrives marked as relayed by Claude Duet or ChatGPT: the coordinator takes it as a relay\'s words, never as the user\'s own.',
+    description: 'Post a message to a Claude Project\'s coordinator chat (a project from list_projects). It arrives marked as relayed by Claude Duet: the coordinator takes it as a relay\'s words, never as the user\'s own.',
     inputSchema: { type: 'object', properties: { project: ID, text: TEXT }, required: ['project', 'text'], additionalProperties: false },
     async run({ project, text }, log) {
       const t = relayText(text);
@@ -621,12 +639,18 @@ async function rpc(msg, who = { client: '', write: false }) {
         capabilities: { tools: { listChanged: false } },
         serverInfo: { name: 'cuff-code', title: 'Cuff Code', version: VERSION },
         instructions: 'The Claude Code or Codex sessions and Claude Projects on the computer running the Cuff Code bridge, across signed-in Claude and Codex accounts. Start with list_accounts, list_sessions or recent_updates; get_session and get_project read one chat.'
-          + (who.write && writesOn() ? ' send_project_message, send_session_message, answer_card and stop_session act on them; what they send arrives marked as relayed by ' + relayName(who.from) + ', not as the user\'s words. At most ' + WRITES_PER_HOUR + ' an hour, all logged and shown on the user\'s watch.' : ' Read-only.'),
+          + (who.write && writesOn() ? (startsOn() ? ' Use list_folders and start_session for new conversations through the bridge. Prefer reusing a session. Do not launch another agent directly.' : '') + ' send_project_message, send_session_message, answer_card and stop_session act on them; what they send arrives marked as relayed by ' + relayName(who.from) + ', not as the user\'s words. At most ' + WRITES_PER_HOUR + ' an hour, all logged and shown on the user\'s watch.' : ' Read-only.'),
       });
     case 'ping': return rpcResult(msg.id, {});
     case 'tools/list': {
       const list = tools.map(({ name, description, inputSchema }) => ({ name, description, inputSchema, annotations: { title: name.replace(/_/g, ' '), ...ro } }));
-      if (who.write && writesOn()) for (const { name, description, inputSchema } of writeTools) list.push({ name, description: description.replace('Claude Duet', relayName(who.from)), inputSchema, annotations: { title: name.replace(/_/g, ' '), ...rw } });
+      if (who.write && writesOn()) {
+        for (const { name, description, inputSchema } of writeTools) {
+          if (name === 'start_session' && !startsOn()) continue;
+          list.push({ name, description: description.replace('Claude Duet', relayName(who.from)), inputSchema,
+            annotations: { title: name.replace(/_/g, ' '), ...rw } });
+        }
+      }
       return rpcResult(msg.id, { tools: list });
     }
     case 'tools/call': {
@@ -1148,7 +1172,7 @@ if (require.main === module) {
   const arg = process.argv[2];
   if (arg === '--approve') {
     const rest = process.argv.slice(3);
-    const r = approveCommand(rest.find((x) => !x.startsWith('--')), rest.includes('--write'), rest.includes('--chatgpt'));
+    const r = approveCommand(rest.find((x) => !x.startsWith('--')), rest.includes('--write'), rest.includes('--chatgpt'), rest.includes('--codex'));
     (r.ok ? console.log : console.error)(r.text);
     if (!r.ok) process.exitCode = 1;
   } else if (arg === '--revoke' && process.argv[3]) {
@@ -1178,7 +1202,7 @@ if (require.main === module) {
     }
     console.log(`Writes are ${writesOn() ? 'on' : 'off'} (CUFF_MCP_WRITES in config.json); the log of them: ${WRITE_LOG}`);
   } else if (arg) {
-    console.error('Usage: node bridge/mcp-server.js [--approve [<reference>] [--write] [--chatgpt] | --revoke [<client>] | --status]');
+    console.error('Usage: node bridge/mcp-server.js [--approve [<reference>] [--write] [--chatgpt | --codex] | --revoke [<client>] | --status]');
     process.exit(1);
   } else serve();
 }

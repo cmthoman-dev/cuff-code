@@ -71,6 +71,7 @@ function fake() {
         threads.find(t => t.id === threadId).name = p.name;
         return send({});
       case 'thread/start':
+        if (process.env.TEST_START_DIR && p.cwd !== process.env.TEST_START_DIR) throw Error('Wrong start folder');
         threads.unshift({ id: next, source: 'appServer', cwd: '/repo/.claude/worktrees/job', preview: 'New', updatedAt: Date.now() / 1000 });
         return send({ thread: threads[0] });
       case 'thread/queue/list':
@@ -105,6 +106,7 @@ function fake() {
       case 'thread/backgroundTerminals/list': return send({ data: history.get(threadId)?.[0]?.status !== 'inProgress' ? [] : [{ itemId: 'term', command: 'npm test', processId: '12' }] });
       case 'thread/read': return send({ thread: { parentThreadId: session, model: 'gpt-b' } });
       case 'thread/turns/list':
+        if (process.env.TEST_INBOX_TURN) return send({ data: [{ id: process.env.TEST_INBOX_TURN, items: [], status: 'interrupted' }] });
         if (transient && p.limit === 1) {
           transient = false;
           return write({ id, error: { message: 'Temporary read failure' } });

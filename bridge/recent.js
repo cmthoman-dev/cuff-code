@@ -40,9 +40,9 @@ function permissionRows(waiting, listed, cut = (s) => s) {
 // rows: the chat it wrote to, newest first, saying what it did. Only what went through; [titleOf] names a chat the
 // lists have. A row of one counts like any other: the newer of it and the chat's own row is listed.
 function duetRows(entries, now = Date.now(), titleOf = () => '') {
-  const said = (e) => e.tool === 'answer_card' ? `answered "${e.option}"` : e.tool === 'stop_session' ? 'stopped its turn' : `sent: ${e.text || ''}`;
+  const said = (e) => e.tool === 'start_session' ? `started: ${e.text || ''}` : e.tool === 'answer_card' ? `answered "${e.option}"` : e.tool === 'stop_session' ? 'stopped its turn' : `sent: ${e.text || ''}`;
   return entries.filter((e) => e && e.ok && e.time >= now - WINDOW_MS && (e.session || e.project)).map((e) => {
-    const sender = e.from === 'chatgpt' ? 'ChatGPT' : 'Claude Duet';
+    const sender = e.from === 'codex' ? 'Codex' : e.from === 'chatgpt' ? 'ChatGPT' : 'Claude Duet';
     const coordinator = e.tool === 'send_project_message' || e.tool === 'answer_card';
     const id = coordinator ? e.project : e.session;
     return {

@@ -36,7 +36,7 @@ else if (args[0] === 'attach') {
 } else {
   note({});
   if (args[0] === '--bg') {
-    const id = args[args.indexOf('--resume') + 1];
+    const id = args.includes('--resume') ? args[args.indexOf('--resume') + 1] : crypto.randomUUID();
     fs.writeFileSync(list, JSON.stringify([...agents(), { pid: 4000, id: id.slice(0, 8), kind: 'background', sessionId: id, status: 'idle', startedAt: Date.now() }]));
     console.log('backgrounded ' + id.slice(0, 8));
   } else if (args[0] === 'stop') fs.writeFileSync(list, JSON.stringify(agents().filter((a) => a.id !== args[1])));

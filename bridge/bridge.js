@@ -25,7 +25,7 @@ const net = require('net');
 const { qrSvg } = require('./qr.js');
 const { tasksOf } = require('./tasks.js');
 const { staleBusy, turnMarks, noTurn } = require('./background.js');
-const { WATCH_MARK, WATCH_ACK, CHATGPT_MARK, DUET_MARK, relayRefusal, CARD_NOTE, unmark, chatLine, directLines } = require('./chat-lines.js');
+const { WATCH_MARK, WATCH_ACK, CODEX_MARK, CHATGPT_MARK, DUET_MARK, relayRefusal, CARD_NOTE, unmark, chatLine, directLines } = require('./chat-lines.js');
 const { DecisionBook, answerText } = require('./decisions.js');
 const { pickRecent, needsOf, permissionRows, duetRows, WINDOW_MS } = require('./recent.js');
 const { askNote, coordinatorNote, foundAt } = require('./questions.js');
@@ -91,6 +91,7 @@ const claudeHome = claudeEnabled ? process.env.CLAUDE_CONFIG_DIR || path.join(os
 const { profiles, isCodex } = require('./codex-profiles.js');
 const codex = process.env.CUFF_CODEX === '1' ? profiles(STATE_DIR, {
   notify: codexNotify,
+  watchInbox: process.env.CUFF_CODEX_INBOX === '1',
   autoSteer: process.env.CUFF_CODEX_AUTO_STEER === '1',
   desktopQueue: process.env.CUFF_CODEX_DESKTOP_QUEUE === '1',
   approval: process.env.CUFF_CODEX_APPROVALS === '1' ? codexApproval : null,
@@ -2469,7 +2470,7 @@ async function listHome(includeClaudeRuns = false) {
     sameLogins: [...accountDupes].filter(([, v]) => !v.standby).map(([d, v]) => ({ name: path.basename(d), of: v.of })),
     // The relays this bridge marks as such (`"from"` on a send, relayFrom): the MCP server writes only to a bridge
     // that says so, as an older one would send a relay under the watch's "typed by the user" header.
-    ...(codex && { codex: true }), relays: ['duet', 'chatgpt'] };
+    ...(codex && { codex: true }), relays: ['duet', 'chatgpt', 'codex'] };
 }
 
 // What lately replied, finished a turn or needs you: the watch's Updates page (a swipe from any
@@ -4291,10 +4292,39 @@ function runExit(run, code, spawnErr) {
 // Stops the turn a chat of the bridge's own is in: asks the CLI to interrupt it (the process and
 // the conversation stay), and ends the process if it hasn't within a few seconds.
 // Only watch and phone requests omit the relay sender.
-function relayMark(from) { return from === 'chatgpt' ? CHATGPT_MARK : DUET_MARK; }
+function relayMark(from) { return from === 'codex' ? CODEX_MARK : from === 'chatgpt' ? CHATGPT_MARK : DUET_MARK; }
+// This limit is shared across senders. Reserve synchronously before a provider can start.
+const relayStarts = [];
+async function startRelay(body) {
+  if (!body || typeof body !== 'object') throw httpError(400, 'Bad start request');
+  const { project, folder, text } = body;
+  if (typeof project !== 'string' || typeof text !== 'string' || !text.trim() || text.length > 8000 ||
+      Object.keys(body).some(k => !['project', 'folder', 'text', 'from'].includes(k)))
+    throw httpError(400, 'Bad start request');
+  checkIds(project);
+  const from = relayFrom(body, text);
+  if (!from) throw httpError(400, 'Missing relay');
+  if (String(configRead().CUFF_MCP_WRITES) !== '1' || (process.env.CUFF_MCP_STARTS || '1') !== '1')
+    throw httpError(403, 'Relay starts disabled');
+  const profile = isCodex(project) ? openCodex(project) : null;
+  if (!profile && folder !== undefined) throw httpError(400, 'Use project for the Claude folder');
+  const dir = profile ? folder : project;
+  if (dir !== undefined && (typeof dir !== 'string' || !listProjects().some(p => p.id === dir)))
+    throw httpError(404, 'Unknown folder');
+  const at = Date.now();
+  while (relayStarts.length && at - relayStarts[0].at >= 3600000) relayStarts.shift();
+  if (relayStarts.length >= 6 || relayStarts.some(s => s.project === project && at - s.at < 60000))
+    throw httpError(429, 'Start limit reached. Reuse an existing session.');
+  relayStarts.push({ project, at });
+  const session = profile
+    ? await profile.startRelay(text.trim(), relayMark(from), dir === undefined ? undefined : projectCwd(dir))
+    : await sendChat(project, '', text.trim(), '', from);
+  return { session, at };
+}
+
 function relayFrom(body, text = '') {
   if (body.from === undefined || body.from === '') return '';
-  if (body.from !== 'duet' && body.from !== 'chatgpt') throw httpError(400, 'Bad from');
+  if (body.from !== 'codex' && body.from !== 'duet' && body.from !== 'chatgpt') throw httpError(400, 'Bad from');
   const why = relayRefusal(text);
   if (why) throw httpError(400, why);
   return body.from;
@@ -5357,6 +5387,7 @@ async function route(req) {
     await sendRc(project, session, '/compact', '', true);
     return { ok: true, how: 'bridge' };
   }
+  if (key === 'POST /api/relay/start') return startRelay(await readBody(req));
   if (key === 'POST /api/send' || key === 'POST /api/steer') {
     const body = await readBody(req);
     checkIds(body.project, body.session);
@@ -5374,7 +5405,7 @@ async function route(req) {
       snippets.delete(body.session);
       return { session: body.session, at };
     }
-    // A relay goes only to a chat that is there: it never starts one.
+    // Only the dedicated start route can create a relay chat.
     if (from && !body.session) throw httpError(400, 'Bad session');
     // A session the desktop app holds takes the message there: a second copy started here would
     // answer on its own, without the app's tools or anyone to approve its commands.
@@ -6120,6 +6151,18 @@ const requestHandler = async (req, res) => {
       payload = { proof: crypto.createHmac('sha256', TOKEN).update('cuff-code-bridge:' + challenge).digest('hex') };
     } else {
     if (!authorized(req)) throw httpError(401, 'Bad token');
+    if (at === '/api/codex/inbox' && req.method === 'POST') {
+      const inbox = codex?.get('openai.codex').inbox;
+      if (!inbox || !setupLocal(req)) throw httpError(404, 'Inbox unavailable');
+      const body = await readBody(req, 2048);
+      if (body.op === 'notice') payload = inbox.notice(body.thread, body.turn);
+      else if (body.op === 'take') payload = await inbox.take(body.offer);
+      else if (body.op === 'ack') payload = inbox.acknowledge(body.receipt);
+      else throw httpError(400, 'Unknown inbox operation');
+      res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
+      res.end(JSON.stringify(payload));
+      return;
+    }
     noteApps(req.headers);
     // CUFF_LOG=1 prints each request, to see what the watch asks for and how often.
     if (process.env.CUFF_LOG === '1') console.log(`[${new Date().toISOString()}] ${req.method} ${String(req.url).slice(0, 90)}`);
