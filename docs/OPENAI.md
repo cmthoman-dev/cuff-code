@@ -30,7 +30,16 @@ For access before you open a chat, choose **Start the bridge when you sign in to
 
 To start the bridge with a local Codex chat, choose the Codex plugin during setup or pass `-CodexPlugin` on Windows or `--codex-plugin` on macOS and Linux. This requires a CLI with `codex plugin add`. Open `/hooks` in Codex, review the Cuff Code **SessionStart** command, and trust it if you want it to run. Start or resume a chat to try it.
 
-The plugin runs your installed launcher and leaves an existing bridge running. It doesn't grant command approvals or forward prompts from unrelated desktop sessions. Watch notifications and approval requests for bridge-started turns use the bridge's existing Codex connection. You can use both startup options together.
+When you start or resume a local chat, the plugin starts the bridge if needed and
+asks it to check your default Codex profile. If Codex has disconnected, the bridge
+tries again after about ten seconds. On Windows, it can find the new executable after
+a Microsoft Store update. A custom CLI path still takes precedence. The bridge leaves
+Claude sessions running and never resends a message during recovery.
+
+If you installed the plugin before this check was added, rerun the installer with
+the Codex plugin selected to refresh the launcher.
+
+The plugin leaves an existing bridge running. It doesn't grant command approvals or forward prompts from unrelated desktop sessions. Watch notifications and approval requests for bridge-started turns use the bridge's existing Codex connection. You can use both startup options together.
 
 To remove the plugin, run these commands before deleting the bridge folder.
 
@@ -90,13 +99,33 @@ Swipe left from a Codex conversation to **Tasks**. Swipe once more for **Updates
 
 <img src="guide/screens/codex-tasks.png" width="240" alt="Codex plan steps followed by background jobs">
 
-The jobs list combines commands and helper activity from the last eight turns with live events and available background terminals. Tap a linked helper to read its chat. The bridge verifies that the helper belongs to the parent chat. Live plan steps and queued messages are held in memory. Restarting the bridge clears them. Terminals from other app-server processes may be invisible. Claude worker limits do not control Codex.
+The jobs list combines commands and helper activity from the last eight turns with live events and available background terminals. Tap a linked helper to read its chat. The bridge verifies that the helper belongs to the parent chat. The bridge keeps live plan steps and its own local queue in memory. Restarting the bridge clears them. Terminals from other app-server processes may be invisible. Claude worker limits do not control Codex.
+
+Home, Updates and the watch tile hide `codex exec` runs inside `.claude/worktrees/`, including past reviews. You can still find them in the Codex folder and through MCP. The rule uses the working directory, so it also hides runs you launch manually there. Chats you start on the watch and `codex exec` runs elsewhere stay visible.
 
 ### Messages and notifications
 
-If desktop Codex is busy or holds the chat open, the bridge queues watch messages for up to 30 minutes. Delivery starts when the desktop releases the chat. If you see **Waiting for desktop** after the turn finishes, close the chat there. **Clear queue** cancels the waiting messages and leaves the desktop turn running.
+**Send to open Codex chats.** In bridge setup, set **Send to open Codex chats**
+(`CUFF_CODEX_DESKTOP_QUEUE`) to `1`, save and restart the bridge. This is off by default.
+**The desktop chat’s permissions and approval settings apply**, including any permission to
+edit files. The watch’s read-only setting applies only to turns the bridge starts itself.
 
-While a watch-started turn runs, **Queue** saves up to ten follow-ups for that conversation. Each starts after the previous turn completes. Stop clears waiting messages. Interrupting a turn, a failed turn or disconnecting also cancels pending sends. Answer any outstanding question or permission prompt before queuing more. Relay clients cannot add to this queue.
+With a compatible Codex CLI, you can leave the chat open on your computer or phone.
+Send a message as usual. If Codex is idle, it should pick up the message within a few seconds.
+If the desktop app is working, tap **Reply** to send a follow-up that starts after the current turn.
+
+**Waiting for desktop** means your message hasn’t started yet. **Clear queue** removes
+pending watch messages tracked by this bridge without stopping the current turn or deleting
+messages queued from your computer. Codex keeps its own queue across bridge restarts.
+After a restart, manage those messages in Codex. If delivery is uncertain, check the chat
+and queue before sending again.
+
+If the setting is off or Codex lacks native queue support, the bridge waits up to 30 minutes
+for the desktop to release the chat. Close the chat there if it’s still waiting after the turn ends.
+
+Tap **Reply** and speak or type as usual. With **Steer with watch replies** enabled (`CUFF_CODEX_AUTO_STEER=1`), Codex can use your message during the current watch turn. The bridge also asks Codex to keep replies short in new watch chats and run independent commands in the background when practical. Chats running in another app still use its queue.
+
+To save a message for the next turn, type `/queue` before it. With automatic steering off, **Reply** saves up to ten follow-ups for that conversation. Each starts after the previous turn completes. Stop clears waiting messages. Interrupting a turn, a failed turn or disconnecting also cancels pending sends. Answer any outstanding question or permission prompt before queuing more. Relay clients cannot add to this queue.
 
 Replies, pending questions and background completions can appear in **Updates** and through the phone's **Push new replies** link. Enable **Reply notifications** on the watch and allow notifications. The phone's backup check can pick up missed replies. A chat already open on the watch suppresses duplicate reply alerts.
 

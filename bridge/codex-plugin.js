@@ -38,6 +38,7 @@ function build(state, start, node = process.execPath) {
     "const start = " + JSON.stringify(path.resolve(start)) + ";",
     "const env = { ...process.env, CUFF_STATE_DIR: state };",
     "require('node:child_process').execFileSync(process.execPath, [start], { cwd: state, env, stdio: ['ignore', 'ignore', 'inherit'], windowsHide: true, timeout: 18000 });",
+    "require('node:fs').writeFileSync(require('node:path').join(state, 'codex-check'), '', { mode: 0o600 });",
     ''
   ].join('\n'), { mode: 0o600 });
   return root;

@@ -3331,7 +3331,7 @@ fun ChatScreen(api: Api, chat: Screen.Chat, go: (Screen) -> Unit) {
                 SideEffect { ringRef.badge.value = if (readOnly) (if (model.isNotEmpty()) model to null else null) else if (open != null) model to open else null }
                 if (!readOnly) {
                     val wait = busy && !cloud && (ask.isNotEmpty() || (codex && permission != null))
-                    val label = if (sending) "Sending…" else if (wait) "Needs you" else if (session == null) "Message" else if (busy && codex && canQueue) "Queue" else "Reply"
+                    val label = if (sending) "Sending…" else if (wait) "Needs you" else if (session == null) "Message" else "Reply"
                     val can = !sending && !wait && (!codex || !busy || canQueue) && (cloud || !loading)
                     SideEffect {
                         ringRef.reply.value = EdgeAction(

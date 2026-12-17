@@ -333,6 +333,7 @@ const WRITES = new Set(['/api/send', '/api/cloud/send', '/api/project/answer', '
 async function bridge(route, params = {}) {
   if (!READS.has(route)) throw new Error('not a read');
   const q = new URLSearchParams();
+  if (route === '/api/home') q.set('includeClaudeRuns', '1');
   for (const [k, v] of Object.entries(params)) if (v !== undefined && v !== '') q.set(k, String(v));
   return bridgeAsk('GET', route + (q.toString() ? '?' + q : ''), bridgeToken());
 }

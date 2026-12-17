@@ -2,8 +2,9 @@
 
 // One local Codex app-server per profile. Only public chat items cross the device boundary.
 // No shell, no HTTP listener, and only explicit watch decisions for opt-in commands.
-const { spawn } = require('node:child_process');
-const { createHash } = require('node:crypto');
+const fs = require('node:fs');
+const { spawn, execFile } = require('node:child_process');
+const { createHash, randomUUID } = require('node:crypto');
 const readline = require('node:readline');
 const os = require('node:os');
 const path = require('node:path');
@@ -15,6 +16,21 @@ const fail = (status, message) => Object.assign(new Error(message), { status });
 const unavailable = () => fail(503, 'Codex unavailable. Check CUFF_CODEX_BIN and your Codex sign-in.');
 const title = (t, prefix = 'Codex') => prefix + ' - ' + (t.name || unmark(t.preview || '') || 'New chat').replace(/\s+/g, ' ').slice(0, 100);
 const millis = seconds => (seconds || 0) * 1000;
+
+// Store updates can leave a long-running bridge with an obsolete WindowsApps PATH.
+// Never replace a custom CLI or run a shell in the chat's working folder.
+function discoverCodex(bin) {
+  if (process.platform !== 'win32' || !/^(?:codex(?:\.exe)?|[a-z]:\\Program Files\\WindowsApps\\OpenAI\.Codex_[^\\]+__2p2nqsd0c76g0\\app\\resources\\codex\.exe)$/i.test(bin)) return Promise.resolve(bin);
+  const ps = path.join(process.env.SystemRoot, 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe');
+  const command = "(Get-AppxPackage -Name OpenAI.Codex | Where-Object PackageFamilyName -eq 'OpenAI.Codex_2p2nqsd0c76g0').InstallLocation";
+  return new Promise(resolve => {
+    execFile(ps, ['-NoProfile', '-NonInteractive', '-Command', command], { windowsHide: true, timeout: 5000 }, (err, out) => {
+      const root = out.trim();
+      const exe = path.join(root, 'app', 'resources', 'codex.exe');
+      resolve(!err && path.isAbsolute(root) && fs.existsSync(exe) ? exe : bin);
+    });
+  });
+}
 
 function connect(bin, home, event, closed, incoming) {
   const env = { ...process.env };
@@ -69,7 +85,7 @@ function connect(bin, home, event, closed, incoming) {
     return new Promise((resolve, reject) => {
       timer = setTimeout(() => {
         pending.delete(id);
-        reject(unavailable());
+        reject(Object.assign(unavailable(), { timedOut: true }));
       }, 15000);
       pending.set(id, { resolve, reject });
       write({ id, method, params });
@@ -115,7 +131,7 @@ function messagePage(turns, n) {
   return { messages, clippedPrompt: { hash, time: clipped.time } };
 }
 
-function create({ notify = () => {}, approval, permission = () => null, project = PROJECT, name = 'ChatGPT', state, home = process.env.CODEX_HOME || path.join(os.homedir(), '.codex'),
+function create({ autoSteer = false, desktopQueue = false, notify = () => {}, approval, permission = () => null, project = PROJECT, name = 'ChatGPT', state, home = process.env.CODEX_HOME || path.join(os.homedir(), '.codex'),
   bin = process.env.CUFF_CODEX_BIN || 'codex', cwd = process.env.CUFF_CODEX_CWD || os.homedir() } = {}) {
   const releasing = new Map(), turns = new Map(), sending = new Set(), loaded = new Set(), finished = new Map();
   const activity = require('./codex-activity.js').activity(project, notify, approval);
@@ -125,6 +141,44 @@ function create({ notify = () => {}, approval, permission = () => null, project 
     return watch && edits.has(id)
       ? { type: 'workspaceWrite', writableRoots: [], networkAccess: false, excludeTmpdirEnvVar: true, excludeSlashTmp: true }
       : { type: 'readOnly', networkAccess: false };
+  }
+  // Only IDs acknowledged for this watch. Desktop and other clients' queued
+  // messages must never be displayed or cancelled by Clear queue.
+  const handedOff = new Map();
+  async function refreshQueue(threadId) {
+    const ids = handedOff.get(threadId);
+    if (!ids) return;
+    const snapshot = [...ids];
+    const { data, nextCursor } = await call('thread/queue/list', { threadId, limit: 100 });
+    if (nextCursor) return;
+    const present = new Set(data.map(item => item.id));
+    for (const id of snapshot) if (!present.has(id)) ids.delete(id);
+    if (!ids.size && handedOff.get(threadId) === ids) handedOff.delete(threadId);
+  }
+  async function handoff(threadId, input, pending) {
+    if (!desktopQueue || pending) return defer(threadId, input, pending);
+    if (activity.question(threadId).ask || permission(threadId)) throw fail(409, 'Answer the pending request first');
+    // A read is safe to fall back from. Never retry a write whose outcome is unknown.
+    let page;
+    try { page = await call('thread/queue/list', { threadId, limit: 10 }); }
+    catch (e) {
+      if (!handedOff.has(threadId)) return defer(threadId, input);
+      throw e;
+    }
+    if (!Array.isArray(page?.data)) throw unavailable();
+    if (page.nextCursor || page.data.length >= 10) throw fail(409, 'Codex queue is full');
+    const clientUserMessageId = randomUUID();
+    const result = await call('thread/queue/add', { threadId, input, clientUserMessageId })
+      .catch(() => { throw fail(502, 'Check the Codex queue before sending again. Delivery is unconfirmed.'); });
+    const entry = result?.queuedSubmission;
+    if (!entry?.id || entry.clientUserMessageId !== clientUserMessageId) {
+      throw fail(502, 'Check the Codex queue before sending again. Delivery is unconfirmed.');
+    }
+    const ids = handedOff.get(threadId) || new Set();
+    ids.add(entry.id);
+    handedOff.set(threadId, ids);
+    listings.clear();
+    return threadId;
   }
   const queueErrors = new Map();
   function queueFailed(session, text) {
@@ -136,7 +190,8 @@ function create({ notify = () => {}, approval, permission = () => null, project 
   const queued = new Map(), interactive = new Set(), draining = new Set();
   const stats = metrics({ call, home, name, state, project });
   let signingIn = false, disconnected = false;
-  let rpc, listing, expires = 0, retry = 0, idleTimer;
+  const listings = new Map();
+  let rpc, retry = 0, idleTimer;
   // Unsubscribing alone can leave a writer lock in the app-server. Retire our
   // process after the last turn, once all concurrent reads and sends have drained.
   function retire() {
@@ -152,14 +207,14 @@ function create({ notify = () => {}, approval, permission = () => null, project 
     stats.event(method, p);
     activity.event(method, p);
     if (method === 'account/login/completed') signingIn = false;
-    if (method === 'account/login/completed' || method === 'account/updated') expires = 0;
+    if (method === 'account/login/completed' || method === 'account/updated') listings.clear();
     if (method === 'turn/started' && loaded.has(p.threadId)) turns.set(p.threadId, p.turn.id);
     if (method === 'thread/closed') loaded.delete(p.threadId);
     if (method === 'turn/completed') {
       if (turns.get(p.threadId) === p.turn.id) turns.delete(p.threadId);
       if (finished.size >= 100) finished.delete(finished.keys().next().value);
       finished.set(p.threadId, { id: p.turn.id, time: Date.now(), error: p.turn.error?.message || '' });
-      expires = 0;
+      listings.clear();
       const id = p.threadId;
       if (p.turn.status === 'completed' && queued.get(id)?.length) {
         drain(id);
@@ -211,7 +266,7 @@ function create({ notify = () => {}, approval, permission = () => null, project 
       release(id);
     } finally {
       draining.delete(id);
-      expires = 0;
+      listings.clear();
     }
   }
   function release(threadId) {
@@ -220,13 +275,41 @@ function create({ notify = () => {}, approval, permission = () => null, project 
     const pending = call('thread/unsubscribe', { threadId }).catch(() => {}).finally(() => { releasing.delete(threadId); retire(); });
     releasing.set(threadId, pending);
   }
+  let executable = bin, rediscover = false, discovery, probing;
+  let recoveryTimer;
+  function recoverOnce() {
+    if (probing || recoveryTimer || disconnected) return;
+    recoveryTimer = setTimeout(() => {
+      recoveryTimer = null;
+      if (!rpc && !disconnected) probe().catch(() => {});
+    }, 10500);
+    recoveryTimer.unref();
+  }
+  function probe() {
+    if (!probing) probing = (async () => {
+      if (state && !(await stats.identity(true))) throw fail(409, 'Codex signed out');
+      listings.clear();
+      await list();
+    })().finally(() => { probing = null; });
+    return probing;
+  }
   async function call(method, params) {
     if (disconnected || Date.now() < retry) throw unavailable();
-    if (!rpc) rpc = connect(bin, home, event, idle => {
+    if (!rpc && rediscover) {
+      discovery ||= discoverCodex(bin).finally(() => { discovery = null; });
+      executable = await discovery;
+      rediscover = false;
+      if (disconnected || Date.now() < retry) throw unavailable();
+    }
+    if (!rpc) rpc = connect(executable, home, event, idle => {
       clearTimeout(idleTimer);
       rpc = null;
       signingIn = false;
-      expires = 0;
+      listings.clear();
+      if (!idle) {
+        rediscover = true;
+        recoverOnce();
+      }
       retry = idle ? 0 : Date.now() + 10000;
       loaded.clear();
       turns.clear();
@@ -239,34 +322,61 @@ function create({ notify = () => {}, approval, permission = () => null, project 
       queued.clear();
       interactive.clear();
     }, (msg, reply) => activity.request(msg, reply, interactive.has(msg.params?.threadId)));
-    return rpc(method, params);
+    const client = rpc;
+    try { return await client(method, params); }
+    catch (e) {
+      // A wedged read must not strand the profile. Never replay a write or
+      // disconnect a server that owns a turn, approval, terminal or pending send.
+      if (e.timedOut && client === rpc && !loaded.size && !turns.size && !sending.size &&
+          !waiting.size && !signingIn && client.closeIfIdle()) {
+        rediscover = true;
+        recoverOnce();
+      }
+      throw e;
+    }
   }
   async function requireAccount() {
     if (state && !(await stats.identity())) throw fail(409, 'Sign in to this Codex profile in bridge setup.');
   }
-  async function list() {
+  async function list(includeClaudeRuns = true) {
     await requireAccount();
-    if (Date.now() >= expires) {
-      expires = Date.now() + 2500;
-      listing = call('thread/list', { currentAccountOnly: true, archived: false, sortKey: 'updated_at', limit: 40,
-        sourceKinds: ['cli', 'vscode', 'appServer', 'exec'], modelProviders: ['openai'] })
-        .then(r => {
-          const threads = r.data.filter(t => !t.ephemeral && !t.parentThreadId);
-          for (const t of threads) stats.observe(t);
-          return threads;
-        });
-    }
+    const cached = listings.get(includeClaudeRuns);
+    if (cached && Date.now() < cached.expires) return cached.listing;
+    const listing = (async () => {
+      const threads = [];
+      let cursor;
+      // Look past batches of Claude jobs without scanning the entire account.
+      for (let page = 0; page < 5; page++) {
+        const r = await call('thread/list', { currentAccountOnly: true, archived: false, sortKey: 'updated_at', limit: 40,
+          cursor, sourceKinds: ['cli', 'vscode', 'appServer', 'exec'], modelProviders: ['openai'] });
+        for (const t of r.data) {
+          if (t.ephemeral || t.parentThreadId) continue;
+          if (!includeClaudeRuns && t.source === 'exec' && /(?:^|[\\/])\.claude[\\/]worktrees[\\/][^\\/]+/i.test(t.cwd)) continue;
+          stats.observe(t);
+          threads.push(t);
+          if (threads.length === 40) return threads;
+        }
+        if (includeClaudeRuns || !r.nextCursor || r.nextCursor === cursor) break;
+        cursor = r.nextCursor;
+      }
+      return threads;
+    })();
+    listings.set(includeClaudeRuns, { expires: Date.now() + 2500, listing });
     return listing;
   }
   async function info(id) {
-    const t = (await list()).find(t => t.id === id);
+    let t = (await list()).find(t => t.id === id);
+    if (!t && !loaded.has(id)) t = (await list(false)).find(t => t.id === id);
     if (!t && !loaded.has(id)) throw fail(404, 'Unknown Codex chat');
     return t || (await call('thread/read', { threadId: id })).thread;
   }
-  const busy = t => waiting.has(t.id) || draining.has(t.id) || turns.has(t.id) || sending.has(t.id) || t.status?.type === 'active';
+  const busy = t => handedOff.has(t.id) || waiting.has(t.id) || draining.has(t.id) || turns.has(t.id) || sending.has(t.id) || t.status?.type === 'active';
   const chatTitle = t => title(t, project === PROJECT ? 'Codex' : name);
-  async function sessions() {
-    return (await list()).map(t => ({ project, accountId: project, id: t.id, title: chatTitle(t),
+  async function sessions(includeClaudeRuns = true) {
+    const threads = await list(includeClaudeRuns);
+    // Phone news skips busy sessions, so retire consumed IDs even with the watch closed.
+    await Promise.all(threads.filter(t => handedOff.has(t.id)).map(t => refreshQueue(t.id).catch(() => {})));
+    return threads.map(t => ({ project, accountId: project, id: t.id, title: chatTitle(t),
       updated: Math.max(millis(t.updatedAt), finished.get(t.id)?.time || 0, activity.update(t.id)?.time || 0, activity.question(t.id).askedAt || 0, permission(t.id)?.time || 0),
       busy: busy(t), asking: !!activity.question(t.id).ask, permission: !!permission(t.id) }));
   }
@@ -296,9 +406,43 @@ function create({ notify = () => {}, approval, permission = () => null, project 
     return { messages: messagePage(data.reverse(), n).messages, busy: working, context: -1,
       model: [thread.model || job.model, thread.reasoningEffort || job.effort].filter(Boolean).join(' / ') };
   }
+  // Summary history omits mid-turn inputs. Keep only public messages from
+  // recent steered turns so subsequent polls need no extra reads after completion.
+  const steered = new Map();
+  function steerable(id) {
+    return loaded.has(id) && interactive.has(id) && !sending.has(id) && !draining.has(id) &&
+      !permission(id) && !activity.question(id).ask ? turns.get(id) : undefined;
+  }
+  async function steer(threadId, expectedTurnId, text) {
+    // Older watches send /steer as text and have no turn ID. Bind it at receipt.
+    if (expectedTurnId === null) expectedTurnId = steerable(threadId);
+    if (!expectedTurnId || steerable(threadId) !== expectedTurnId) throw fail(409, 'That turn is no longer available. Refresh the chat.');
+    sending.add(threadId);
+    try {
+      const input = [{ type: 'text', text: WATCH_MARK + '\n' + text }];
+      const result = await call('turn/steer', { threadId, expectedTurnId, input });
+      if (result?.turnId !== expectedTurnId) throw fail(502, 'Check the chat before sending again.');
+      if (steered.size >= 32) steered.delete(steered.keys().next().value);
+      steered.set(threadId + ':' + expectedTurnId, {});
+    } finally { sending.delete(threadId); }
+  }
   async function history(threadId, n, includeQueueError = true) {
     const t = await info(threadId);
+    if (handedOff.has(threadId)) await refreshQueue(threadId);
     const { data } = await call('thread/turns/list', { threadId, limit: n, sortDirection: 'desc', itemsView: 'summary' });
+    for (const [i, turn] of data.entries()) {
+      const entry = steered.get(threadId + ':' + turn.id);
+      if (!entry) continue;
+      if (!entry.complete && i === 0) {
+        const full = await call('thread/turns/list', { threadId, limit: 1, sortDirection: 'desc', itemsView: 'full' });
+        const latest = full.data[0];
+        if (latest?.id === turn.id) {
+          entry.items = latest.items.filter(x => x.type === 'userMessage' || x.type === 'agentMessage');
+          entry.complete = latest.status !== 'inProgress';
+        }
+      }
+      if (entry.items && (entry.complete || turn.status === 'inProgress')) turn.items = entry.items;
+    }
     const last = data[0], done = finished.get(threadId);
     const page = messagePage(data.reverse(), n);
     // Codex turn timestamps have second precision. Use the local completion time for a fast reply to a watch send.
@@ -309,9 +453,9 @@ function create({ notify = () => {}, approval, permission = () => null, project 
     const [m, usage] = await Promise.all([stats.info(t), stats.figures()]);
     const turnError = last?.error?.message || (done && done.id === last?.id ? done.error : '');
     const queueError = includeQueueError && queueErrors.get(threadId);
-    const desktop = !loaded.has(threadId) && (waiting.has(threadId) || t.status?.type === 'active' || last?.status === 'inProgress');
-    return { ...page, ...activity.question(threadId), permission: permission(threadId), queued: queued.get(threadId)?.length || 0,
-      desktop, canQueue: (desktop || (turns.has(threadId) && interactive.has(threadId))) && !permission(threadId) && !activity.question(threadId).ask, busy: busy(t) || last?.status === 'inProgress', context: m.context, model: m.line, effort: m.effort, usage,
+    const desktop = !loaded.has(threadId) && (handedOff.has(threadId) || waiting.has(threadId) || t.status?.type === 'active' || last?.status === 'inProgress');
+    return { ...page, ...activity.question(threadId), permission: permission(threadId), queued: handedOff.get(threadId)?.size || queued.get(threadId)?.length || 0,
+      desktop, steerTurn: steerable(threadId), autoSteer, canQueue: (desktop || (turns.has(threadId) && interactive.has(threadId))) && !permission(threadId) && !activity.question(threadId).ask, busy: busy(t) || last?.status === 'inProgress', context: m.context, model: m.line, effort: m.effort, usage,
       queueFailed: !!queueError, queueFailedAt: queueError?.time || 0, error: [turnError, queueError?.text].filter(Boolean).join(' ') };
   }
   // A desktop writer owns its turn. Retry only before turn/start, never after an
@@ -328,7 +472,7 @@ function create({ notify = () => {}, approval, permission = () => null, project 
       if (waiting.get(id) !== pending) return;
       try {
         if (Date.now() >= pending.deadline) throw Error('Desktop chat still in use after 30 minutes');
-        expires = 0;
+        listings.clear();
         await send(id, '', WATCH_MARK, false, true, pending);
       } catch (e) {
         if (waiting.get(id) !== pending && !pending.started) return;
@@ -344,6 +488,19 @@ function create({ notify = () => {}, approval, permission = () => null, project 
     return id;
   }
   async function send(id, text, mark = WATCH_MARK, compact = false, queue = false, pending) {
+    // RC3 uses the same send for dictation, dimmed Reply and typed follow-ups.
+    // Only steer the turn we own. A desktop writer still needs native handoff.
+    if (autoSteer && id && !pending && mark === WATCH_MARK && !compact) {
+      if (/^\/queue(?:\s|$)/i.test(text)) {
+        text = text.slice(6).trim();
+        if (!text) throw fail(400, 'Add a message after /queue.');
+        queue = true;
+      } else if (turns.has(id) && interactive.has(id)) {
+        if (activity.question(id).ask || permission(id)) throw fail(409, 'Answer the pending request first');
+        await steer(id, turns.get(id), text);
+        return id;
+      }
+    }
     const input = pending ? queued.get(id)[0] : [{ type: 'text', text: mark + '\n' + text }];
     if (id && !pending && mark === WATCH_MARK && !compact && (waiting.has(id) || (queue && turns.has(id) && interactive.has(id)))) {
       if (activity.question(id).ask || permission(id)) throw fail(409, 'Answer the pending request first');
@@ -369,16 +526,23 @@ function create({ notify = () => {}, approval, permission = () => null, project 
       if (id) {
         await releasing.get(id);
         t = await info(id);
+        if (handedOff.has(id)) {
+          await refreshQueue(id);
+          if (handedOff.has(id)) {
+            if (!watch) throw fail(409, 'Codex is working');
+            return await handoff(id, input, pending);
+          }
+        }
         const { data } = await call('thread/turns/list', { threadId, limit: 1 });
         if (pending && waiting.get(id) !== pending) return id;
         if (data[0]?.status === 'inProgress' || t.status?.type === 'active') {
-          if (watch && !loaded.has(id)) return defer(id, input, pending);
+          if (watch && !loaded.has(id)) return await handoff(id, input, pending);
           throw fail(409, 'Codex is working');
         }
         if (!loaded.has(id)) {
           try { await call('thread/resume', { ...options, threadId }); }
           catch (e) {
-            if (watch && e.writerBusy) return defer(id, input, pending);
+            if (watch && e.writerBusy) return await handoff(id, input, pending);
             throw e;
           }
         }
@@ -406,10 +570,14 @@ function create({ notify = () => {}, approval, permission = () => null, project 
       const choice = stats.preference(id);
       const model = choice?.model || t?.model;
       const effort = choice ? choice.effort : t?.reasoningEffort;
-      const { turn } = await call('turn/start', { threadId, model, effort: effort || undefined, input, sandboxPolicy: sandboxPolicy(id, watch), approvalPolicy: options.approvalPolicy })
+      // Set context only on a newly created watch chat. Never replace another client's context.
+      const additionalContext = autoSteer && watch && !id ? {
+        cuffConversation: { kind: 'application', value: 'The user is talking from a watch. Keep replies short. When possible, run long independent commands in the background and check for follow-ups between steps. Keep track of background work and verify results before reporting completion.' }
+      } : undefined;
+      const { turn } = await call('turn/start', { threadId, additionalContext, model, effort: effort || undefined, input, sandboxPolicy: sandboxPolicy(id, watch), approvalPolicy: options.approvalPolicy })
         .catch(e => { release(threadId); throw e; });
       if (finished.get(threadId)?.id !== turn.id && turn.status === 'inProgress') turns.set(threadId, turn.id);
-      expires = 0;
+      listings.clear();
       return threadId;
     } finally { sending.delete(key); }
   }
@@ -418,11 +586,25 @@ function create({ notify = () => {}, approval, permission = () => null, project 
     if (!name) throw fail(400, 'A name is needed');
     await info(threadId);
     await call('thread/name/set', { threadId, name });
-    expires = 0;
+    listings.clear();
     return details(threadId);
   }
   async function stop(threadId, queueOnly = false, from = '') {
     if (from && (queueOnly || waiting.has(threadId))) throw fail(409, 'Only the watch can clear queued messages');
+    if (handedOff.has(threadId)) {
+      if (from || !queueOnly) throw fail(409, 'Only the watch can clear queued messages');
+      if (sending.has(threadId)) throw fail(409, 'Still sending. Try again.');
+      const ids = handedOff.get(threadId);
+      let cleared = false;
+      for (const queuedSubmissionId of [...ids]) {
+        const result = await call('thread/queue/delete', { threadId, queuedSubmissionId });
+        if (result.deleted) cleared = true;
+        ids.delete(queuedSubmissionId);
+      }
+      if (!ids.size && handedOff.get(threadId) === ids) handedOff.delete(threadId);
+      if (!cleared) throw fail(409, 'Queue already sent or cleared');
+      return { ok: true };
+    }
     if (waiting.has(threadId)) {
       clearTimeout(waiting.get(threadId).timer);
       waiting.delete(threadId);
@@ -478,9 +660,10 @@ function create({ notify = () => {}, approval, permission = () => null, project 
     if (waiting.size || turns.size || sending.size || loaded.size) throw fail(409, 'Codex is working');
     if (await stats.identity(true)) await call('account/logout', {});
     disconnected = true;
+    clearTimeout(recoveryTimer);
     if (rpc) await rpc.shutdown();
   }
-  return { project, name, account: stats.row, login, disconnect, model, setModel,
+  return { project, name, probe, account: stats.row, login, disconnect, model, setModel,
     async watchMode(id, mode) {
       const current = await model(id);
       if (!current.watchMode || !['read-only', 'workspace-write'].includes(mode)) throw fail(400, 'Bad mode');
@@ -488,7 +671,7 @@ function create({ notify = () => {}, approval, permission = () => null, project 
       else edits.add(id);
       return { ...current, watchMode: mode };
     }, usage,
-    tasks, helper, update: activity.update, question: activity.question, answer: activity.answer, compact: id => send(id, '', '', true), sessions, details, history, send, rename, stop, reply };
+    tasks, helper, update: activity.update, question: activity.question, answer: activity.answer, compact: id => send(id, '', '', true), sessions, details, history, send, steer, rename, stop, reply };
 }
 
 module.exports = { create, PROJECT };

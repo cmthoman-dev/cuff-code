@@ -170,6 +170,12 @@ project's threads are chats like any other, with their own tasks page and update
 
 ## Chats
 
+### Reply while Codex works
+
+<img src="guide/screens/codex-reply.png" width="260" alt="Reply while Codex is working">
+
+Tap **Reply** and speak or type as usual. With **Steer with watch replies** enabled in bridge setup, Codex can use your message during the current watch turn. If another app is running the turn, your message waits until it finishes.
+
 <img src="guide/annotated/chat-top.png" width="340" alt="Top of a chat">
 
 1. **Model badge**: the provider initial, a short model name and effort bars. Tap to change them
@@ -378,7 +384,7 @@ Below that, **Background workers**:
 
 ### Tasks and background jobs
 
-[Codex conversations](OPENAI.md#tasks-and-background-work) use this page too. They show the goal, any shared plan steps, commands and helper agents. During a watch-started turn, **Queue** adds a follow-up. Stopping also clears the queue.
+[Codex conversations](OPENAI.md#tasks-and-background-work) use this page too. They show the goal, any shared plan steps, commands and helper agents. Tap **Reply** to send a follow-up. Stopping a watch turn also clears its queue.
 
 <img src="guide/annotated/chat-tasks.png" width="340" alt="A chat's tasks">
 
