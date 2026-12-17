@@ -14,7 +14,8 @@ test('Claude starts a marked Codex conversation through the dedicated route', as
   b.fake({});
   const dir = b.at('work');
   b.transcript(dir, session);
-  await b.start({ ...fixture(b), CUFF_MCP_STARTS: '1', TEST_START_DIR: dir });
+  fs.writeFileSync(b.at('state', 'config.json'), JSON.stringify({ CUFF_MCP_WRITES: '1' }));
+  await b.start({ ...fixture(b), TEST_START_DIR: dir });
   const start = body => b.ask('POST', '/api/relay/start', { project, from: 'duet', text: 'Hello Codex', ...body });
   assert.equal((await start({ folder: 'missing' })).status, 404);
   const opened = await start({ folder: b.encodeCwd(dir) });
@@ -22,6 +23,14 @@ test('Claude starts a marked Codex conversation through the dedicated route', as
   assert.equal(opened.json.session, next);
   const chat = (await b.ask('GET', '/api/messages?project=' + project + '&session=' + next)).json;
   assert.equal(chat.messages[0].text, DUET_MARK + '\nHello Codex');
+});
+
+test('explicitly disabling starts blocks a relay even with writes enabled', async t => {
+  const b = make();
+  t.after(() => b.stop());
+  fs.writeFileSync(b.at('state', 'config.json'), JSON.stringify({ CUFF_MCP_WRITES: '1', CUFF_MCP_STARTS: '0' }));
+  await b.start(fixture(b));
+  assert.equal((await b.ask('POST', '/api/relay/start', { project, from: 'duet', text: 'hello' })).status, 403);
 });
 
 test('Claude and watch messages reach Codex, replies reach chat, wait and phone news', async t => {

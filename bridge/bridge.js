@@ -4304,7 +4304,8 @@ async function startRelay(body) {
   checkIds(project);
   const from = relayFrom(body, text);
   if (!from) throw httpError(400, 'Missing relay');
-  if (process.env.CUFF_MCP_STARTS !== '1') throw httpError(403, 'Relay starts disabled');
+  if (String(configRead().CUFF_MCP_WRITES) !== '1' || (process.env.CUFF_MCP_STARTS || '1') !== '1')
+    throw httpError(403, 'Relay starts disabled');
   const profile = isCodex(project) ? openCodex(project) : null;
   if (!profile && folder !== undefined) throw httpError(400, 'Use project for the Claude folder');
   const dir = profile ? folder : project;

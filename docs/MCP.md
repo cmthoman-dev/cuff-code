@@ -7,7 +7,7 @@ to connect OpenAI clients or enable local Codex threads.
 
 The server is **off by default**. Once you start it, each approved client has **read-only**
 access unless you explicitly grant it [write tools](#write-tools). A client with write access
-can optionally start sessions, send messages, answer question cards and stop turns. Cuff Code labels those actions
+can start sessions, send messages, answer question cards and stop turns. Cuff Code labels those actions
 with the approved relay name. Clients can’t approve permission prompts or change settings.
 
 The MCP server runs separately and only makes the requests listed below. It connects to
@@ -48,7 +48,7 @@ disconnect and connect it again, and approve its new sign-in with `--write`.
 
 ### Starting conversations
 
-Set `"CUFF_MCP_STARTS": "1"` in config.json and restart the bridge and MCP server to allow **all write-approved clients** to start sessions. The default is off. The existing write switch still applies. Refresh the client's tool list after a change.
+By default, **all clients with write access can start new chats**, including clients you approved before this update. To keep the other write tools but prevent new chats, set `"CUFF_MCP_STARTS": "0"` in `config.json`. Restart the bridge and MCP server, then refresh the client’s tool list. Read-only clients can’t start chats.
 
 1. Call `list_folders`. Use the returned project ID for the target Claude folder or Codex profile. For Codex, optionally set `folder` to a Claude folder ID from that same list to select the working directory. Otherwise Codex uses its configured default. Paths and account overrides are rejected.
 2. Prefer an existing conversation. When a new one is needed, call `start_session` with the target and the first message in `text`. Save the returned `project` and `session`. A receipt means the bridge accepted a start. Use `get_session` to read the reply and `send_session_message` for follow-ups. If delivery is uncertain, check recent sessions before retrying.
@@ -169,6 +169,7 @@ included; a client signed out has to be added and approved again.
 | `CUFF_MCP_CERT`, `CUFF_MCP_KEY` | | A certificate and its key for the public name (PEM files, e.g. from Let's Encrypt). Without them, a key of the server's own (made in `mcp/` in the state folder; never the bridge's, which the watch and phone hold the bridge to), which names no host: fine behind a proxy that doesn't check it, not for clients reaching the server directly. A renewed file is taken up within the hour |
 | `CUFF_MCP_CLIENT_IP_HEADER` | | Behind a reverse proxy or tunnel: the header it puts the caller's address in (`X-Forwarded-For`, of which the last entry counts; `X-Real-IP`; `CF-Connecting-IP`; ...). Only when nothing but that proxy can reach the port: anyone else could make the header up |
 | `CUFF_MCP_TLS` | | `1`: https on loopback too. Off loopback it is always https |
+| `CUFF_MCP_STARTS` | `1` | Set to `0` to disable new chats for write-approved clients |
 | `CUFF_MCP_WRITES` | `0` | `1`: the [write tools](#write-tools) work for clients approved with `--write`. In `config.json` only, read at every call |
 
 Each (but `CUFF_MCP_WRITES`) is read from the environment, else from the bridge's `config.json`.

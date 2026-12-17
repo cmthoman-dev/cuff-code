@@ -271,7 +271,7 @@ function approveCommand(ref, write = false, chatgpt = false, codex = false) {
   a[p.ref] = { hash: sha(code), exp: p.exp, ...(write && { write: true, from }) };
   writePrivate(APPROVALS_FILE, JSON.stringify(a));
   const what = write
-    ? '\nWith the write tools: it may start sessions if enabled, send messages to your sessions and projects, answer their question cards and stop their turns (marked as relayed by ' + relayName(from) + ', at most ' + WRITES_PER_HOUR + ' an hour), while CUFF_MCP_WRITES is 1 in config.json' + (writesOn() ? '.' : ' (it is not, now: until you set it, it can only read).') + '\n'
+    ? '\nWith the write tools: it may ' + (startsOn() ? 'start sessions, ' : '') + 'send messages to your sessions and projects, answer their question cards and stop their turns (marked as relayed by ' + relayName(from) + ', at most ' + WRITES_PER_HOUR + ' an hour), while CUFF_MCP_WRITES is 1 in config.json' + (writesOn() ? '.' : ' (it is not, now: until you set it, it can only read).') + '\n'
     : '\nRead-only (approve with --write to give it the write tools too).\n';
   return { ok: true, text: 'Sign-in ' + p.ref + ':\n' + show(p) + '\n' + what + '\nCheck that your sign-in page shows ' + p.ref + ' and that you started it yourself. Then type this on it (one use, works for ' + p.ref + ' only):\n\n  ' + code.slice(0, 5) + '-' + code.slice(5) + '\n' + (open.length > 1 ? '\nOther sign-ins are waiting too. If you did not start them, someone else did: do not approve them.\n' : '') };
 }
@@ -526,7 +526,7 @@ function relayText(text) {
 }
 
 const TEXT = { type: 'string', maxLength: 8000 };
-const startsOn = () => setting('CUFF_MCP_STARTS', '0') === '1';
+const startsOn = () => setting('CUFF_MCP_STARTS', '1') === '1';
 const writeTools = [
   {
     name: 'start_session',

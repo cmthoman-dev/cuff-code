@@ -125,7 +125,8 @@ test.before(async () => {
   port = await freePort();
   base = 'http://127.0.0.1:' + port;
   config({ CUFF_MCP_WRITES: '1' });
-  env = { ...process.env, CUFF_MCP_STARTS: '1', CUFF_STATE_DIR: state, CUFF_PORT: String(bridgePort), CUFF_HOST: '', CUFF_MCP_PORT: String(port), CUFF_MCP_HOST: '127.0.0.1', CUFF_MCP_URL: base, CUFF_MCP_CLIENT_IP_HEADER: 'X-Forwarded-For' };
+  env = { ...process.env, CUFF_STATE_DIR: state, CUFF_PORT: String(bridgePort), CUFF_HOST: '', CUFF_MCP_PORT: String(port), CUFF_MCP_HOST: '127.0.0.1', CUFF_MCP_URL: base, CUFF_MCP_CLIENT_IP_HEADER: 'X-Forwarded-For' };
+  delete env.CUFF_MCP_STARTS;
   proc = spawn(process.execPath, [SCRIPT], { env, stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true });
   proc.stderr.on('data', (d) => { out += d; });
   await new Promise((resolve, reject) => {
@@ -141,6 +142,7 @@ test('a connection approved without --write: the read tools, no write tools, and
   const list = await names(tok);
   assert.ok(list.includes('list_sessions') && list.includes('get_project'));
   assert.ok(!list.some((n) => WRITES.includes(n)));
+  assert.match((await tool(tok, 'start_session', { project: FOLDER, text: 'hi' })).content[0].text, /no write access/);
   const sessions = await tool(tok, 'list_sessions', {});
   assert.deepStrictEqual(sessions.structuredContent.sessions.map((s) => s.account), ['a@example.com', 'b@example.com']);
   const r = await tool(tok, 'send_session_message', { project: FOLDER, session: S_A, text: 'hi' });
@@ -272,7 +274,7 @@ test('OAuth to MCP to the real bridge: start both providers, read Codex reply an
   b.transcript(work, crypto.randomUUID());
   b.fake({ who: { [b.at('cfg')]: crypto.randomUUID() } });
   fs.writeFileSync(b.at('state', 'token'), b.token);
-  fs.writeFileSync(b.at('state', 'config.json'), JSON.stringify({ CUFF_MCP_WRITES: '1', CUFF_MCP_STARTS: '1' }));
+  fs.writeFileSync(b.at('state', 'config.json'), JSON.stringify({ CUFF_MCP_WRITES: '1' }));
   await b.start({ ...fixture(b), TEST_START_DIR: work });
   port = await freePort();
   env = { ...prev.env, CUFF_STATE_DIR: b.at('state'), CUFF_PORT: String(b.port),

@@ -31,7 +31,8 @@ test.before(async () => {
   b.transcript(work, ids.idle);
   b.app(APP);
   b.fake({ who: { [b.at('cfg')]: ORG, [b.at('state', 'accounts', 'first')]: ORG2 } });
-  await b.start({ CUFF_MCP_STARTS: '1' });
+  fs.writeFileSync(b.at('state', 'config.json'), JSON.stringify({ CUFF_MCP_WRITES: '1' }));
+  await b.start();
   await b.until('both accounts known', async () => (await b.ask('GET', '/api/home')).json.accounts.length === 2);
 });
 test.after(() => b.stop());
