@@ -1,5 +1,5 @@
 'use strict';
-// Make a local marketplace containing only the startup hook. Never copy a user's
+// Make a local marketplace containing the startup hook and optional public MCP URL. Never copy a user's
 // state, bridge credentials or source tree to the Codex plugin cache.
 const fs = require('node:fs');
 const path = require('node:path');
@@ -25,8 +25,20 @@ function build(state, start, node = process.execPath) {
     plugins: [{ name, source: { source: 'local', path: './plugins/' + name },
       policy: { installation: 'AVAILABLE', authentication: 'ON_INSTALL' }, category: 'Developer Tools' }]
   });
+  // Bundle the public endpoint only. Codex handles OAuth for each installation.
+  const configFile = path.join(state, 'config.json');
+  const config = fs.existsSync(configFile) ? JSON.parse(fs.readFileSync(configFile, 'utf8').replace(/^\uFEFF/, '')) : {};
+  const base = process.env.CUFF_MCP_URL || config.CUFF_MCP_URL;
+  const file = path.join(plugin, '.mcp.json');
+  if (base) {
+    const url = new URL(base);
+    if (url.protocol !== 'https:' || url.username || url.password || url.search || url.hash)
+      throw Error('Use a public HTTPS CUFF_MCP_URL without credentials, query or fragment');
+    url.pathname = url.pathname.replace(/\/+$/, '') + '/mcp';
+    write(file, { mcpServers: { 'cuff-code': { url: url.href } } });
+  } else if (fs.existsSync(file)) fs.unlinkSync(file);
   write(path.join(plugin, '.codex-plugin/plugin.json'), {
-    name, version: '1.0.0', description: 'Start your installed Cuff Code bridge when a local Codex chat starts or resumes.'
+    name, version: '1.1.0', ...(base && { mcpServers: './.mcp.json' }), description: 'Start your installed Cuff Code bridge when a local Codex chat starts or resumes.'
   });
   write(path.join(plugin, 'hooks/hooks.json'), { hooks: { SessionStart: [{
     matcher: 'startup|resume', hooks: [{ type: 'command', command, timeout: 20 }]

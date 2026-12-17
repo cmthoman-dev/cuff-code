@@ -937,15 +937,15 @@ plugin's hook can tell the bridge from another program on the port before it sen
 | `GET /api/tasks` | A session's task list and background jobs, read from its transcript ([above](#tasks-and-background-jobs)): `{tasks: [{text, state (0 waiting, 1 in progress, 2 done), owner, blocked}], jobs: [{kind (`agent` or `shell`), text, state (`running`, `done`, `failed`, `stopped`, `lost`), started, secs, running, and for an agent: agent, model, effort (each left out when not known)}], busy}`. Needs `project` and `session`. Empty for a session with no transcript. |
 | `GET /api/projects`, `/api/sessions` | Folders, and the sessions in one. |
 | `GET /api/messages` | A chat's messages, whether it is working, its model line and context use. Also `usage`: the rings' figures as the bridge has them (`account`, `weekly`, `fiveHour`, `fable`, as `GET /api/usage` gives them; nothing is read for this). A chat the bridge runs reports them with its own model requests, so the watch's rings follow the chat without asking. With `agent=<id>`: a helper agent's own chat, read-only, with the model line it ran on. A chat stopped on a question dialog also has `ask` (the question as text) and, for one the watch can show as buttons, `pending` ([below](#answering-a-sessions-question-from-the-watch)). A chat blocked on a permission prompt has `permission` ([Permission prompts](#permission-prompts)). |
-| `POST /api/send` | A message to a session (a new one without `session`). |
+| `POST /api/relay/start` | Starts a marked conversation for an enabled relay with a listed project ID and optional Codex working folder ID. See [MCP session creation](MCP.md#starting-conversations). |
+| `POST /api/send` | A message to a session. Only a watch send can omit `session` here. |
 | `POST /api/cloud/send` | A message to a coordinator or a project thread. |
 | `POST /api/stop` | Stops the turn a session is in. |
 
-These three (and `POST /api/project/answer`) also take `"from": "duet"`: a relay from another Claude, through the MCP
+These routes and `POST /api/project/answer` accept relay senders `duet`, `codex` and `chatgpt` through the MCP
 server's write tools ([MCP.md](MCP.md#write-tools)). Its text then goes under the line
 `[Relayed by Claude Duet, not typed by the user]`, never the watch's "typed by the user" header; a text that holds
-either header, or a line starting "The watch is asking", is refused (400); `/api/send` needs a `session` (a relay
-never starts a chat); and `/api/stop` only interrupts a turn: it refuses (409) to ask a Watch relay thread, to clear
+either header, or a line starting "The watch is asking", is refused (400); `/api/send` needs a `session` (use the separate start route for a new chat); and `/api/stop` only interrupts a turn: it refuses (409) to ask a Watch relay thread, to clear
 a cut-off turn or to end a process.
 | `POST /api/compact` | Compacts a chat the bridge runs, as Claude Code's `/compact` does. Refused while it works, for a project's threads and for a session the Claude app runs. |
 | `GET /api/details`, `POST /api/rename` | A chat's details (name, folder, where it runs, model, account, started, last active), and a new name for it. |

@@ -2,7 +2,7 @@
 // Run with: node --test bridge/
 //
 // What another Claude sends through the MCP server's write tools (`"from": "duet"`) reaches a chat marked as relayed
-// (DUET_MARK), never with the watch's "typed by the user" header, may not carry a header of its own, never starts a
+// (DUET_MARK), never with the watch's "typed by the user" header, may not carry a header of its own, ordinary sends never start a
 // chat, and a relay's Stop only interrupts. The watch's own sends are unchanged.
 const test = require('node:test');
 const assert = require('node:assert');
@@ -31,11 +31,23 @@ test.before(async () => {
   b.transcript(work, ids.idle);
   b.app(APP);
   b.fake({ who: { [b.at('cfg')]: ORG, [b.at('state', 'accounts', 'first')]: ORG2 } });
-  await b.start();
+  await b.start({ CUFF_MCP_STARTS: '1' });
   await b.until('both accounts known', async () => (await b.ask('GET', '/api/home')).json.accounts.length === 2);
 });
 test.after(() => b.stop());
 test.beforeEach(() => b.clearCalls());
+
+test('dedicated Codex start uses the Claude relay header, a listed folder and a cooldown', async () => {
+  const start = extra => b.ask('POST', '/api/relay/start', { project, from: 'codex', text: 'Compare notes', ...extra });
+  for (const invalid of [{ project: 'bogus' }, { session: ids.app }, { text: WATCH_MARK }, { from: '' }, { folder: project }, { text: '[Relayed by Codex, not typed by the user]' }])
+    assert.ok((await start(invalid)).status >= 400);
+  const res = await start();
+  assert.strictEqual(res.status, 200, JSON.stringify(res.json));
+  assert.ok(res.json.session);
+  assert.strictEqual((await start()).status, 429);
+  await b.until('Codex header', () => b.calls().some(c => c.args.includes('[Relayed by Codex, not typed by the user]\nCompare notes')));
+  assert.strictEqual(duetRows([{ time: Date.now(), tool: 'start_session', from: 'codex', session: res.json.session, ok: true }])[0].where, 'Codex');
+});
 
 test('a relay reaches the chat under the relay header, never the watch\'s', async () => {
   assert.strictEqual((await send({ session: ids.app, text: 'Please run the tests.', from: 'duet' })).status, 200);
@@ -81,7 +93,7 @@ test('the home list\'s Updates rows show what the MCP server logged', async () =
   fs.appendFileSync(b.at('state', 'mcp', 'writes.jsonl'), JSON.stringify(line) + '\n');
   const row = await b.until('the row', async () => ((await b.ask('GET', '/api/home')).json.recent || []).find((r) => r.id === ids.idle && r.where === 'Claude Duet'));
   assert.strictEqual(row.text, 'Claude Duet sent: Logged relay');
-  assert.deepStrictEqual((await b.ask('GET', '/api/home')).json.relays, ['duet', 'chatgpt'], 'it says it marks relays, which the MCP server needs');
+  assert.deepStrictEqual((await b.ask('GET', '/api/home')).json.relays, ['duet', 'chatgpt', 'codex'], 'it says it marks relays, which the MCP server needs');
 });
 
 test('relayRefusal: headers anywhere, in any case, through invisible characters', () => {

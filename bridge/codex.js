@@ -473,7 +473,7 @@ function create({ autoSteer = false, desktopQueue = false, notify = () => {}, ap
       try {
         if (Date.now() >= pending.deadline) throw Error('Desktop chat still in use after 30 minutes');
         listings.clear();
-        await send(id, '', WATCH_MARK, false, true, pending);
+        await send(id, '', WATCH_MARK, false, true, { pending });
       } catch (e) {
         if (waiting.get(id) !== pending && !pending.started) return;
         if (!pending.started && [502, 503].includes(e.status) && Date.now() < pending.deadline) {
@@ -487,7 +487,7 @@ function create({ autoSteer = false, desktopQueue = false, notify = () => {}, ap
     pending.timer.unref();
     return id;
   }
-  async function send(id, text, mark = WATCH_MARK, compact = false, queue = false, pending) {
+  async function send(id, text, mark = WATCH_MARK, compact = false, queue = false, { pending, startCwd = cwd } = {}) {
     // RC3 uses the same send for dictation, dimmed Reply and typed follow-ups.
     // Only steer the turn we own. A desktop writer still needs native handoff.
     if (autoSteer && id && !pending && mark === WATCH_MARK && !compact) {
@@ -557,7 +557,7 @@ function create({ autoSteer = false, desktopQueue = false, notify = () => {}, ap
           pending.started = true;
         }
       } else {
-        threadId = (await call('thread/start', { ...options, cwd })).thread.id;
+        threadId = (await call('thread/start', { ...options, cwd: startCwd })).thread.id;
       }
       clearTimeout(monitors.get(threadId));
       monitors.delete(threadId);
@@ -671,7 +671,8 @@ function create({ autoSteer = false, desktopQueue = false, notify = () => {}, ap
       else edits.add(id);
       return { ...current, watchMode: mode };
     }, usage,
-    tasks, helper, update: activity.update, question: activity.question, answer: activity.answer, compact: id => send(id, '', '', true), sessions, details, history, send, steer, rename, stop, reply };
+    tasks, helper, update: activity.update, question: activity.question, answer: activity.answer, compact: id => send(id, '', '', true), sessions, details, history, send, steer, rename, stop, reply,
+    startRelay: (text, mark, startCwd) => send(null, text, mark, false, false, { startCwd }) };
 }
 
 module.exports = { create, PROJECT };

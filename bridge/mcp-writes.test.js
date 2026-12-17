@@ -47,8 +47,9 @@ const pause = (ms) => new Promise((r) => setTimeout(r, ms));
 function answer(req, body) {
   const u = new URL(req.url, 'http://x');
   const q = u.searchParams;
-  if (req.method === 'POST') { asked.push({ path: u.pathname, body }); return { ok: true }; }
+  if (req.method === 'POST') { asked.push({ path: u.pathname, body }); return u.pathname === '/api/relay/start' ? { session: S_A, at: 42 } : { ok: true }; }
   switch (u.pathname) {
+    case '/api/projects': return { projects: [{ id: FOLDER, name: 'Work' }] };
     case '/api/home': return {
       accounts: [{ id: 'org-a', name: 'A', email: 'a@example.com' }, { id: 'org-b', name: 'B', email: 'b@example.com' }],
       sessions: [{ project: FOLDER, id: S_A, title: 'Scratch A', updated: Date.now() }, { project: FOLDER, id: S_B, title: 'Scratch B', updated: Date.now() }],
@@ -79,7 +80,7 @@ function req(method, p, { body, headers = {} } = {}) {
 const form = (o) => ({ body: new URLSearchParams(o).toString(), headers: { 'Content-Type': 'application/x-www-form-urlencoded' } });
 const cli = (...args) => spawnSync(process.execPath, [SCRIPT, ...args], { env, encoding: 'utf8' });
 const config = (o) => fs.writeFileSync(path.join(state, 'config.json'), JSON.stringify(o));
-async function signIn(write, redirect = REDIRECT) {
+async function signIn(write, redirect = REDIRECT, codex = false) {
   const reg = await req('POST', '/register', { body: { client_name: 'Duet', redirect_uris: [redirect] }, headers: { 'Content-Type': 'application/json' } });
   const client = reg.json.client_id;
   const verifier = crypto.randomBytes(32).toString('base64url');
@@ -90,7 +91,7 @@ async function signIn(write, redirect = REDIRECT) {
   const ref = /--approve ([A-Z0-9]{4})/.exec(pg.text)[1];
   let code;
   for (let i = 0; i < 20 && !code; i++) {
-    const r = cli('--approve', ref, ...(write ? ['--write'] : []));
+    const r = cli('--approve', ref, ...(write ? ['--write'] : []), ...(codex ? ['--codex'] : []));
     code = (/\n {2}([A-Z0-9]{5}-[A-Z0-9]{5})\n/.exec(r.stdout) || [])[1];
     if (!code) await pause(100);
   }
@@ -104,7 +105,7 @@ const call = (tok, method, params) => req('POST', '/mcp', { body: { jsonrpc: '2.
 const tool = async (tok, name, args) => (await call(tok, 'tools/call', { name, arguments: args })).json.result;
 const names = async (tok) => (await call(tok, 'tools/list')).json.result.tools.map((t) => t.name);
 const log = () => { try { return fs.readFileSync(path.join(state, 'mcp', 'writes.jsonl'), 'utf8').trim().split('\n').filter(Boolean).map((l) => JSON.parse(l)); } catch { return []; } };
-const WRITES = ['send_project_message', 'send_session_message', 'answer_card', 'stop_session'];
+const WRITES = ['start_session', 'send_project_message', 'send_session_message', 'answer_card', 'stop_session'];
 
 test.before(async () => {
   ensure(state); // the bridge's key and certificate, which the MCP server holds it to
@@ -124,7 +125,7 @@ test.before(async () => {
   port = await freePort();
   base = 'http://127.0.0.1:' + port;
   config({ CUFF_MCP_WRITES: '1' });
-  env = { ...process.env, CUFF_STATE_DIR: state, CUFF_PORT: String(bridgePort), CUFF_HOST: '', CUFF_MCP_PORT: String(port), CUFF_MCP_HOST: '127.0.0.1', CUFF_MCP_URL: base, CUFF_MCP_CLIENT_IP_HEADER: 'X-Forwarded-For' };
+  env = { ...process.env, CUFF_MCP_STARTS: '1', CUFF_STATE_DIR: state, CUFF_PORT: String(bridgePort), CUFF_HOST: '', CUFF_MCP_PORT: String(port), CUFF_MCP_HOST: '127.0.0.1', CUFF_MCP_URL: base, CUFF_MCP_CLIENT_IP_HEADER: 'X-Forwarded-For' };
   proc = spawn(process.execPath, [SCRIPT], { env, stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true });
   proc.stderr.on('data', (d) => { out += d; });
   await new Promise((resolve, reject) => {
@@ -234,6 +235,71 @@ test('a bridge that doesn\'t mark relays gets no writes (it would send them as t
     assert.match(r.content[0].text, /too old to mark/);
     assert.strictEqual(asked.length, 0);
   } finally { relays = ['duet']; }
+});
+
+test('Codex starts a listed Claude folder with attribution and an auditable receipt', async () => {
+  const { access_token: tok } = await signIn(true, REDIRECT, true);
+  relays.push('codex');
+  try {
+    const args = { project: FOLDER, text: 'Compare notes' };
+    asked.length = 0;
+    for (const extra of [{ project: 'unknown' }, { from: 'duet' }, { session: S_B }, { text: WATCH_MARK }])
+      assert.ok((await tool(tok, 'start_session', { ...args, ...extra })).isError);
+    assert.strictEqual(asked.length, 0);
+    const result = await tool(tok, 'start_session', args);
+    assert.deepStrictEqual(JSON.parse(result.content[0].text), { project: FOLDER, session: S_A, at: 42 });
+    assert.deepStrictEqual(asked, [{ path: '/api/relay/start', body: { ...args, from: 'codex' } }]);
+    assert.strictEqual(log().at(-1).session, S_A);
+    assert.strictEqual(log().at(-1).from, 'codex');
+  } finally { relays.pop(); }
+});
+
+test('OAuth to MCP to the real bridge: start both providers, read Codex reply and verify watch records', async t => {
+  const b = require('./test-bridge.js').make();
+  const { fixture, session, next } = require('./test-codex.js');
+  const { PROJECT: profile } = require('./codex.js');
+  const { DUET_MARK, CODEX_MARK } = require('./chat-lines.js');
+  const prev = { port, env };
+  let server;
+  t.after(async () => {
+    port = prev.port;
+    env = prev.env;
+    if (server) server.kill();
+    await b.stop();
+  });
+  const work = b.at('work');
+  const folder = b.encodeCwd(work);
+  b.transcript(work, crypto.randomUUID());
+  b.fake({ who: { [b.at('cfg')]: crypto.randomUUID() } });
+  fs.writeFileSync(b.at('state', 'token'), b.token);
+  fs.writeFileSync(b.at('state', 'config.json'), JSON.stringify({ CUFF_MCP_WRITES: '1', CUFF_MCP_STARTS: '1' }));
+  await b.start({ ...fixture(b), TEST_START_DIR: work });
+  port = await freePort();
+  env = { ...prev.env, CUFF_STATE_DIR: b.at('state'), CUFF_PORT: String(b.port),
+    CUFF_MCP_PORT: String(port), CUFF_MCP_URL: 'http://127.0.0.1:' + port };
+  server = spawn(process.execPath, [SCRIPT], { env, stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true });
+  let ready = false;
+  server.stdout.on('data', d => { if (String(d).includes('MCP server')) ready = true; });
+  await b.until('MCP listening', () => ready);
+  const callTool = async (token, name, args) => {
+    const result = await tool(token, name, args);
+    assert.ok(!result.isError, result.content[0].text);
+    return JSON.parse(result.content[0].text);
+  };
+  const duet = (await signIn(true)).access_token;
+  const codex = (await signIn(true, 'http://127.0.0.1:4242/callback', true)).access_token;
+  const targets = (await callTool(duet, 'list_folders', {})).folders;
+  assert.ok(targets.some(p => p.project === profile && p.provider === 'codex'));
+  assert.ok(targets.some(p => p.project === folder && p.provider === 'claude'));
+  const first = await callTool(duet, 'start_session', { project: profile, folder, text: 'Hello Codex' });
+  assert.equal(first.session, next);
+  const reply = await callTool(duet, 'get_session', { project: profile, session: first.session });
+  assert.deepStrictEqual(reply.messages.map(m => m.text), [DUET_MARK + '\nHello Codex', 'Hello Claude']);
+  const second = await callTool(codex, 'start_session', { project: folder, text: 'Compare notes' });
+  assert.ok(second.session && second.session !== session);
+  assert.ok(b.calls().some(c => c.args.includes(CODEX_MARK + '\nCompare notes')));
+  const rows = (await b.ask('GET', '/api/home')).json.recent;
+  assert.ok(rows.some(r => r.id === second.session && r.where === 'Codex'), JSON.stringify(rows));
 });
 
 test('at most 30 writes an hour, for all clients together', async () => {

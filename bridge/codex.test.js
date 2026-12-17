@@ -8,6 +8,22 @@ const { PROJECT: project } = require('./codex.js');
 
 const { fixture, session, next } = require('./test-codex.js');
 
+test('Claude starts a marked Codex conversation through the dedicated route', async t => {
+  const b = make();
+  t.after(() => b.stop());
+  b.fake({});
+  const dir = b.at('work');
+  b.transcript(dir, session);
+  await b.start({ ...fixture(b), CUFF_MCP_STARTS: '1', TEST_START_DIR: dir });
+  const start = body => b.ask('POST', '/api/relay/start', { project, from: 'duet', text: 'Hello Codex', ...body });
+  assert.equal((await start({ folder: 'missing' })).status, 404);
+  const opened = await start({ folder: b.encodeCwd(dir) });
+  assert.equal(opened.status, 200, JSON.stringify(opened.json));
+  assert.equal(opened.json.session, next);
+  const chat = (await b.ask('GET', '/api/messages?project=' + project + '&session=' + next)).json;
+  assert.equal(chat.messages[0].text, DUET_MARK + '\nHello Codex');
+});
+
 test('Claude and watch messages reach Codex, replies reach chat, wait and phone news', async t => {
   const b = make();
   t.after(() => b.stop());
@@ -21,6 +37,7 @@ test('Claude and watch messages reach Codex, replies reach chat, wait and phone 
   assert.equal((await get('projects')).projects[0].id, project);
   assert.equal((await get('details' + q)).account, 'home@example.test');
   assert.equal((await post({ text: 'no', from: 'duet' })).status, 400);
+  assert.equal((await b.ask('POST', '/api/relay/start', { project, from: 'duet', text: 'no' })).status, 403);
   assert.equal((await post({ session: next, text: 'no', from: 'duet' })).status, 404);
   const since = Date.now() - 1000;
   assert.equal((await post({ session, text: 'Hello Codex', from: 'duet' })).status, 200);

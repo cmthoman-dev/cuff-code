@@ -71,6 +71,7 @@ function fake() {
         threads.find(t => t.id === threadId).name = p.name;
         return send({});
       case 'thread/start':
+        if (process.env.TEST_START_DIR && p.cwd !== process.env.TEST_START_DIR) throw Error('Wrong start folder');
         threads.unshift({ id: next, source: 'appServer', cwd: '/repo/.claude/worktrees/job', preview: 'New', updatedAt: Date.now() / 1000 });
         return send({ thread: threads[0] });
       case 'thread/queue/list':

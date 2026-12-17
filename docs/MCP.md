@@ -7,7 +7,7 @@ to connect OpenAI clients or enable local Codex threads.
 
 The server is **off by default**. Once you start it, each approved client has **read-only**
 access unless you explicitly grant it [write tools](#write-tools). A client with write access
-can send messages, answer question cards and stop turns. Cuff Code labels those actions
+can optionally start sessions, send messages, answer question cards and stop turns. Cuff Code labels those actions
 with the approved relay name. Clients can’t approve permission prompts or change settings.
 
 The MCP server runs separately and only makes the requests listed below. It connects to
@@ -34,6 +34,7 @@ watch does).
 
 | Tool | What it does | Bridge request |
 | --- | --- | --- |
+| `start_session(project, text, folder?)` | Starts a marked Claude Code or Codex session when enabled | `POST /api/relay/start` |
 | `send_project_message(project, text)` | Posts to a Claude Project's coordinator chat | `POST /api/cloud/send` |
 | `send_session_message(project, session, text)` | Sends to one Claude Code or local Codex session; never starts one | `POST /api/send` |
 | `answer_card(project, card_id, option)` | Answers a question card with one of its options, exactly as `get_project` lists it | `POST /api/project/answer` |
@@ -45,8 +46,18 @@ They are there only for a client you approved with `--approve <reference> --writ
 restart; a connection approved without `--write` never lists them. To give an existing connection the write tools,
 disconnect and connect it again, and approve its new sign-in with `--write`.
 
-- **Marked as relayed.** Each request carries `"from": "duet"` or `"from": "chatgpt"`, and the bridge sends the text under the line
-  `[Relayed by Claude Duet, not typed by the user]` or `[Relayed by ChatGPT, not typed by the user]` instead of the watch's `[Typed by the user on their watch, ...]`
+### Starting conversations
+
+Set `"CUFF_MCP_STARTS": "1"` in config.json and restart the bridge and MCP server to allow **all write-approved clients** to start sessions. The default is off. The existing write switch still applies. Refresh the client's tool list after a change.
+
+1. Call `list_folders`. Use the returned project ID for the target Claude folder or Codex profile. For Codex, optionally set `folder` to a Claude folder ID from that same list to select the working directory. Otherwise Codex uses its configured default. Paths and account overrides are rejected.
+2. Prefer an existing conversation. When a new one is needed, call `start_session` with the target and the first message in `text`. Save the returned `project` and `session`. A receipt means the bridge accepted a start. Use `get_session` to read the reply and `send_session_message` for follow-ups. If delivery is uncertain, check recent sessions before retrying.
+3. The running bridge permits six start attempts per hour across clients, with one per target per minute. This in-memory budget resets on bridge restart. Starts also count against the shared MCP write budget.
+
+### Write safeguards
+
+- **Marked as relayed.** Each request carries `"from": "duet"`, `"from": "codex"` or `"from": "chatgpt"`, and the bridge sends the text under the line
+  `[Relayed by Claude Duet, not typed by the user]`, `[Relayed by Codex, not typed by the user]` or `[Relayed by ChatGPT, not typed by the user]` instead of the watch's `[Typed by the user on their watch, ...]`
   header (a session the bridge runs gets it at the start of its prompt). A rule that trusts the watch's header (see
   [SETUP.md](SETUP.md)) doesn't cover it, so the session takes it as a relay's words, never as your own
   approval. A text holding any of these headers, or a line that reads as one of the watch's asks to a Watch relay thread
@@ -64,7 +75,7 @@ disconnect and connect it again, and approve its new sign-in with `--write`.
   the account, project and session, the tool, the whole text or the option, and what came of it. The watch's
   Updates page shows each one that went through on the chat it went to ("Claude Duet sent: ...").
 
-The stable ChatGPT callback and approvals with `--chatgpt` use ChatGPT. Other sign-ins use Claude Duet. The bridge must advertise the chosen name in `relays` before the server will write.
+The stable ChatGPT callback and approvals with `--chatgpt` use ChatGPT. For local Codex use `--codex` on approval. Other sign-ins use Claude Duet. The bridge must advertise the chosen name in `relays` before the server will write.
 
 ## Sign-in (OAuth 2.1)
 
