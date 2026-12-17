@@ -50,7 +50,7 @@ $standinSource = @(
     'class StandIn { static int Main(string[] a) {'
     '  string me = Path.GetFileNameWithoutExtension(System.Reflection.Assembly.GetEntryAssembly().Location).ToLowerInvariant();'
     '  string all = string.Join(" ", a);'
-    '  if (me == "claude") { if (all == "--version") { Console.WriteLine("2.1.999 (Claude Code)"); return 0; } return all.StartsWith("plugin") ? 0 : 1; }'
+    '  if (me == "claude" || me == "codex") { if (all == "--version") { Console.WriteLine("2.1.999 (Claude Code)"); return 0; } return all.StartsWith("plugin") ? 0 : 1; }'
     '  if (all == "--status") return 0;'
     '  if (all == "--list --quiet") { byte[] b = Encoding.Unicode.GetBytes("cw-test-distro\r\n"); Stream o = Console.OpenStandardOutput(); o.Write(b, 0, b.Length); o.Flush(); return 0; }'
     '  if (Array.IndexOf(a, "bash") >= 0) {'
@@ -745,10 +745,10 @@ Start-Group 'Finding Claude'
 # unable to ask when there are none.
 function Invoke-InstallIn {
     param([string]$Profile, [string[]]$Arguments, [string[]]$Answers = @(), [string]$Path = '')
-    $names = 'HOMEDRIVE', 'HOMEPATH', 'USERPROFILE', 'APPDATA', 'LOCALAPPDATA', 'PATH', 'CUFF_CLAUDE_BIN', 'CUFF_CLAUDE_CONFIG_DIR', 'CLAUDE_CONFIG_DIR', 'CUFF_DESKTOP_DIR', 'CUFF_STATE_DIR', 'CUFF_INSTALL_DIR', 'CUFF_PORT'
+    $names = 'HOMEDRIVE', 'HOMEPATH', 'USERPROFILE', 'APPDATA', 'LOCALAPPDATA', 'PATH', 'CUFF_CODEX_BIN', 'CUFF_CLAUDE_BIN', 'CUFF_CLAUDE_CONFIG_DIR', 'CLAUDE_CONFIG_DIR', 'CUFF_DESKTOP_DIR', 'CUFF_STATE_DIR', 'CUFF_INSTALL_DIR', 'CUFF_PORT'
     $saved = @{}; foreach ($n in $names) { $saved[$n] = [Environment]::GetEnvironmentVariable($n) }
     try {
-        foreach ($n in 'CUFF_CLAUDE_BIN', 'CUFF_CLAUDE_CONFIG_DIR', 'CLAUDE_CONFIG_DIR', 'CUFF_DESKTOP_DIR', 'CUFF_STATE_DIR', 'CUFF_INSTALL_DIR') { [Environment]::SetEnvironmentVariable($n, $null) }
+        foreach ($n in 'CUFF_CODEX_BIN', 'CUFF_CLAUDE_BIN', 'CUFF_CLAUDE_CONFIG_DIR', 'CLAUDE_CONFIG_DIR', 'CUFF_DESKTOP_DIR', 'CUFF_STATE_DIR', 'CUFF_INSTALL_DIR') { [Environment]::SetEnvironmentVariable($n, $null) }
         $env:HOMEDRIVE = $Profile.Substring(0, 2); $env:HOMEPATH = $Profile.Substring(2); $env:USERPROFILE = $Profile
         $env:APPDATA = Join-Path $Profile 'AppData\Roaming'; $env:LOCALAPPDATA = Join-Path $Profile 'AppData\Local'
         foreach ($d in $env:APPDATA, $env:LOCALAPPDATA) { New-Item -ItemType Directory -Force $d | Out-Null }
@@ -806,6 +806,21 @@ Test-Case 'settings: the ones named are set or taken out, the rest stay' {
     Assert-Equal $c.CUFF_CLAUDE_BIN 'C:\new.exe'; Assert-Equal $c.CUFF_HOST '127.0.0.1'
     Assert-That ($c.PSObject.Properties.Name -notcontains 'CUFF_DESKTOP_DIR') 'not taken out'
 }
+Test-Case 'Codex alone needs no Claude installation. Both checks each CLI. Plugins are optional.' {
+    $bin = Join-Path $tmp 'codex-bin'
+    New-Item -ItemType Directory $bin | Out-Null
+    Copy-Item (Join-Path $standinBin 'claude.exe') (Join-Path $bin 'codex.exe')
+    $r = Invoke-InstallIn -Profile $bare -Path $bin -Arguments @('-Yes','-Provider','Codex','-StartAtSignIn')
+    Assert-Equal $r.Code 0 $r.Text
+    Assert-That ($r.Text.Contains('Claude enabled = False, Codex enabled = True') -and -not $r.Text.Contains('Install the Codex plugin') -and -not $r.Text.Contains('CUFF_MCP_URL')) $r.Text
+    $r = Invoke-InstallIn -Profile $full -Path $bin -Arguments @('-Yes','-Provider','Both','-CodexPlugin')
+    Assert-Equal $r.Code 0 $r.Text
+    Assert-That ($r.Text.Contains('Claude enabled = True, Codex enabled = True') -and $r.Text.Contains('Install the Codex plugin')) $r.Text
+    $r = Invoke-InstallIn -Profile $bare -Path $bin -Arguments @('-Yes','-Provider','Both')
+    Assert-Equal $r.Code 1 $r.Text
+    $r = Invoke-InstallIn -Profile $full -Arguments @('-Yes','-Provider','Codex')
+    Assert-Equal $r.Code 1 $r.Text
+}
 Test-Case 'unattended: found by itself where it is not on the PATH; not found, setup fails, says it is required, and changes nothing' {
     $r = Invoke-InstallIn -Profile $full -Arguments @('-Yes')
     Assert-Equal $r.Code 0 $r.Text
@@ -814,12 +829,24 @@ Test-Case 'unattended: found by itself where it is not on the PATH; not found, s
         $r = Invoke-InstallIn -Profile $bare -Arguments $p
         Assert-Equal $r.Code 1 $r.Text
         $flat = $r.Text -replace '\s+', ' '
-        Assert-That ($flat.Contains('Claude Code was not found') -and $flat.Contains('must be installed first') -and $flat.Contains('https://claude.com/claude-code') -and $flat.Contains('-ClaudePath')) $r.Text
+        Assert-That ($flat.Contains('Claude Code was not found') -and $flat.Contains('-Provider Codex') -and $flat.Contains('https://claude.com/claude-code') -and $flat.Contains('-ClaudePath')) $r.Text
     }
     # Claude Code there, but never signed in: no folder of its own.
     $r = Invoke-InstallIn -Profile $bare -Arguments @('-Yes', '-ClaudePath', (Join-Path $odd 'bin'))
     Assert-That ($r.Code -eq 1 -and $r.Text.Contains('login and settings: not found') -and $r.Text.Contains('Claude Code is installed, but') -and -not $r.Text.Contains('Claude Code was not found')) $r.Text
     Assert-That (-not (Test-Path (Join-Path $bare 'state'))) 'made something'
+}
+Test-Case 'the MCP server only when asked for: -McpUrl saves its address; without it nothing of it; a wrong address fails' {
+    $r = Invoke-InstallIn -Profile $full -Arguments @('-Yes')
+    Assert-That ($r.Code -eq 0 -and -not $r.Text.Contains('CUFF_MCP_URL')) $r.Text
+    $r = Invoke-InstallIn -Profile $full -Arguments @('-Yes', '-McpUrl', 'https://mcp.example.com/')
+    $flat = $r.Text -replace '\s+', ' '
+    Assert-That ($r.Code -eq 0 -and $flat -match 'CUFF_MCP_URL = https://mcp\.example\.com[ ,.]') $r.Text
+    Assert-That ($flat.Contains('nothing reaches it from the internet until you set up a route')) $r.Text
+    foreach ($bad in 'http://mcp.example.com', 'https://mcp.example.com/mcp', 'mcp.example.com') {
+        $r = Invoke-InstallIn -Profile $full -Arguments @('-Yes', '-McpUrl', $bad)
+        Assert-That ($r.Code -eq 1 -and $r.Text.Contains('give the public address as https://<name>')) ($bad + ': ' + $r.Text)
+    }
 }
 Test-Case 'the places can be named with options or in a file; an option wins; a wrong one, or an unknown setting, fails' {
     $r = Invoke-InstallIn -Profile $bare -Arguments (@('-Yes') + $oddArgs)
@@ -841,6 +868,7 @@ Test-Case 'the places can be named with options or in a file; an option wins; a 
 Test-Case 'asked: what is found is confirmed, picked anew, or setup is cancelled' {
     $r = Invoke-InstallIn -Profile $full -Arguments @() -Answers @('1')
     Assert-That ($r.Code -eq 0 -and $r.Text.Contains('Are these right?') -and $r.Text.Contains('The plan')) $r.Text
+    Assert-That ($r.Text.Contains('Also run the MCP server?') -and -not $r.Text.Contains('CUFF_MCP_URL')) ('the MCP server is not asked about, or is on unasked: ' + $r.Text)
     $r = Invoke-InstallIn -Profile $full -Arguments @() -Answers @('3')
     Assert-That ($r.Code -eq 1 -and $r.Text.Contains('Setup was cancelled') -and -not $r.Text.Contains('The plan')) $r.Text
     $r = Invoke-InstallIn -Profile $full -Arguments @() -Answers @('2', 'C:\no\such', (Join-Path $odd 'bin'), (Join-Path $odd 'cfg'), '', '1')
@@ -856,6 +884,10 @@ Test-Case 'asked: a wrong answer is asked again, however often, and never answer
     Assert-Equal (Read-Folder -Question 'q' -Default 'C:\usual') (Join-Path $tmp 'made-later')
     foreach ($a in @('maybe', 'x', '1', '2', 'n')) { $answers.Enqueue($a) }
     Assert-Equal (Read-YesNo -Question 'q' -Default $true) $false
+    foreach ($a in @('mcp.example.com', 'http://mcp.example.com', 'https://mcp.example.com/mcp', ' https://mcp.example.com/ ')) { $answers.Enqueue($a) }
+    Assert-Equal (Read-McpUrl -Question 'q') 'https://mcp.example.com'
+    $answers.Enqueue('')
+    Assert-Equal (Read-McpUrl -Question 'q') ''
 }
 Test-Case 'the networks are named for a person' {
     Assert-Equal (Format-Networks @([pscustomobject]@{ Network = 'Home'; Alias = 'Wi-Fi'; Address = '192.168.1.2' }, [pscustomobject]@{ Network = ''; Alias = 'vEthernet'; Address = '172.20.0.1' })) 'Home (192.168.1.2), vEthernet (172.20.0.1)'
@@ -985,6 +1017,22 @@ Test-Case 'with -Yes alone nothing is deleted; with -RemoveState the folder goes
     Assert-That (-not (Test-Path $state)) 'the folder is still there'
     Assert-That ((Get-Content (Join-Path $victim 'chat.jsonl')) -eq 'precious') 'the link target lost its file'
     Assert-That ($r2.Text.Contains('removed the link')) $r2.Text
+}
+Test-Case 'the MCP server: its sign-ins go only with -RemoveMcp (or -RemoveState), and its route is left for you' {
+    $ms = Join-Path $tmp 'state-mcp'; New-Item -ItemType Directory (Join-Path $ms 'mcp') -Force | Out-Null
+    Set-Content (Join-Path $ms 'token') 'x'
+    Set-Content (Join-Path $ms 'mcp\store.json') '{}'
+    [IO.File]::WriteAllText((Join-Path $ms 'config.json'), ('{ "CUFF_MCP_URL": "https://mcp.example.com", "CUFF_MCP_PORT": "' + ($port + 3) + '" }'))
+    $base = @('-StateDir', $ms, '-DistroName', 'cw-test-no-such-distro', '-NodePath', $node.Path, '-KeepFirewallRule', '-KeepTask')
+    $r = Invoke-Script -Script 'uninstall.ps1' -Arguments (@('-WhatIf', '-RemoveMcp') + $base) -State $ms
+    Assert-Equal $r.Code 0 $r.Text
+    foreach ($want in 'The MCP server is not running', 'Delete the MCP server''s sign-ins', 'https://mcp.example.com', 'Connectors') { Assert-That ($r.Text.Contains($want)) ('missing: ' + $want + "`n" + $r.Text) }
+    $r = Invoke-Script -Script 'uninstall.ps1' -Arguments (@('-Yes') + $base) -State $ms
+    Assert-That ($r.Code -eq 0 -and $r.Text.Contains('add -RemoveMcp') -and (Test-Path (Join-Path $ms 'mcp\store.json'))) ('deleted without its switch: ' + $r.Text)
+    $r = Invoke-Script -Script 'uninstall.ps1' -Arguments (@('-Yes', '-RemoveMcp') + $base) -State $ms
+    Assert-Equal $r.Code 0 $r.Text
+    Assert-That (-not (Test-Path (Join-Path $ms 'mcp')) -and (Test-Path (Join-Path $ms 'token'))) ('not just the sign-ins went: ' + $r.Text)
+    Remove-Item -Recurse -Force $ms
 }
 Test-Case 'a folder that does not look like the bridge''s is not deleted even when asked' {
     $other = Join-Path $tmp 'documents'; New-Item -ItemType Directory $other | Out-Null

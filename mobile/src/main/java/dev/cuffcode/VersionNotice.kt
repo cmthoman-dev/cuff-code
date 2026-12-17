@@ -29,18 +29,18 @@ object VersionNotice {
         val theirs = parse(bridge)
         val git = channel == "git"
         val update = when (channel) {
-            "git" -> "The bridge runs from a git checkout: update it with  git pull  and restart it (node bridge/start.js --restart)."
-            "release" -> "Update the bridge with  node bridge/bridge.js --update  on the computer."
-            else -> "Update the bridge on the computer: node bridge/bridge.js --update for an install from a release, git pull for a git checkout."
+            "git" -> "Run git pull in the bridge folder, then restart with node bridge/start.js --restart."
+            "release" -> "On your computer, run node bridge/bridge.js --update."
+            else -> "On your computer, run node bridge/bridge.js --update for a release install or git pull for a Git checkout."
         }
         if (theirs == null) {
-            return "This app is version $app. The bridge did not report a version, so it is an older release (versions are reported from 2.1.0 on). $update"
+            return "The phone app is version $app. The bridge did not report a version. Version reporting requires bridge 2.1.0 or later. $update"
         }
         if (theirs == mine) return null
         val order = (0..2).map { mine[it].compareTo(theirs[it]) }.firstOrNull { it != 0 } ?: 0
         // A checkout ahead of the app is a version in the making: there are no apps of it to install.
         if (order < 0 && git) return null
-        val head = "This app is version $app and the bridge is ${theirs.joinToString(".")}; they work best when they match. "
-        return head + if (order > 0) update else "Update the apps: the same release has the watch and phone apps."
+        val head = "Your phone has version $app and the bridge has ${theirs.joinToString(".")}. Use the same version on all devices. "
+        return head + if (order > 0) update else "Update the apps on your watch and phone using the same release as the bridge."
     }
 }

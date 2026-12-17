@@ -38,8 +38,8 @@ object BridgeSpeech {
      */
     fun stream(context: Context, url: String, token: String, pause: Double, audio: InputStream, sample: Boolean? = null, line: (String) -> Unit) {
         // https only, held to the bridge's pinned key before the token goes over it; plain http is refused unopened.
-        if (!BridgeTls.isHttps(url)) throw BridgeTls.NotPaired("The bridge is reached over https only: pair the watch again")
-        val pin = Bridge.pinFor(context, url) ?: throw BridgeTls.NotPaired("That is not the bridge this phone relays to")
+        if (!BridgeTls.isHttps(url)) throw BridgeTls.NotPaired("The bridge requires HTTPS. Pair your watch again.")
+        val pin = Bridge.pinFor(context, url) ?: throw BridgeTls.NotPaired("This phone is paired with a different bridge")
         val u = URL(path(url, pause, sample))
         val port = if (u.port > 0) u.port else 443
         val raw = Socket().apply { tcpNoDelay = true; connect(InetSocketAddress(u.host, port), 5000) }

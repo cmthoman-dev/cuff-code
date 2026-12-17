@@ -148,15 +148,27 @@ async function runChecks(d) {
   const envToken = setting(d, null, 'CUFF_TOKEN');
   if (envToken && envToken.length < 16) add(fail('token-env', 'CUFF_TOKEN is under 16 characters: the bridge will not start with it', 'use a longer one, or unset it so the bridge makes its own'));
 
-  // Claude Code
-  const claudeBin = setting(d, config, 'CUFF_CLAUDE_BIN', 'claude');
-  try {
-    const r = await d.run(claudeBin, ['--version'], { timeout: 15000 });
-    if (r.code === 0) add(ok('claude', 'Claude Code ' + String(r.stdout).trim().split('\n')[0].slice(0, 60)));
-    else add(fail('claude', 'Claude Code ("' + claudeBin + '") ran but failed', 'run "' + claudeBin + ' --version" yourself; reinstall from ' + CLAUDE_LINK));
-  } catch (e) {
-    add(fail('claude', 'Claude Code ("' + claudeBin + '") was not found', 'install it from ' + CLAUDE_LINK + ' and sign in, or set CUFF_CLAUDE_BIN'));
+  const claude = setting(d, config, 'CUFF_CLAUDE', '1') !== '0';
+  if (claude) {
+    const claudeBin = setting(d, config, 'CUFF_CLAUDE_BIN', 'claude');
+    try {
+      const r = await d.run(claudeBin, ['--version'], { timeout: 15000 });
+      if (r.code === 0) add(ok('claude', 'Claude Code ' + String(r.stdout).trim().split('\n')[0].slice(0, 60)));
+      else add(fail('claude', 'Claude Code ("' + claudeBin + '") ran but failed', 'run "' + claudeBin + ' --version" yourself; reinstall from ' + CLAUDE_LINK));
+    } catch (e) {
+      add(fail('claude', 'Claude Code ("' + claudeBin + '") was not found', 'install it from ' + CLAUDE_LINK + ' and sign in, or set CUFF_CLAUDE_BIN'));
+    }
   }
+  if (setting(d, config, 'CUFF_CODEX') === '1') {
+    const bin = setting(d, config, 'CUFF_CODEX_BIN', 'codex');
+    try {
+      const r = await d.run(bin, ['--version'], { timeout: 15000 });
+      if (r.code !== 0) throw Error();
+      add(ok('codex', 'Codex ' + String(r.stdout).trim().slice(0, 80)));
+    } catch {
+      add(fail('codex', 'Codex CLI unavailable', 'install Codex or set CUFF_CODEX_BIN to its executable'));
+    }
+  } else if (!claude) add(fail('providers', 'No chat provider enabled', 'enable Claude or Codex in setup'));
 
   // The bridge's folder and token: who can read them
   const token = envToken || (d.readFile(path.join(state, 'token')) || '').trim();
@@ -271,7 +283,7 @@ async function runChecks(d) {
   // Model files against their SHA-256
   for (const r of await checkModels(d, config, { bridgeDir, sttHome, dictation })) add(r);
 
-  const order = ['node', 'claude', 'config', 'token-env', 'state-perms', 'token-perms', 'bind', 'firewall', 'port', 'loopback', 'identity', 'speech', 'speaker-model'];
+  const order = ['node', 'claude', 'codex', 'providers', 'config', 'token-env', 'state-perms', 'token-perms', 'bind', 'firewall', 'port', 'loopback', 'identity', 'speech', 'speaker-model'];
   const rest = Object.keys(out).filter((k) => !order.includes(k));
   return [...order, ...rest].filter((k) => out[k]).map((k) => out[k]);
 }

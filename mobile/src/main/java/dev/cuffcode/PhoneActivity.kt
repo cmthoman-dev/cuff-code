@@ -49,8 +49,8 @@ class PhoneActivity : Activity() {
             orientation = LinearLayout.VERTICAL
             setPadding(pad, pad * 2, pad, pad)
             addView(TextView(this@PhoneActivity).apply {
-                text = "Cuff Code relay is installed.\n\nThe watch app sends its requests through this phone, " +
-                    "so they use whatever network the phone is on.\n"
+                text = "Your watch can connect to your computer " +
+                    "through your phone.\n"
                 textSize = 16f
             })
             addView(TextView(this@PhoneActivity).apply {
@@ -58,9 +58,9 @@ class PhoneActivity : Activity() {
                 textSize = 20f
             })
             addView(TextView(this@PhoneActivity).apply {
-                text = "On the computer, open the bridge's setup page (http://localhost:8477/setup), press " +
-                    "Show pairing code, then scan it here. This sends the bridge's address and token to the watch; " +
-                    "no adb or typing needed.\n"
+                text = "On your computer, open the Cuff Code setup page and click " +
+                    "Show pairing code.\n\nTap Scan pairing code and point your camera at the code " +
+                    "on your computer.\n"
                 textSize = 16f
             })
             addView(Button(this@PhoneActivity).apply {
@@ -68,7 +68,7 @@ class PhoneActivity : Activity() {
                 setOnClickListener { scan() }
             })
             addView(TextView(this@PhoneActivity).apply {
-                text = "\nNo camera, or the scan fails? Paste the pairing link instead:"
+                text = "\nCan’t scan the code? Paste the pairing link here."
                 textSize = 14f
             })
             addView(paste)
@@ -165,9 +165,9 @@ class PhoneActivity : Activity() {
         val link = Pairing.parse(text)
         if (link == null) {
             pairStatus.text = if (Pairing.isOld(text)) {
-                "\nThat code is from a bridge that did not use https yet (no pin in it). Update the bridge, restart it, and scan the new code on its setup page."
+                "\nThis code is missing the HTTPS key fingerprint. Update and restart the bridge, then scan a new code."
             } else {
-                "\nThat is not a pairing link. It starts with cuffcode://pair and comes from the bridge's setup page."
+                "\nCopy the full link from the bridge setup page. It starts with cuffcode://pair."
             }
             paste.setText("") // it may hold a token
             return
@@ -177,7 +177,7 @@ class PhoneActivity : Activity() {
         if (confirm) {
             AlertDialog.Builder(this)
                 .setTitle("Pair the watch?")
-                .setMessage("The watch will use the bridge at $where, with the key whose pin starts ${link.pinStart}… (the bridge's setup page shows it under Checks). Only continue if you opened this link from your own bridge's setup page.")
+                .setMessage("Connect your watch to $where?\n\nOnly pair if you opened this link from your own setup page and the key under Checks starts with ${link.pinStart}…")
                 .setPositiveButton("Pair") { _, _ -> send(link) }
                 .setNegativeButton("Cancel") { _, _ -> paste.setText("") } // the link holds the token
                 .setOnCancelListener { paste.setText("") }
@@ -203,10 +203,10 @@ class PhoneActivity : Activity() {
         super.onResume()
         val on = KeepAliveListener.isEnabled(this)
         status.text = if (on) {
-            "Stay connected: on. Android keeps this app running, so the computer can reach the watch through it. No notification is read."
+            "Stay connected is on. Cuff Code runs in the background to forward updates to your watch. It doesn’t read your notifications."
         } else {
-            "Stay connected: off. Android stops this app in the background, so news from the computer reaches the watch late. " +
-                "Allow Notification access for Cuff Code to keep it running. No notification is read."
+            "Stay connected is off. Updates may arrive late when the app is closed.\n\n" +
+                "Allow notification access to keep Cuff Code running in the background. It doesn’t read your notifications."
         }
         button.text = if (on) "Notification access settings" else "Allow notification access"
         showVersions()

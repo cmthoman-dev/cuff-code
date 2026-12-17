@@ -28,7 +28,7 @@ const list = path.join(D, 'agents-' + crypto.createHash('sha256').update(dir).di
 const agents = () => { try { return JSON.parse(fs.readFileSync(list, 'utf8')); } catch { return []; } };
 const note = (o) => fs.appendFileSync(path.join(D, 'calls.jsonl'), JSON.stringify({ args, dir, ...o }) + '\\n');
 if (args[0] === 'agents') console.log(JSON.stringify(agents()));
-else if (args[0] === 'auth') { const org = (fake.who || {})[dir]; console.log(JSON.stringify(org ? { loggedIn: true, orgId: org, email: org.slice(0, 4) + '@example.com' } : { loggedIn: false })); }
+else if (args[0] === 'auth') { const org = (fake.who || {})[dir]; console.log(JSON.stringify(org ? { loggedIn: true, orgId: org, subscriptionType: fake.plan, email: org.slice(0, 4) + '@example.com' } : { loggedIn: false })); }
 else if (args[0] === 'attach') {
   let text = '';
   process.stdin.on('data', (d) => { text += d; if (text.endsWith('\\r')) note({ text }); });
@@ -36,12 +36,21 @@ else if (args[0] === 'attach') {
 } else {
   note({});
   if (args[0] === '--bg') {
-    const id = args[args.indexOf('--resume') + 1];
+    const id = args.includes('--resume') ? args[args.indexOf('--resume') + 1] : crypto.randomUUID();
     fs.writeFileSync(list, JSON.stringify([...agents(), { pid: 4000, id: id.slice(0, 8), kind: 'background', sessionId: id, status: 'idle', startedAt: Date.now() }]));
     console.log('backgrounded ' + id.slice(0, 8));
   } else if (args[0] === 'stop') fs.writeFileSync(list, JSON.stringify(agents().filter((a) => a.id !== args[1])));
   else if (args.includes('--cloud')) console.log(JSON.stringify(fake.cloud || { ok: true }));
-  else if (args[0] === '-p') console.log(fake.turn || '{}');
+  else if (args[0] === '-p' && fake.replyFile) {
+    require('node:readline').createInterface({ input: process.stdin }).once('line', line => {
+      const input = JSON.parse(line);
+      note({ text: input.message.content });
+      const reply = { type: 'assistant', timestamp: new Date().toISOString(),
+        message: { role: 'assistant', content: [{ type: 'text', text: 'Received by Claude.' }], stop_reason: 'end_turn' } };
+      fs.appendFileSync(fake.replyFile, JSON.stringify(reply) + '\\n');
+      console.log(JSON.stringify({ type: 'result', subtype: 'success', result: 'Received by Claude.' }));
+    });
+  } else if (args[0] === '-p') console.log(fake.turn || '{}');
 }
 `;
 // Loaded into the bridge before it starts: its \`claude\` is the pretend one, and nothing goes out to the network.
@@ -67,7 +76,8 @@ function make() {
   let proc;
   let port;
   const b = {
-    root, at, sleep, encodeCwd, out: '',
+    root, at, sleep, encodeCwd, out: '', token: TOKEN,
+    get port() { return port; },
     fake(o) { fs.writeFileSync(at('fake', 'fake.json'), JSON.stringify(o)); },
     calls() { try { return fs.readFileSync(at('fake', 'calls.jsonl'), 'utf8').trim().split('\n').filter(Boolean).map((l) => JSON.parse(l)); } catch { return []; } },
     clearCalls() { try { fs.unlinkSync(at('fake', 'calls.jsonl')); } catch {} },
@@ -104,10 +114,12 @@ function make() {
     app(account) { fs.writeFileSync(at('desktop', 'config.json'), JSON.stringify({ lastKnownAccountUuid: account })); },
     async start(env = {}) {
       port = await freePort();
+      // Only the fixture decides which providers and features are enabled.
+      const inherited = Object.fromEntries(Object.entries(process.env).filter(([k]) => !/^CUFF_/i.test(k)));
       proc = spawn(process.execPath, [path.join(__dirname, 'bridge.js')], {
         stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true,
         env: {
-          ...process.env, NODE_OPTIONS: '--require ' + JSON.stringify(at('fake', 'preload.js').replace(/\\/g, '/')), FAKE_DIR: at('fake'),
+          ...inherited, NODE_OPTIONS: '--require ' + JSON.stringify(at('fake', 'preload.js').replace(/\\/g, '/')), FAKE_DIR: at('fake'),
           CUFF_CLAUDE_BIN: 'fake-claude', CLAUDE_CONFIG_DIR: at('cfg'), CUFF_STATE_DIR: at('state'), CUFF_DESKTOP_DIR: at('desktop'),
           CUFF_ACCOUNTS: '', CUFF_HOST: '127.0.0.1', CUFF_PORT: String(port), CUFF_TOKEN: TOKEN, CUFF_TRAY: '0', ...env,
         },

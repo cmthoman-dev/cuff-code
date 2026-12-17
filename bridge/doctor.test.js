@@ -77,6 +77,7 @@ function machine(o = {}) {
     },
     run: async (cmd, args, opts = {}) => {
       if (o.run) { const r = await o.run(cmd, args, opts); if (r !== undefined) return r; }
+      if (cmd === 'codex') return { code: 0, stdout: 'codex-cli' };
       if (/claude/.test(cmd)) { if (o.noClaude) throw Object.assign(new Error('ENOENT'), { code: 'ENOENT' }); return { code: 0, stdout: '2.1.0 (Claude Code)\n', stderr: '' }; }
       if (/powershell/.test(cmd)) {
         if (opts.env && opts.env.CUFF_NODE !== undefined) return { code: 0, stdout: JSON.stringify(o.firewallRules || []), stderr: '' };
@@ -435,4 +436,11 @@ test('node bridge/start.js --doctor: runs, exits 1 for a bridge that is not runn
   assert.match(r.stdout, /OK {4}node: /);
   assert.ok(!fs.existsSync(state), 'the doctor made the state folder');
   fs.rmSync(path.dirname(state), { recursive: true, force: true });
+});
+
+test('Codex-only installs check Codex without requiring Claude', async () => {
+  const r = await run({ files: config({ CUFF_CLAUDE: '0', CUFF_CODEX: '1' }), noClaude: true });
+  assert.strictEqual(r.claude, undefined);
+  assert.strictEqual(r.codex.status, 'OK');
+  assert.strictEqual((await run({ files: config({ CUFF_CLAUDE: '0' }) })).providers.status, 'FAIL');
 });
