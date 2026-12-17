@@ -106,6 +106,7 @@ function fake() {
       case 'thread/backgroundTerminals/list': return send({ data: history.get(threadId)?.[0]?.status !== 'inProgress' ? [] : [{ itemId: 'term', command: 'npm test', processId: '12' }] });
       case 'thread/read': return send({ thread: { parentThreadId: session, model: 'gpt-b' } });
       case 'thread/turns/list':
+        if (process.env.TEST_INBOX_TURN) return send({ data: [{ id: process.env.TEST_INBOX_TURN, items: [], status: 'interrupted' }] });
         if (transient && p.limit === 1) {
           transient = false;
           return write({ id, error: { message: 'Temporary read failure' } });

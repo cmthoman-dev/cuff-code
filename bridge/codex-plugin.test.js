@@ -42,6 +42,16 @@ test('Codex plugin publishes only the HTTPS MCP endpoint and removes stale confi
   const manifest = () => JSON.parse(fs.readFileSync(path.join(plugin, '.codex-plugin/plugin.json')));
   const file = path.join(plugin, manifest().mcpServers);
   assert.deepEqual(JSON.parse(fs.readFileSync(file)), { mcpServers: { 'cuff-code': { url: 'https://example.test/base/mcp' } } });
+  build(state, 'start.js', process.execPath, true);
+  const both = JSON.parse(fs.readFileSync(file)).mcpServers;
+  assert.equal(both['cuff-code'].url, 'https://example.test/base/mcp');
+  assert.equal(both['cuff-inbox'].args[1], 'mcp');
+  assert.equal(JSON.stringify(both).includes('private'), false);
+  const hooks = () => JSON.parse(fs.readFileSync(path.join(plugin, 'hooks/hooks.json'))).hooks;
+  assert.ok(hooks().PostToolUse && hooks().SessionStart);
+  build(state, 'start.js');
+  assert.deepEqual(Object.keys(JSON.parse(fs.readFileSync(file)).mcpServers), ['cuff-code']);
+  assert.equal(hooks().PostToolUse, undefined);
   setup('https://secret@example.test/');
   assert.throws(() => build(state, 'start.js'), /HTTPS/);
   setup('');

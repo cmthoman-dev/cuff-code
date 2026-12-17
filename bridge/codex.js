@@ -131,7 +131,7 @@ function messagePage(turns, n) {
   return { messages, clippedPrompt: { hash, time: clipped.time } };
 }
 
-function create({ autoSteer = false, desktopQueue = false, notify = () => {}, approval, permission = () => null, project = PROJECT, name = 'ChatGPT', state, home = process.env.CODEX_HOME || path.join(os.homedir(), '.codex'),
+function create({ watchInbox = false, autoSteer = false, desktopQueue = false, notify = () => {}, approval, permission = () => null, project = PROJECT, name = 'ChatGPT', state, home = process.env.CODEX_HOME || path.join(os.homedir(), '.codex'),
   bin = process.env.CUFF_CODEX_BIN || 'codex', cwd = process.env.CUFF_CODEX_CWD || os.homedir() } = {}) {
   const releasing = new Map(), turns = new Map(), sending = new Set(), loaded = new Set(), finished = new Map();
   const activity = require('./codex-activity.js').activity(project, notify, approval);
@@ -155,7 +155,10 @@ function create({ autoSteer = false, desktopQueue = false, notify = () => {}, ap
     for (const id of snapshot) if (!present.has(id)) ids.delete(id);
     if (!ids.size && handedOff.get(threadId) === ids) handedOff.delete(threadId);
   }
-  async function handoff(threadId, input, pending) {
+  const inbox = watchInbox && autoSteer && desktopQueue && project === PROJECT
+    ? require('./codex-inbox.js').createInbox({ call, handedOff, sending, queueFailed,
+        blocked: id => loaded.has(id) || !!activity.question(id).ask || !!permission(id) }) : null;
+  async function handoff(threadId, input, pending, offer) {
     if (!desktopQueue || pending) return defer(threadId, input, pending);
     if (activity.question(threadId).ask || permission(threadId)) throw fail(409, 'Answer the pending request first');
     // A read is safe to fall back from. Never retry a write whose outcome is unknown.
@@ -167,6 +170,7 @@ function create({ autoSteer = false, desktopQueue = false, notify = () => {}, ap
     }
     if (!Array.isArray(page?.data)) throw unavailable();
     if (page.nextCursor || page.data.length >= 10) throw fail(409, 'Codex queue is full');
+    const turnId = offer && inbox ? await inbox.latest(threadId).catch(() => null) : null;
     const clientUserMessageId = randomUUID();
     const result = await call('thread/queue/add', { threadId, input, clientUserMessageId })
       .catch(() => { throw fail(502, 'Check the Codex queue before sending again. Delivery is unconfirmed.'); });
@@ -177,6 +181,7 @@ function create({ autoSteer = false, desktopQueue = false, notify = () => {}, ap
     const ids = handedOff.get(threadId) || new Set();
     ids.add(entry.id);
     handedOff.set(threadId, ids);
+    if (turnId) inbox.track(threadId, turnId, entry, input[0].text);
     listings.clear();
     return threadId;
   }
@@ -444,6 +449,7 @@ function create({ autoSteer = false, desktopQueue = false, notify = () => {}, ap
       if (entry.items && (entry.complete || turn.status === 'inProgress')) turn.items = entry.items;
     }
     const last = data[0], done = finished.get(threadId);
+    if (inbox) for (const turn of data) inbox.forWatch(threadId, turn);
     const page = messagePage(data.reverse(), n);
     // Codex turn timestamps have second precision. Use the local completion time for a fast reply to a watch send.
     const tail = last?.items.at(-1);
@@ -488,6 +494,7 @@ function create({ autoSteer = false, desktopQueue = false, notify = () => {}, ap
     return id;
   }
   async function send(id, text, mark = WATCH_MARK, compact = false, queue = false, { pending, startCwd = cwd } = {}) {
+    let offer = !pending && mark === WATCH_MARK && !compact;
     // RC3 uses the same send for dictation, dimmed Reply and typed follow-ups.
     // Only steer the turn we own. A desktop writer still needs native handoff.
     if (autoSteer && id && !pending && mark === WATCH_MARK && !compact) {
@@ -495,6 +502,7 @@ function create({ autoSteer = false, desktopQueue = false, notify = () => {}, ap
         text = text.slice(6).trim();
         if (!text) throw fail(400, 'Add a message after /queue.');
         queue = true;
+        offer = false;
       } else if (turns.has(id) && interactive.has(id)) {
         if (activity.question(id).ask || permission(id)) throw fail(409, 'Answer the pending request first');
         await steer(id, turns.get(id), text);
@@ -530,19 +538,19 @@ function create({ autoSteer = false, desktopQueue = false, notify = () => {}, ap
           await refreshQueue(id);
           if (handedOff.has(id)) {
             if (!watch) throw fail(409, 'Codex is working');
-            return await handoff(id, input, pending);
+            return await handoff(id, input, pending, offer);
           }
         }
         const { data } = await call('thread/turns/list', { threadId, limit: 1 });
         if (pending && waiting.get(id) !== pending) return id;
         if (data[0]?.status === 'inProgress' || t.status?.type === 'active') {
-          if (watch && !loaded.has(id)) return await handoff(id, input, pending);
+          if (watch && !loaded.has(id)) return await handoff(id, input, pending, offer);
           throw fail(409, 'Codex is working');
         }
         if (!loaded.has(id)) {
           try { await call('thread/resume', { ...options, threadId }); }
           catch (e) {
-            if (watch && e.writerBusy) return await handoff(id, input, pending);
+            if (watch && e.writerBusy) return await handoff(id, input, pending, offer);
             throw e;
           }
         }
@@ -671,7 +679,7 @@ function create({ autoSteer = false, desktopQueue = false, notify = () => {}, ap
       else edits.add(id);
       return { ...current, watchMode: mode };
     }, usage,
-    tasks, helper, update: activity.update, question: activity.question, answer: activity.answer, compact: id => send(id, '', '', true), sessions, details, history, send, steer, rename, stop, reply,
+    inbox, tasks, helper, update: activity.update, question: activity.question, answer: activity.answer, compact: id => send(id, '', '', true), sessions, details, history, send, steer, rename, stop, reply,
     startRelay: (text, mark, startCwd) => send(null, text, mark, false, false, { startCwd }) };
 }
 

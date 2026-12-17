@@ -91,6 +91,7 @@ const claudeHome = claudeEnabled ? process.env.CLAUDE_CONFIG_DIR || path.join(os
 const { profiles, isCodex } = require('./codex-profiles.js');
 const codex = process.env.CUFF_CODEX === '1' ? profiles(STATE_DIR, {
   notify: codexNotify,
+  watchInbox: process.env.CUFF_CODEX_INBOX === '1',
   autoSteer: process.env.CUFF_CODEX_AUTO_STEER === '1',
   desktopQueue: process.env.CUFF_CODEX_DESKTOP_QUEUE === '1',
   approval: process.env.CUFF_CODEX_APPROVALS === '1' ? codexApproval : null,
@@ -6149,6 +6150,18 @@ const requestHandler = async (req, res) => {
       payload = { proof: crypto.createHmac('sha256', TOKEN).update('cuff-code-bridge:' + challenge).digest('hex') };
     } else {
     if (!authorized(req)) throw httpError(401, 'Bad token');
+    if (at === '/api/codex/inbox' && req.method === 'POST') {
+      const inbox = codex?.get('openai.codex').inbox;
+      if (!inbox || !setupLocal(req)) throw httpError(404, 'Inbox unavailable');
+      const body = await readBody(req, 2048);
+      if (body.op === 'notice') payload = inbox.notice(body.thread, body.turn);
+      else if (body.op === 'take') payload = await inbox.take(body.offer);
+      else if (body.op === 'ack') payload = inbox.acknowledge(body.receipt);
+      else throw httpError(400, 'Unknown inbox operation');
+      res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
+      res.end(JSON.stringify(payload));
+      return;
+    }
     noteApps(req.headers);
     // CUFF_LOG=1 prints each request, to see what the watch asks for and how often.
     if (process.env.CUFF_LOG === '1') console.log(`[${new Date().toISOString()}] ${req.method} ${String(req.url).slice(0, 90)}`);

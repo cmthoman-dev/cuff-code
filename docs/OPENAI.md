@@ -131,6 +131,16 @@ To save a message for the next turn, type `/queue` before it. With automatic ste
 
 Replies, pending questions and background completions can appear in **Updates** and through the phone's **Push new replies** link. Enable **Reply notifications** on the watch and allow notifications. The phone's backup check can pick up missed replies. A chat already open on the watch suppresses duplicate reply alerts.
 
+### Desktop watch replies (preview)
+
+Tap **Reply** as usual. During a local Desktop turn, Codex can pick up your message after a tool finishes. Long commands or stretches of reasoning can delay pickup. Use `/queue` to save a message for the next turn.
+
+For a local test, run the updated bridge with `CUFF_CODEX_DESKTOP_QUEUE=1`, `CUFF_CODEX_AUTO_STEER=1` and `CUFF_CODEX_INBOX=1`. From the checkout, run `node bridge/codex-plugin.js codex <state-folder> <installed-start.js> --inbox` with your actual paths. This adds the local inbox alongside the startup hook and any configured MCP endpoint. Review the hooks under **Settings → Hooks**. Codex may ask to use `take_watch_reply` and `ack_watch_reply`. Approving only those two for repeated use keeps other tool permissions unchanged. Open a fresh chat to load the tools. Starting chats over MCP has separate [write and start settings](MCP.md).
+
+The preview covers the default local Codex profile. The hook offers a message only to the matching turn. Codex gets the text as a tool result after the bridge confirms removal from the queue. The watch shows acknowledged replies while the bridge keeps them in memory (up to 64). Desktop won’t show them as separate user messages.
+
+If Codex skips pickup, the message stays queued. If pickup succeeds but confirmation fails, check the conversation before resending. The bridge won’t replay it automatically. To turn the preview off, unset `CUFF_CODEX_INBOX`, restart the bridge and reinstall the plugin without `--inbox`.
+
 ### Interactive requests
 
 A watch-started chat can present supported Codex questions as buttons or take a typed or dictated answer. Secret questions are excluded. Set `CUFF_CODEX_APPROVALS` to `1` and restart the bridge to enable watch prompts and the permission picker. When a command needs approval, **Allow** runs it once and **Deny** blocks it. With prompts off, the bridge blocks commands that require approval. **Review the entire command and folder before allowing it.** No answer within five minutes declines the request. Network policy changes, session-wide grants, file-change approvals and additional permission requests are unsupported. MCP relays do not receive interactive approvals.
