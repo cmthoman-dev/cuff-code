@@ -19,6 +19,14 @@ import org.robolectric.annotation.Config
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34])
 class BridgeTest {
+    @Test fun waitTitlesIdentifyNewCodexChats() {
+        val wait = org.json.JSONObject().put("project", "openai.codex")
+        assertEquals("Codex", Waits.title(wait))
+        assertEquals("Codex", Waits.title(wait.put("project", "openai.codex.work")))
+        assertEquals("Fix the build", Waits.title(wait.put("title", "Fix the build")))
+        assertEquals("Claude", Waits.title(org.json.JSONObject()))
+    }
+
     private val context: Context get() = RuntimeEnvironment.getApplication()
     private val home = "https://192.168.1.5:8477"
     // Made-up pins: 43 characters of base64url, as the bridge writes them.

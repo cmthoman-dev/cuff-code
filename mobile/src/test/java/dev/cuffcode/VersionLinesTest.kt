@@ -26,7 +26,7 @@ class VersionLinesTest {
 
     @Test fun aBridgeThatHasNotHeardFromTheWatchSaysThat() {
         val got = Versions.of(JSONObject("""{"version":"2.2.0","channel":"git","apps":{"watch":"","phone":"2.2.0"}}"""))
-        assertEquals("Phone app: 2.2.0\nWatch app: the bridge has not heard from it yet\nBridge: 2.2.0 · git checkout", VersionLines.of("2.2.0", got))
+        assertEquals("Phone app: 2.2.0\nWatch app: version not reported yet\nBridge: 2.2.0 · git checkout", VersionLines.of("2.2.0", got))
         // A bridge from before it kept the apps' versions says only its own.
         assertEquals(Versions(bridge = "2.1.0", channel = "release"), Versions.of(JSONObject("""{"version":"2.1.0","channel":"release"}""")))
     }

@@ -135,7 +135,7 @@ fun ScalingLazyListScope.answerQuestions(
             RowChip(AnswerQuestions.optionLabel(q, chosen, n), null, primary = n in chosen.picks, enabled = !busy) { onTap(n) }
         }
     }
-    item(key = "$key:other") { RowChip("Other…", AnswerQuestions.otherHint(chosen), primary = chosen.other.isNotBlank(), enabled = !busy, onClick = onOther) }
+    if (q.allowOther) item(key = "$key:other") { RowChip(if (q.freeText) "Answer" else "Other…", AnswerQuestions.otherHint(chosen), primary = chosen.other.isNotBlank(), enabled = !busy, onClick = onOther) }
     if (!AnswerQuestions.settles(q) || AnswerQuestions.complete(chosen) && !last) {
         item(key = "$key:done") { RowChip(if (last) "Send answer" else "Next question", null, primary = true, enabled = !busy && AnswerQuestions.complete(chosen), onClick = onDone) }
     }

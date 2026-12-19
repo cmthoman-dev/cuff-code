@@ -79,7 +79,18 @@ data class ModelInfo(
     val thread: Boolean = false,
     /** One of the bridge's background sessions: the watch can compact it. */
     val rc: Boolean = false,
-)
+    val effortsByModel: Map<String, List<String>> = emptyMap(),
+    val watchMode: String = "",
+    val reportedEffort: String = "",
+    val watchFolder: String = "",
+    val defaultEfforts: Map<String, String> = emptyMap(),
+) {
+    fun levels(id: String) = effortsByModel[id] ?: efforts
+    fun effortFor(id: String, selected: String): String =
+        selected.takeIf { it in levels(id) } ?: defaultEfforts[id] ?: levels(id).firstOrNull().orEmpty()
+}
+data class ClippedPrompt(val hash: String, val time: Long)
+
 /**
  * [cloud] is the session's Remote Control id when the desktop app has it open. [context] is how
  * full its context window is, in percent, or -1 when the bridge can't tell.
@@ -100,6 +111,12 @@ data class Thread(
     val permission: PermissionPrompt? = null,
     /** The rings' figures as the bridge had them when it gave the chat (its context is in [context]); null from an older bridge. */
     val usage: Usage? = null,
+    val queued: Int = 0,
+    val canQueue: Boolean = false,
+    val desktop: Boolean = false,
+    val queueFailed: Boolean = false,
+    val queueFailedAt: Long = 0,
+    val clippedPrompt: ClippedPrompt? = null,
 )
 
 /**
@@ -120,7 +137,7 @@ data class PermissionOption(val label: String, val detail: String)
  */
 data class PendingQuestion(val tool: String, val answerable: Boolean, val questions: List<AskedQuestion>)
 
-data class AskedQuestion(val question: String, val header: String, val multiSelect: Boolean, val options: List<AskedOption>)
+data class AskedQuestion(val question: String, val header: String, val multiSelect: Boolean, val options: List<AskedOption>, val allowOther: Boolean = true, val freeText: Boolean = false)
 
 data class AskedOption(val label: String, val description: String)
 
@@ -159,7 +176,10 @@ data class Account(val id: String, val name: String, val weekly: Int, val email:
     val fiveHour: Int = -1, val fiveResets: Long = 0, val fableResets: Long = 0,
     /** When the bridge read these figures. */
     val at: Long = 0,
-)
+    val plan: String = "", val workspace: String = "",
+) {
+    val codex get() = Paths.isCodex(id)
+}
 
 /**
  * One line of a project's chat. SENT: you to the coordinator. REPLY: a Claude app notification from
@@ -204,8 +224,16 @@ data class Helper(val agent: String, val title: String, val kind: String, val up
 
 data class Helpers(val sessions: List<Item>, val agents: List<Helper>)
 
+enum class ChatProvider(val label: String) {
+    ANTHROPIC("Anthropic"), OPENAI("OpenAI");
+
+    fun accounts(home: Home) = home.accounts.filter { it.codex == (this == OPENAI) }
+}
+
 /** [weekly] is the plan's weekly usage as a percentage of its limit, or -1 when not known. */
-data class Home(val sessions: List<Item>, val projects: List<ClaudeProject>, val quick: Int, val quickId: String, val weekly: Int = -1, val accounts: List<Account> = emptyList(), val sameLogins: List<String> = emptyList())
+data class Home(val sessions: List<Item>, val projects: List<ClaudeProject>, val quick: Int, val quickId: String, val weekly: Int = -1, val accounts: List<Account> = emptyList(), val sameLogins: List<String> = emptyList(), val codex: Boolean = false) {
+    val providers get() = ChatProvider.entries.filter { it.accounts(this).isNotEmpty() }
+}
 
 /** The choices for [Settings.voicePause]. */
 val VOICE_PAUSES = listOf(1, 2, 3, 5)
@@ -245,8 +273,16 @@ class Settings(context: Context) {
     fun pairedWith(link: BridgeUrl.Link): Boolean = url == link.url && pin == link.pin && token == link.token
 
     fun pair(link: BridgeUrl.Link) {
-        prefs.edit().putString("url", link.url).putString("pin", link.pin).apply()
+        val edit = prefs.edit()
+        if (url != link.url || pin != link.pin) ChatProvider.entries.forEach { edit.remove("newChat." + it.name) }
+        edit.putString("url", link.url).putString("pin", link.pin).apply()
         secrets.put("token", link.token)
+    }
+
+    fun selectedAccount(provider: ChatProvider) = prefs.getString("newChat." + provider.name, null).orEmpty()
+
+    fun selectAccount(provider: ChatProvider, id: String) {
+        prefs.edit().putString("newChat." + provider.name, id).apply()
     }
 
     /** Whether a token is set, without opening it: nothing waits for the keystore to find that out. */
@@ -373,6 +409,8 @@ val TEXT_WIDTHS = listOf("Wide" to 10, "Medium" to 14, "Narrow" to 20, "Narrowes
 
 object Paths {
     const val HOME = "/api/home"
+    const val CODEX = "openai.codex"
+    fun isCodex(project: String) = project == CODEX || project.startsWith("$CODEX.")
     const val PROJECTS = "/api/projects"
     /** Chats archived from the watch or in the Claude app. */
     const val ARCHIVED = "/api/archived"
@@ -389,7 +427,7 @@ object Paths {
  * that holds something else). It is the watch's ordinary error: a screen shows [message] with its
  * Retry, as it does when the bridge can't be reached. Not a crash.
  */
-class BadReply(cause: Throwable? = null) : Exception("The bridge sent an answer the watch can't read. Is it the same version as the app?", cause)
+class BadReply(cause: Throwable? = null) : Exception("Can’t read the response. Check that the app and bridge versions match.", cause)
 
 /** Reads the bridge's answer with [read]; a field missing or of the wrong kind becomes a [BadReply]. */
 inline fun <T> readReply(read: () -> T): T = try {
@@ -399,6 +437,11 @@ inline fun <T> readReply(read: () -> T): T = try {
 }
 
 object Parse {
+    fun clippedPrompt(o: JSONObject): ClippedPrompt? = o.optJSONObject("clippedPrompt")?.let {
+        val hash = it.optString("hash")
+        if (hash.isEmpty() || !it.has("time")) null else ClippedPrompt(hash, it.optLong("time"))
+    }
+
     private fun JSONArray.objects() = List(length()) { getJSONObject(it) }
     private fun JSONArray?.strings() = if (this == null) emptyList() else List(length()) { optString(it) }
 
@@ -430,6 +473,13 @@ object Parse {
             o.optString("problem"),
             o.optBoolean("thread"),
             o.optBoolean("rc"),
+            o.optJSONArray("models")?.objects().orEmpty().filter { it.has("efforts") }
+                .associate { it.getString("id") to it.optJSONArray("efforts").strings() },
+            o.optString("watchMode"),
+            o.optString("reportedEffort"),
+            o.optString("watchFolder"),
+            o.optJSONArray("models")?.objects().orEmpty().filter { it.has("defaultEffort") }
+                .associate { it.getString("id") to it.optString("defaultEffort") },
         )
     }
 
@@ -476,9 +526,11 @@ object Parse {
             val now = System.currentTimeMillis()
             Account(it.getString("id"), it.optString("name"), u?.optInt("weekly", -1) ?: -1, it.optString("email"), u?.optLong("resets") ?: 0, it.optBoolean("app"),
                 if (fable >= 0 && fableResets in 1 until now) 0 else fable,
-                if (five >= 0 && fiveResets in 1 until now) 0 else five, fiveResets, fableResets, u?.optLong("at") ?: 0)
+                if (five >= 0 && fiveResets in 1 until now) 0 else five, fiveResets, fableResets, u?.optLong("at") ?: 0,
+                it.optString("plan"), it.optString("workspace"))
         },
         o.optJSONArray("sameLogins")?.objects().orEmpty().map { it.optString("name") + " is on the same account as " + it.optString("of") },
+        o.optBoolean("codex"),
     )
 
     private fun entry(o: JSONObject): FeedEntry {
@@ -530,9 +582,10 @@ object Parse {
                 AskedQuestion(
                     q.getString("question"), q.optString("header"), q.optBoolean("multiSelect"),
                     q.getJSONArray("options").objects().map { AskedOption(it.getString("label"), it.optString("description")) },
+                    q.optBoolean("allowOther", true), q.optBoolean("freeText"),
                 )
             }
-            if (tool.isEmpty() || questions.isEmpty() || questions.any { it.options.isEmpty() }) null
+            if (tool.isEmpty() || questions.isEmpty() || questions.any { it.options.isEmpty() && !(it.freeText && it.allowOther) }) null
             else PendingQuestion(tool, o.optBoolean("answerable"), questions)
         } catch (e: org.json.JSONException) {
             null
@@ -677,7 +730,7 @@ class Api(private val settings: Settings, private val context: Context) {
     /** The rings' figures as a path the bridge keeps current: weekly usage no older than [maxAge] seconds. */
     fun usagePath(project: String, session: String, maxAge: Int): String {
         var path = "/api/usage?max=${maxOf(maxAge, 60)}"
-        if (session.isNotEmpty()) path += "&project=${Paths.enc(project)}&session=${Paths.enc(session)}"
+        if (session.isNotEmpty() || Paths.isCodex(project)) path += "&project=${Paths.enc(project)}&session=${Paths.enc(session)}"
         return path
     }
 
@@ -689,8 +742,8 @@ class Api(private val settings: Settings, private val context: Context) {
     suspend fun home(): Home = Parse.home(get(Paths.HOME))
 
     /** Stops the turn a chat the bridge runs is in. */
-    suspend fun stop(project: String, session: String) {
-        request("/api/stop", JSONObject().put("project", project).put("session", session))
+    suspend fun stop(project: String, session: String, queueOnly: Boolean = false) {
+        request("/api/stop", JSONObject().put("project", project).put("session", session).apply { if (queueOnly) put("queueOnly", true) })
     }
 
     /** Puts a chat away from the watch's lists, or brings it back. */
@@ -709,9 +762,10 @@ class Api(private val settings: Settings, private val context: Context) {
     fun savedHome(): JSONObject? = store.getString("home", null)?.let { runCatching { JSONObject(it) }.getOrNull() }
 
     /** The last messages of a session, or of one of its helper agents when [agent] is set. */
-    suspend fun thread(project: String, session: String, agent: String = ""): Thread {
+    suspend fun thread(project: String, session: String, agent: String = "", fresh: Boolean = false): Thread {
         val path = threadPath(project, session, agent)
-        val o = kept(path)
+        // Ask for the full reply and its version so later live patches have a base.
+        val o = if (fresh) request("$path&v=", null).also { Live.put(path, it) } else kept(path)
         threads[path]?.let { (from, thread) -> if (from === o) return thread } // nothing changed since
         return withContext(Dispatchers.Default) { threadOf(o) }.also {
             if (threads.size > 12) threads.keys.firstOrNull { k -> k != path }?.let { k -> threads.remove(k) }
@@ -737,7 +791,7 @@ class Api(private val settings: Settings, private val context: Context) {
         val messages = List(a.length()) { a.getJSONObject(it) }.map {
             Message(it.getString("role") == "user", it.getString("text"), it.optString("label"), it.optLong("time"), Parse.cards(it.optJSONArray("cards")))
         }
-        Thread(messages, o.getBoolean("busy"), o.optString("error"), o.optString("cloud"), o.optInt("context", -1), o.optString("ask"), o.optString("model"), Parse.pending(o.optJSONObject("pending")), Parse.permission(o.optJSONObject("permission")), o.optJSONObject("usage")?.let(::usageOf))
+        Thread(messages, o.getBoolean("busy"), o.optString("error"), o.optString("cloud"), o.optInt("context", -1), o.optString("ask"), o.optString("model"), Parse.pending(o.optJSONObject("pending")), Parse.permission(o.optJSONObject("permission")), o.optJSONObject("usage")?.let(::usageOf), o.optInt("queued"), o.optBoolean("canQueue"), o.optBoolean("desktop"), o.optBoolean("queueFailed"), o.optLong("queueFailedAt"), Parse.clippedPrompt(o))
     }
 
     /** A chat's task list and the background jobs it started (the chat's second page). */
@@ -855,18 +909,23 @@ class Api(private val settings: Settings, private val context: Context) {
     suspend fun setModel(project: String, session: String, model: String, effort: String): ModelInfo =
         Parse.model(request("/api/model", JSONObject().put("project", project).put("session", session).put("model", model).put("effort", effort)))
 
-    /** Sends a prompt; returns the session id (newly created when [session] is null). */
-    suspend fun send(project: String, session: String?, text: String): String {
+    suspend fun watchMode(project: String, session: String, mode: String): ModelInfo =
+        Parse.model(request("/api/model", JSONObject().put("project", project).put("session", session).put("watchMode", mode)))
+
+    data class Sent(val session: String, val at: Long)
+    suspend fun send(project: String, session: String?, text: String, queue: Boolean = false): Sent {
         val body = JSONObject().put("project", project).put("text", text)
+        if (queue && Paths.isCodex(project)) body.put("queue", true)
         if (session != null) body.put("session", session)
-        else if (newAccount.isNotEmpty()) body.put("account", newAccount)
+        else if (!Paths.isCodex(project) && newAccount.isNotEmpty()) body.put("account", newAccount)
         val reply = request("/api/send", body)
-        sentAt = reply.optLong("at")
-        return readReply { reply.getString("session") }
+        val result = readReply { Sent(reply.getString("session"), reply.optLong("at")) }
+        sentAt = result.at
+        return result
     }
 
     /** The account a new chat starts on (its organization id); empty for the bridge's usual one. */
-    @Volatile var newAccount = ""
+    private val newAccount get() = settings.selectedAccount(ChatProvider.ANTHROPIC)
 
     /** The bridge's clock when it took the last message sent from here. */
     @Volatile var sentAt = 0L
@@ -988,7 +1047,7 @@ class Api(private val settings: Settings, private val context: Context) {
     private suspend fun request(path: String, body: JSONObject?): JSONObject = withContext(Dispatchers.IO) {
         val base = settings.url
         // Not paired, or paired before the bridge used https: nothing is asked (it would be refused).
-        if (!settings.configured) throw BridgeTls.NotPaired("Pair the watch again: scan the code on the bridge's setup page with the phone app")
+        if (!settings.configured) throw BridgeTls.NotPaired("Pair again. Use your phone to scan the code from the bridge setup page.")
         val (code, text) = when {
             !settings.viaPhone -> direct(base + path, body)
             // The phone couldn't reach the bridge a moment ago and the watch's own Wi-Fi could: stay on that.
@@ -1072,8 +1131,8 @@ class Api(private val settings: Settings, private val context: Context) {
         node = ""
         // Not connected: the request never left, so it can safely be made another way (see [request]).
         val away = (e.cause as? com.google.android.gms.common.api.ApiException)?.statusCode == 4000 // TARGET_NODE_NOT_CONNECTED
-        if (away) throw PhoneAway("Can't reach the Cuff Code app on the phone")
-        throw Exception("Can't reach the Cuff Code app on the phone")
+        if (away) throw PhoneAway("Can’t reach Cuff Code on your phone")
+        throw Exception("Can’t reach Cuff Code on your phone")
     } catch (e: TimeoutException) {
         throw Exception("The phone didn't answer")
     }

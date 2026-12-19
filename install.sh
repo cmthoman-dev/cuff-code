@@ -3,30 +3,33 @@
 #
 # UNTESTED on macOS and Linux: it was written and checked for syntax (bash -n) on Windows, where it
 # cannot be run. The project is used on Windows; see docs/SETUP.md ("What each system needs"). Read it
-# first and expect to fix something. It covers only the bridge and pairing: no dictation and no computer
-# voice (Windows-only today), and it does not install the cuff-code plugin (its hooks are plain sh and
-# Node.js, so it should work here, but that is untested; see docs/SETUP.md, step 2).
+# first. Dictation and computer voice require Windows.
 #
 # Run it from a clone or an unpacked release (never piped from the web):
 #   ./install.sh --dry-run      shows each step and what it would do, changes nothing
 #   ./install.sh                asks before each step that changes the computer
 #   ./install.sh --yes          does not ask (unattended)
+#   --provider claude|codex|both   choose providers (default: saved choice or Claude)
+#   --codex-plugin             install a startup hook for local Codex sessions
 #   --lan                       let your phone reach the bridge over your home network (https, pinned by the pairing code)
 #   --port N                    the bridge's port, saved in config.json if it has none yet (default 8477)
 #   --state-dir DIR             the bridge's folder for this run (default ~/.cuffcode)
 #   --no-start / --no-browser   do not start the bridge / do not open the setup page
 #
-# Claude Code is required and must be installed first: it does not come with Cuff Code.
+# Install and sign in to the CLIs you select before running setup.
 #
-# What it never does: install Node.js, Claude Code or git for you (it prints the publisher's page and
-# stops); use sudo (a firewall change is printed for you to run); change a setting or token you already have.
+# What it never does: install Node.js, provider CLIs or git for you (it prints the publisher's page and
+# stops); use sudo (a firewall change is printed for you to run); replace a token.
 set -euo pipefail
 
+PROVIDER=""; PROVIDER_KEYS=""; CODEX_PLUGIN=0
 DRY=0; YES=0; LAN=0; PORT_ARG=0; STATE_ARG=""; NO_START=0; NO_BROWSER=0
 while [ $# -gt 0 ]; do
   case "$1" in
     --dry-run) DRY=1 ;;
     --yes) YES=1 ;;
+    --provider) PROVIDER="${2:?Choose claude, codex or both}"; shift ;;
+    --codex-plugin) CODEX_PLUGIN=1 ;;
     --lan) LAN=1 ;;
     --port) PORT_ARG="${2:-}"; shift ;;
     --state-dir) STATE_ARG="${2:-}"; shift ;;
@@ -77,7 +80,29 @@ say ""; say "== Checking what you need"
 MISSING=""
 if command -v node >/dev/null 2>&1 && node_ok; then ok "Node.js $(node --version)"; else MISSING="$MISSING\n  Node.js 18 or later: https://nodejs.org/en/download"; fi
 CLAUDE_BIN="${CUFF_CLAUDE_BIN:-claude}"
-if command -v "$CLAUDE_BIN" >/dev/null 2>&1; then ok "Claude Code $("$CLAUDE_BIN" --version 2>/dev/null | head -n 1)"; else MISSING="$MISSING\n  Claude Code (required, and not part of Cuff Code: install it first, then sign in with: claude auth login): https://claude.com/claude-code"; fi
+CODEX_BIN="${CUFF_CODEX_BIN:-codex}"
+if [ -z "$PROVIDER" ]; then
+  PROVIDER=claude
+  if [ -f "$STATE/config.json" ] && node_ok; then
+    PROVIDER="$(node -e 'const c=JSON.parse(require("fs").readFileSync(process.argv[1],"utf8").replace(/^\uFEFF/,"")); console.log(String(c.CUFF_CLAUDE)==="0"?"codex":String(c.CUFF_CODEX)==="1"?"both":"claude")' "$STATE/config.json")"
+  fi
+else
+  case "$PROVIDER" in
+    claude) PROVIDER_KEYS="CUFF_CLAUDE=1 CUFF_CODEX=0" ;;
+    codex) PROVIDER_KEYS="CUFF_CLAUDE=0 CUFF_CODEX=1" ;;
+    both) PROVIDER_KEYS="CUFF_CLAUDE=1 CUFF_CODEX=1" ;;
+    *) say "Choose --provider claude, codex or both."; exit 2 ;;
+  esac
+fi
+if [ "$PROVIDER" != codex ]; then
+  if command -v "$CLAUDE_BIN" >/dev/null 2>&1; then ok "Claude Code $("$CLAUDE_BIN" --version 2>/dev/null | head -n 1)"; else MISSING="$MISSING\n  Claude Code: https://claude.com/claude-code"; fi
+fi
+if [ "$PROVIDER" != claude ]; then
+  say "Paired watches and approved MCP readers can read your local Codex chats."
+  if command -v "$CODEX_BIN" >/dev/null 2>&1 && "$CODEX_BIN" --version; then ok "Codex CLI"; else MISSING="$MISSING\n  Install the Codex CLI and sign in with codex login."; fi
+elif [ "$CODEX_PLUGIN" = 1 ]; then
+  say "Choose --provider codex or both to install the Codex plugin."; exit 2
+fi
 if command -v git >/dev/null 2>&1; then ok "$(git --version)"; else MISSING="$MISSING\n  git: https://git-scm.com/downloads"; fi
 if [ -n "$MISSING" ]; then
   say ""; say "[!!]   Missing, and not installed for you. Get each from its publisher, then run this again:"
@@ -98,7 +123,7 @@ if [ -f "$STATE/token" ] && [ "$(mode_of "$STATE/token")" != "600" ]; then
 fi
 
 # ---- 3. settings, only where missing (node does the JSON, so nothing already there is rewritten) ----
-WANT=""
+WANT="$PROVIDER_KEYS"
 [ "$PORT_ARG" -le 0 ] || [ "$PORT_ARG" = 8477 ] || WANT="$WANT CUFF_PORT=$PORT_ARG"
 [ "$LAN" = 0 ] || WANT="$WANT CUFF_HOST=0.0.0.0"
 merge() { # merge dry|write KEY=VALUE...: prints what is missing; writes it only with "write"
@@ -113,7 +138,7 @@ const added = [];
 for (const p of pairs) {
   const i = p.indexOf('=');
   const k = p.slice(0, i), v = p.slice(i + 1);
-  if (k in cfg) continue;
+  if (k in cfg && (!['CUFF_CODEX','CUFF_CLAUDE'].includes(k) || String(cfg[k]) === v)) continue;
   cfg[k] = /^\d+$/.test(v) ? Number(v) : v;
   added.push(k + ' = ' + v);
 }
@@ -142,12 +167,19 @@ if [ -n "$WANT" ]; then
   # shellcheck disable=SC2086
   if ! TODO="$(merge dry $WANT)"; then say "[!!]   $STATE/config.json is not valid JSON; it is left alone. Fix it, then run this again."; exit 1; fi
   if [ -z "$TODO" ]; then ok "config.json already has every setting this run needs."
-  elif confirm "Save settings in config.json" "Adds these to $STATE/config.json (nothing already in it is changed):
+  elif confirm "Save settings in config.json" "Save these settings in $STATE/config.json:
 $TODO$([ "$LAN" = 0 ] || printf '\n   The bridge then listens on your home network, over https with its own certificate (the pairing code pins its key).')"; then
     mkdir -p "$STATE"; chmod 700 "$STATE"
     # shellcheck disable=SC2086
     merge write $WANT >/dev/null; CHANGED=$((CHANGED + 1)); CONFIG_CHANGED=1; ok "Saved."
+  elif [ -n "$PROVIDER_KEYS" ] && [ "$DRY" = 0 ]; then
+    say "Provider selection was not saved. Setup stopped."; exit 1
   fi
+fi
+
+if [ "$CODEX_PLUGIN" = 1 ] && confirm "Install the Codex plugin" "Start the bridge when a local Codex chat starts or resumes. Review it with /hooks in Codex."; then
+  node "$ROOT/bridge/codex-plugin.js" "$CODEX_BIN" "$STATE" "$ROOT/bridge/start.js"
+  CHANGED=$((CHANGED + 1))
 fi
 
 # The port the bridge will use: the environment, then config.json, then --port, then 8477 (the bridge's own order).
@@ -166,7 +198,7 @@ STARTED=0
 if [ "$NO_START" = 1 ]; then say ""; say "Not starting the bridge (--no-start)."
 elif port_open "$EFFECTIVE_PORT" && [ "$CONFIG_CHANGED" = 0 ]; then ok "The bridge is already running on port $EFFECTIVE_PORT."
 elif port_open "$EFFECTIVE_PORT"; then
-  if confirm "Restart the bridge" "A setting it reads at start was just saved. A restart does not cut off Claude chats it runs." "node bridge/start.js --restart"; then
+  if confirm "Restart the bridge" "Finish any active turns before restarting to apply your changes." "node bridge/start.js --restart"; then
     node "$ROOT/bridge/start.js" --restart; STARTED=1; CHANGED=$((CHANGED + 1))
   fi
 elif confirm "Start the bridge" "Starts the bridge in the background (node bridge/start.js) on port $EFFECTIVE_PORT. It makes its token on the first start (mode 600) in the folder above. Stop it with: node bridge/start.js --stop" "node bridge/start.js"; then

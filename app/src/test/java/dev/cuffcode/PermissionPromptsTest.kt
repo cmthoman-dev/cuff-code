@@ -17,6 +17,10 @@ import org.robolectric.annotation.Config
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34])
 class PermissionPromptsTest {
+    @Test fun codexPromptNamesTheRightAssistant() {
+        assertTrue(PermissionPrompts.sent(PermissionPrompts.Answer(false), false, "Codex").contains("Codex"))
+    }
+
     private val sent = """{"id":"perm1","tool":"Bash","text":"npm test","where":"trail","more":1,
         "options":[{"label":"Always allow","detail":"Bash(npm test:*) · this project"},{"label":"Allow all edits","detail":"this session"}]}"""
 

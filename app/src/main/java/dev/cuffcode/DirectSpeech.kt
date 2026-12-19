@@ -45,7 +45,7 @@ object DirectSpeech {
      */
     fun open(base: String, token: String, pin: String, pause: Double, connectMs: Int, sample: Boolean = false): Open {
         // https only: plain http is refused before anything is opened.
-        if (!BridgeTls.isHttps(base)) throw BridgeTls.NotPaired("The bridge is reached over https only: pair the watch again")
+        if (!BridgeTls.isHttps(base)) throw BridgeTls.NotPaired("The bridge requires HTTPS. Pair your watch again.")
         val u = URL(path(base, pause, sample))
         val port = if (u.port > 0) u.port else 443
         val raw = Socket()

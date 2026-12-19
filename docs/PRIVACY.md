@@ -1,26 +1,12 @@
 # Privacy: what is kept, where, and what leaves
 
-Cuff Code has three parts: the watch app, the phone app and the bridge on your computer. This
-page says what personal data each one handles, where it is kept, what is sent out, and how to
-delete it all. It describes what the code does; if you change the settings it describes, the
-answers change with them. It is not legal advice and it is not a privacy policy for a service,
-because there is no service: the project runs nothing for you.
+Your phone and watch connect to the bridge on your computer. Cuff Code has no telemetry or analytics.
 
-**The short version.**
-
-- Cuff Code's own code has **no telemetry and no analytics**, and no account with the project.
-  The watch and phone apps talk only to the bridge address you paired them with. The bridge talks
-  to Anthropic (through the Claude CLI, and in three places with the CLI's own login), and downloads
-  the things you ask it to set up.
-- **Your voice is processed on your computer.** The microphone audio never leaves your home network
-  and is not saved. What you dictate becomes text, and text you send goes to Claude, so it goes to
-  Anthropic.
-- A few libraries the project uses have their own network behaviour (a Google component in the
-  phone app, ONNX Runtime and Hugging Face libraries in the speech server). They are described
-  [below](#what-leaves-your-computer-and-your-phone); the speech server is started with the
-  telemetry switches the publishers document turned off.
-- Between the phone (or watch) and the bridge the traffic is **https**, with the bridge's own
-  certificate, whose key the pairing code pins. See [the note](#https-on-your-home-network).
+- Your chosen provider receives the messages you send. Claude Code uses Anthropic. Codex uses your local Codex profile.
+- The computer's dictation server processes audio locally. When you send the transcript, it goes to the provider for that chat.
+- Pairing pins the bridge's HTTPS certificate key. See [how pairing works](#https-on-your-home-network).
+- Enabling Codex makes local chats visible to paired watches and approved MCP readers. Installing the optional Codex plugin adds a startup command. It grants no access to conversations by itself.
+- [Network activity](#what-leaves-your-computer-and-your-phone) includes the provider connections, library downloads and the phone's Google services.
 
 ## Contents
 
@@ -162,9 +148,8 @@ Dictated audio and chat text are not stored.
 
 Things the project does **not** do: it has no server of its own, no calls home, no update check,
 and no analytics or crash-reporting library of its own in either app (the one component in the
-phone app that reports metrics is Google's code scanner, in the table above). The apps talk to the
-bridge address you gave them and to no other: the phone app only makes requests for the watch to
-the bridge the watch is paired with.
+phone app that reports metrics is Google's code scanner, in the table above). The apps connect only to the
+paired bridge. Your phone checks the destination before forwarding a watch request.
 
 ### The Claude CLI's saved login
 
@@ -306,3 +291,9 @@ Linux (where there is no script).
 
 The project has no copy of any of this to delete: nothing is stored anywhere except on your own
 computer, phone and watch, and with the services named above.
+
+## Optional OpenAI connections
+
+[Connecting ChatGPT](OPENAI.md) lets the approved client read bridge chats. Enabling local Codex also shares recent chat text, folder details, model, usage and account details across signed-in profiles with paired devices and existing MCP readers. Messages sent to Codex are processed through the local Codex profile and its configured tools. The bridge reads the tail of local Codex session logs for context and model details. It saves pending model selections in `<profile-id>-models.json` under bridge state. Added Codex homes there can contain sign-in data and private history. Removing an added account signs it out and retains its folder under `removed-codex-accounts`. MCP writes include message text in the local audit log.
+
+For enabled Codex accounts, task descriptions, command lines and helper status may also be visible to paired devices and approved MCP readers. The bridge holds queued messages and pending questions in memory. Optional one-time command approvals are described in [Interactive requests](OPENAI.md#interactive-requests).

@@ -1,10 +1,6 @@
 # The bridge
 
-`bridge/bridge.js` is a Node server in one file (plus the small `qr.js`, `tasks.js`, `chat-lines.js`, `decisions.js`, `answers.js` and `permissions.js` beside it) with no dependencies. It runs on the computer where
-Claude Code is installed and signed in, reads Claude Code's and the Claude desktop app's session
-files there, and runs the `claude` CLI for what the watch sends. How it fits with the watch, the
-phone and the speech servers: [ARCHITECTURE.md](ARCHITECTURE.md). Installing it:
-[SETUP.md](SETUP.md).
+The bridge runs on the computer where you use Claude Code or Codex. It connects your paired devices to the local CLI for each provider you enable. See [setup](SETUP.md), [Codex accounts and startup](OPENAI.md) and the [architecture overview](ARCHITECTURE.md).
 
 ## Contents
 
@@ -262,32 +258,33 @@ the installer of the new version with `-Dictation` / `-Tts` when a release chang
 
 ## Setup page
 
-On the bridge computer, double-click the Cuff Code icon in the notification area (Windows), or run
-`node bridge/start.js --setup` (Windows: `bridge\start.ps1 -Setup`). It edits the settings below,
-adds, re-signs and removes claude.ai accounts, pairs the watch and restarts the bridge.
+On Windows, double-click the Cuff Code icon in the notification area. You can also run
+`node bridge/start.js --setup` or `bridge\start.ps1 -Setup` on the computer running the bridge.
+From this page you can manage accounts, pair a watch, edit settings and restart the bridge.
 
-Only a browser on that computer can use it, and only one you opened it from: each start of the
-bridge makes a random key and keeps it in `~/.cuffcode/setup-key`, a file only you can read.
-The tray icon and `start.js --setup` read it and open `http://localhost:8477/setup?key=...` (your
-port, if you changed it). The first request with the key trades it for a cookie (`HttpOnly`,
-`SameSite=Strict`, twelve hours) and the key stops working, so the link works once; every request
-under `/setup` needs the cookie, the page itself and `GET /setup/pairing` too. A program that only
-runs on the computer, and so can't read that file, gets a 403. Typing `localhost:8477/setup` into the
-browser does not open the page; it says how to. After a restart (the Restart button too) the page
-has to be opened again, as the new bridge has a new key.
+**Open the page from the launcher each time you restart the bridge.** If you type
+`localhost:8477/setup` directly into a new browser session, you’ll see instructions for
+opening the page.
 
-**Versions** lists the version of every part: the bridge's own (and whether it is a release candidate or runs
-from a git checkout), and the watch app's and the phone app's as they last said them, with when that was. An app
-the bridge has not heard from since 2.2.0 reads *not heard from yet*. The watch lists the same under
-**Settings → About**, and the phone app under **Versions**.
+At startup, the bridge generates a random key and stores it in `~/.cuffcode/setup-key`
+with access limited to your account. The tray icon and `start.js --setup` read that file
+and open a single-use link at `http://localhost:8477/setup?key=...` on the configured port.
+The first request exchanges the key for a cookie that lasts 12 hours (`HttpOnly`,
+`SameSite=Strict`). Every subsequent request under `/setup` requires that cookie,
+including the page itself and `GET /setup/pairing`. Unauthorised local requests receive a 403.
 
-**Checks** shows, with a tick or a warning each: whether the Claude Code CLI is signed in (at least
-one account), whether the Claude desktop app's data was found (a warning here is only the app being
-absent: its Projects and sessions then do not show), whether the bridge is reachable from the network
-or only from this computer, whether the phone and watch get https (with the first characters of the
-pin), a warning when it listens on every network interface, a warning naming the address of the last
-plain-http request for the phone and watch's API that was refused (a phone or watch paired before
-the bridge used https, or a route of your own that sends plain http), and the Node.js version.
+**Versions** shows the bridge version, including release candidate or Git checkout details, and
+the last time each app reported its version. If you see *version not reported yet*, open the app
+and check the connection. Version reporting requires app version 2.2.0 or later. You can also
+check versions on your watch under **Settings → About** or on your phone under **Versions**.
+
+**Checks** shows whether you’re signed in to the Claude Code CLI and whether Cuff Code found
+Claude desktop data. Without that data, desktop projects and sessions won’t appear.
+
+You can also check the Node.js version, network access, HTTPS status and the first characters
+of the bridge key fingerprint. A warning appears if the bridge listens on all network interfaces.
+If a device tries to use plain HTTP, you’ll see the address of the last rejected request.
+Check for an old pairing or a proxy that forwards traffic over HTTP.
 
 **Settings** lists the settings of the [table below](#settings) that are worth editing on a page,
 with their defaults and a line about each (and `node` for `start.ps1`). The rest are left to
@@ -308,18 +305,20 @@ bridge and refuses a malformed or out-of-range one with the reason ([CPU lists](
 example one copied into `config.json` from a bigger PC. These two are bridge settings only: the
 watch's own Settings screen does not show them. Restart the bridge after saving.
 
-**Pairing** needs no adb. **Show pairing code** draws a QR code (and a link,
-`cuffcode://pair?url=...&token=...&pin=...`) holding the bridge's address, token and the pin of its
-https key, which the phone app scans and passes to the watch over the Wear OS link
-([Pair the watch](SETUP.md#pair-the-watch-no-adb)). The address is `https://` and this computer's
-own by default; whatever address you give (a route of your own included), the code holds the pin,
-as the apps check the bridge's key on every route. A plain `http://` address is refused, even this
-computer's, as the apps would refuse such a code. The code is fetched from `GET /setup/pairing`
-only when you press the button, is hidden again after two minutes, and, like the rest of the page,
-is never served to another computer or to a program that doesn't hold the page's cookie. Under **With adb instead** the page shows the command
-that starts the watch app with that same pairing link (`--es link`), which the watch parses as the
-phone app does; the watch takes no address, token or pin on their own, and asks before saving,
-showing the address and the start of the pin. That command has the token in it (as an adb argument, visible to programs that list processes and to any command log); the bridge never logs it, and the page only puts it on the clipboard when you press Copy command.
+**Pairing** starts when you click **Show pairing code**. [Scan the QR code](SETUP.md#pair-the-watch-no-adb)
+with your phone to send the bridge address, token and key fingerprint to your watch over Wear OS.
+The link contains the same information (`cuffcode://pair?url=...&token=...&pin=...`).
+
+The default address is your computer’s HTTPS address. If you enter a different address, the apps
+still check the same bridge key. The setup page rejects plain HTTP addresses. It requests
+`GET /setup/pairing` only when you click the button and hides the code after two minutes.
+Only a browser on the bridge computer with a valid setup cookie can fetch the code.
+
+**With adb instead** shows a command that passes the full pairing link to the watch app
+(`--es link`). The app requires all three values and asks you to confirm the address and
+key fingerprint before saving. **Keep the command private.** Its token may appear in process
+listings or command history. The bridge never logs it. The page only copies the command to
+the clipboard when you click **Copy command**.
 
 On Windows the bridge also puts an icon in the notification area while it runs: double-click it
 for the setup page, or right-click to open the log, restart or stop the bridge. `CUFF_TRAY=0`
@@ -327,8 +326,8 @@ turns the icon off.
 
 ## https on the home network
 
-The phone, and the watch when it goes by its own Wi-Fi, reach the bridge over https only, held to
-its key whatever the route; plain http is for the computer's own tools, on the computer itself.
+Your phone and watch use HTTPS and verify the bridge key even when you connect through a
+tunnel. Only tools running on the bridge computer can use plain HTTP.
 
 - **One port, both protocols** (`bridge/listen.js`). Each listener is a plain TCP server that looks at
   the first byte of a new connection: a TLS handshake starts with `0x16`, an http request with a
@@ -438,6 +437,9 @@ Restart the bridge after a change.
 | `CUFF_HOST` | `127.0.0.1` | Listen address. `0.0.0.0` lets your home network reach it, on every interface: the setup page warns about that. The network gets https only ([https on the home network](#https-on-the-home-network)); plain http is served on loopback. Prefer this computer's one home-network address ([SETUP.md](SETUP.md#1-settings-for-your-home-network)): with one specific address the bridge also listens on `127.0.0.1` (the same handler and token check), which the setup page, permission hook, tray icon and `start.js` use; `0.0.0.0` and `127.0.0.1` behave as they always did. The setup page is only served to a request that arrived on the loopback address. |
 | `CUFF_PORT` | `8477` | Listen port, for https and plain http alike. |
 | `CUFF_TOKEN` | generated | Overrides the access token. At least 16 characters: a shorter one stops the bridge from starting, with a message saying so. The permission hook reads the token from `token` in the state folder, not from this variable, so keep that file in step with it if you set this. |
+| `CUFF_CLAUDE` | `1` | Set to `0` to skip Claude logins and history. Restart the bridge after changing providers. |
+| `CUFF_CODEX` | `0` | Set to `1` to share Codex chats with paired watches and approved MCP readers. |
+| `CUFF_CODEX_DESKTOP_QUEUE` | `0` | Set to `1` to [send watch messages to open Codex chats](OPENAI.md#messages-and-notifications) using the desktop chat’s permissions. Restart the bridge after changing this setting. |
 | `CUFF_CLAUDE_BIN` | `claude` | The Claude Code CLI to run. |
 | `CUFF_MODEL` | Claude Code's default | Model for bridge-run sessions that have no choice of their own. Chats started from the watch always have one. |
 | `CUFF_PERMISSION_MODE` | Claude Code's default | e.g. `acceptEdits`. Tools that need approval are refused unless you allow them here or in your Claude Code settings, or a prompt a session raises is answered on the watch (see [Permission prompts](#permission-prompts)). |
@@ -935,9 +937,16 @@ plugin's hook can tell the bridge from another program on the port before it sen
 | `GET /api/tasks` | A session's task list and background jobs, read from its transcript ([above](#tasks-and-background-jobs)): `{tasks: [{text, state (0 waiting, 1 in progress, 2 done), owner, blocked}], jobs: [{kind (`agent` or `shell`), text, state (`running`, `done`, `failed`, `stopped`, `lost`), started, secs, running, and for an agent: agent, model, effort (each left out when not known)}], busy}`. Needs `project` and `session`. Empty for a session with no transcript. |
 | `GET /api/projects`, `/api/sessions` | Folders, and the sessions in one. |
 | `GET /api/messages` | A chat's messages, whether it is working, its model line and context use. Also `usage`: the rings' figures as the bridge has them (`account`, `weekly`, `fiveHour`, `fable`, as `GET /api/usage` gives them; nothing is read for this). A chat the bridge runs reports them with its own model requests, so the watch's rings follow the chat without asking. With `agent=<id>`: a helper agent's own chat, read-only, with the model line it ran on. A chat stopped on a question dialog also has `ask` (the question as text) and, for one the watch can show as buttons, `pending` ([below](#answering-a-sessions-question-from-the-watch)). A chat blocked on a permission prompt has `permission` ([Permission prompts](#permission-prompts)). |
-| `POST /api/send` | A message to a session (a new one without `session`). |
+| `POST /api/relay/start` | Starts a marked conversation for an enabled relay with a listed project ID and optional Codex working folder ID. See [MCP session creation](MCP.md#starting-conversations). |
+| `POST /api/send` | A message to a session. Only a watch send can omit `session` here. |
 | `POST /api/cloud/send` | A message to a coordinator or a project thread. |
 | `POST /api/stop` | Stops the turn a session is in. |
+
+These routes and `POST /api/project/answer` accept relay senders `duet`, `codex` and `chatgpt` through the MCP
+server's write tools ([MCP.md](MCP.md#write-tools)). Its text then goes under the line
+`[Relayed by Claude Duet, not typed by the user]`, never the watch's "typed by the user" header; a text that holds
+either header, or a line starting "The watch is asking", is refused (400); `/api/send` needs a `session` (use the separate start route for a new chat); and `/api/stop` only interrupts a turn: it refuses (409) to ask a Watch relay thread, to clear
+a cut-off turn or to end a process.
 | `POST /api/compact` | Compacts a chat the bridge runs, as Claude Code's `/compact` does. Refused while it works, for a project's threads and for a session the Claude app runs. |
 | `GET /api/details`, `POST /api/rename` | A chat's details (name, folder, where it runs, model, account, started, last active), and a new name for it. |
 | `GET /api/wait` | Held until a session's turn has ended or stopped to ask you something, or a coordinator has replied or posted a question card (reply notifications). Says when the reply was written (`time`), so the watch shows it once. |
@@ -1124,6 +1133,10 @@ in it, when that chat was read in the last ten minutes):
   mid-turn, so its chat counts.
 - A coordinator with question cards waiting counts as a question that needs you
   ([above](#a-coordinators-question-cards)), whether or not it replied lately.
+- What another Claude did through the MCP server's write tools ([MCP.md](MCP.md#write-tools)) is a candidate too,
+  read from its log (`mcp/writes.jsonl`): each send, card answer or stop that went through, on the chat it went to,
+  `where` "Claude Duet" and `text` saying what it did ("Claude Duet sent: ..."). It is listed as any update is, so
+  the newer of it and the chat's own reply shows.
 - Each is `{project, id, title, where (the project's name, for a thread), updated, needs (`question`,
   `plan`, `permission` or empty), text, cloud, helpers, coordinator}`. `text` is what it waits on you
   for (the question, or `Allow <tool>? <what>`), else a snippet (140 characters) of its last reply, read from

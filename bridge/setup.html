@@ -42,7 +42,7 @@
 <main>
   <div id="msg"></div>
   <h1>Cuff Code setup</h1>
-  <p class="sub">The bridge on this computer. Changes to settings take effect after a restart.</p>
+  <p class="sub">Restart the bridge to apply changes to settings.</p>
 
   <section>
     <h2>Checks</h2>
@@ -51,32 +51,42 @@
 
   <section>
     <h2>Versions</h2>
-    <p class="muted">The bridge, the watch app and the phone app work best at the same version. The apps say theirs each time they ask the bridge for something.</p>
+    <p class="muted">Use the same version of Cuff Code on all three devices. The watch and phone report their versions when they connect.</p>
     <div id="versions" class="muted">Loading…</div>
   </section>
 
   <section>
     <h2>Accounts</h2>
-    <p class="muted">Each claude.ai account the bridge is signed in to, one folder each. Projects, chats and usage use their own account's login, so there is nothing to switch.</p>
+    <div id="claudeAccounts">
+    <p class="muted">Each Claude account keeps its own chats, projects and usage. You can move between them without signing out.</p>
     <div id="accounts"></div>
     <div class="row" style="margin-top:12px">
       <input type="text" id="newName" placeholder="Name, e.g. work" style="max-width:180px">
       <input type="text" id="newEmail" placeholder="The account's email" style="max-width:260px">
       <button class="primary" id="add">Add account</button>
     </div>
-    <p class="muted">Add account opens a window that signs in with <code>claude auth login</code>; finish in the browser, then press Refresh. The sign-in opens in a private window of your browser, so it asks which account to use.</p>
+    <p class="muted">Choose Add account, sign in to Claude in the browser, then press Refresh.</p>
+    </div>
+    <h3>ChatGPT through Codex</h3>
+    <p class="muted" id="codexHelp"></p>
+    <div id="codexProfiles"></div>
+    <div id="codexAdd" hidden>
+      <input id="codexName" type="text" placeholder="Profile name, e.g. work" maxlength="32">
+      <button id="addCodex" class="primary">Add ChatGPT account</button>
+    </div>
+    <p><a id="codexLogin" target="_blank" rel="noopener noreferrer" hidden>Continue sign-in with ChatGPT</a></p>
     <button id="refresh">Refresh</button>
   </section>
 
   <section>
     <h2>Pair the watch</h2>
-    <p class="muted">No adb needed. Install both apps, then on the phone open <strong>Cuff Code</strong>, tap <strong>Scan pairing code</strong> and point it at the code below. The phone passes the address and token on to the watch over the Wear OS link.</p>
+    <p class="muted">Install Cuff Code on your watch and phone. Click <strong>Show pairing code</strong>, then open <strong>Cuff Code</strong> on your phone and tap <strong>Scan pairing code</strong>. Your phone sends the bridge address and token to your watch over Wear OS.</p>
     <div id="pair"></div>
   </section>
 
   <section>
     <h2>Settings</h2>
-    <p class="muted">Saved to <code>~/.cuffcode/config.json</code>. Empty means the default.</p>
+    <p class="muted">Settings are saved in <code>~/.cuffcode/config.json</code>. Leave a field blank to use its default.</p>
     <p class="muted" id="cpuNote"></p>
     <div id="settings"></div>
     <div class="row" style="margin-top:14px">
@@ -125,28 +135,53 @@ function render() {
   const s = state;
   const lan = !['127.0.0.1', 'localhost', '::1'].includes(s.host);
   const everywhere = ['0.0.0.0', '::', '0', ''].includes(s.host); // every network interface
+  $('claudeAccounts').hidden = s.claudeEnabled === false;
+  const signedIn = s.codex?.some(a => a.signedIn);
   $('checks').innerHTML = [
+    ...(!s.codex && s.claudeEnabled === false ? [[false, 'Enable Claude or Codex in Settings, then restart the bridge.']] : []),
+    ...(s.codex ? [[signedIn, signedIn ? 'Codex signed in' : 'Check Codex and sign in below']] : []),
+    ...(s.claudeEnabled === false ? [] : [
     [s.accounts.length > 0, s.accounts.length ? 'Claude Code CLI signed in' : 'Claude Code CLI is not signed in: add an account below, or run claude auth login'],
-    [s.desktop, s.desktop ? 'Claude desktop app found' : 'Claude desktop app data not found (projects and its sessions won\'t show)'],
-    [lan, lan ? 'Reachable on your network (' + (s.host || '0.0.0.0') + ')' + (everywhere ? '' : ' and, for this page, the permission hook and the tray icon, on this computer (127.0.0.1)') :'Only reachable from this computer: set CUFF_HOST to this computer\'s address on your network (or 0.0.0.0) for the phone and watch'],
+    [s.desktop, s.desktop ? 'Claude desktop app found' : 'Couldn’t find Claude desktop data. Desktop projects and sessions won’t appear.'],
+    ]),
+    [lan, lan ? 'Reachable on your network (' + (s.host || '0.0.0.0') + ')' + (everywhere ? '' : '. Setup, the permission hook and the tray icon use 127.0.0.1.') :'Local access only. To connect your phone or watch, set CUFF_HOST to your computer’s home network IP address.'],
     s.tls
-      ? [true, 'The phone and watch get https only, with this bridge\'s own certificate; the pairing code holds the pin of its key (' + s.tls.pin.slice(0, 12) + '…), which they check whatever way they reach the bridge']
-      : [false, s.tlsError || 'No https certificate (see the bridge\'s log): the phone and watch cannot reach the bridge'],
-    ...(s.tls && s.tls.replaced ? [[false, 'The https key file held no usable key, so it was set aside as ' + s.tls.replaced + ' and a new key made: every phone and watch has to pair again (show the pairing code below and scan it with the phone app).']] : []),
-    ...(everywhere ? [[false, 'The bridge listens on every network interface. Set CUFF_HOST to this computer\'s one home-network address (the bridge then also listens on 127.0.0.1, so this page keeps working), or allow only the phone through the firewall.']] : []),
-    ...(s.plainRefused ? [[false, 'Refused ' + (s.plainRefused.what || 'plain http') + ' from ' + s.plainRefused.from + ' (' + new Date(s.plainRefused.at).toLocaleString() + '). A phone or watch paired before the bridge used https has to pair again: show the pairing code below and scan it with the phone app. A route of yours that sends plain http to the bridge must pass https through to it instead.']] : []),
-    ...(s.plainRefused && s.plainRefused.remoteAt ? [[false, 'Another machine (' + new Date(s.plainRefused.remoteAt).toLocaleString() + ') asked in plain http: an app from before https sends the token unencrypted with that request. Once the phone and watch apps are updated, change the token: delete the token file in the bridge\'s folder, restart the bridge, then pair again with the new code.']] : []),
+      ? [true, 'Your phone and watch use HTTPS. They check the bridge key (' + s.tls.pin.slice(0, 12) + '…) against the pairing code on every connection.']
+      : [false, s.tlsError || 'Your phone and watch can’t connect without an HTTPS certificate. Check the bridge log.'],
+    ...(s.tls && s.tls.replaced ? [[false, 'The bridge saved the damaged HTTPS key file as ' + s.tls.replaced + ' and generated a new key. Pair each phone and watch again using the new code below.']] : []),
+    ...(everywhere ? [[false, 'The bridge listens on all network interfaces. Set CUFF_HOST to your computer’s home network IP address or restrict firewall access to your phone. Setup remains available at 127.0.0.1.']] : []),
+    ...(s.plainRefused ? [[false, 'Refused ' + (s.plainRefused.what || 'plain http') + ' from ' + s.plainRefused.from + ' (' + new Date(s.plainRefused.at).toLocaleString() + '). If you paired before the switch to HTTPS, scan a new code below with your phone. Configure any tunnel or proxy to pass HTTPS through to the bridge.']] : []),
+    ...(s.plainRefused && s.plainRefused.remoteAt ? [[false, 'A device on your network (' + new Date(s.plainRefused.remoteAt).toLocaleString() + ') used plain HTTP. Older apps send the token unencrypted. Update both apps, delete the token file in the bridge folder, restart the bridge and pair again with a fresh code.']] : []),
     [true, 'Cuff Code ' + s.version + (s.candidate ? '-' + s.candidate + ', a release candidate' : '') + ' (the apps should be the same version) · Node.js ' + s.node],
   ].map(([ok, t]) => '<div class="' + (ok ? 'ok' : 'warn') + '">' + (ok ? '✓ ' : '! ') + esc(t) + '</div>').join('');
 
-  const appLine = (name, a) => '<div>' + name + ': ' + (a ? '<strong>' + esc(a.version) + '</strong> <span class="muted">(last heard from ' + esc(new Date(a.at).toLocaleString()) + ')</span>' : '<span class="muted">not heard from yet (it says its version from 2.2.0 on)</span>') + '</div>';
+  const appLine = (name, a) => '<div>' + name + ': ' + (a ? '<strong>' + esc(a.version) + '</strong> <span class="muted">(last connected ' + esc(new Date(a.at).toLocaleString()) + ')</span>' : '<span class="muted">version not reported yet (requires 2.2.0 or later)</span>') + '</div>';
   $('versions').innerHTML = '<div>Bridge: <strong>' + esc(s.version + (s.candidate ? '-' + s.candidate : '')) + '</strong> <span class="muted">('
     + (s.candidate ? 'a release candidate, ' : '') + (s.channel === 'git' ? 'from a git checkout' : 'installed from a release') + ')</span></div>'
     + appLine('Watch app', (s.apps || {}).watch) + appLine('Phone app', (s.apps || {}).phone);
 
+  $('codexHelp').textContent = s.codex
+    ? 'Each ChatGPT account gets its own Codex profile. Sign in through the browser, then press Refresh. Your default login stays the same.'
+    : 'To share Codex chats with paired devices and all approved MCP readers, set CUFF_CODEX to 1 in Settings and restart.';
+  $('codexAdd').hidden = !s.codex;
+  $('codexProfiles').innerHTML = (s.codex || []).map(a =>
+    '<div class="row"><div><strong>' + esc(a.name) + '</strong><br>' + esc(a.email || a.plan || (a.signedIn ? 'Signed in' : a.unavailable ? 'Check CUFF_CODEX_BIN' : 'Signed out'))
+    + (a.usage && a.usage.weekly >= 0 ? ' - ' + a.usage.weekly + '% week' : '') + '</div>'
+    + (!a.signedIn && !a.unavailable ? '<button data-codex-login="' + esc(a.id) + '">Sign in</button>' : '')
+    + (a.id !== 'openai.codex' ? '<button data-codex-remove="' + esc(a.id) + '">Remove</button>' : '') + '</div>').join('');
+  document.querySelectorAll('[data-codex-login]').forEach(b => {
+    b.onclick = () => codexLogin('login', { id: b.dataset.codexLogin });
+  });
+  document.querySelectorAll('[data-codex-remove]').forEach(b => {
+    b.onclick = () => {
+      if (confirm('Sign out this Codex profile and move its folder to removed-codex-accounts?')) {
+        act('/setup/codex/remove', { id: b.dataset.codexRemove }, 'Removed');
+      }
+    };
+  });
   $('accounts').innerHTML = s.accounts.map((a) =>
     '<div class="acct"><div><strong>' + esc(a.name) + '</strong> <span class="muted">' + esc(a.email) + '</span><br>'
-    + '<span class="muted">' + (a.weekly >= 0 ? a.weekly + '% of the week used · ' : '') + (a.desktop ? 'the desktop app\'s account now · ' : '') + '<code>' + esc(a.dir) + '</code></span>'
+    + '<span class="muted">' + (a.weekly >= 0 ? a.weekly + '% of weekly limit used · ' : '') + (a.desktop ? 'active in Claude desktop · ' : '') + '<code>' + esc(a.dir) + '</code></span>'
     + (a.base ? '<br><span class="warn">only this computer\'s login has it, which follows the desktop app: add it below so it keeps working after the app switches</span>' : '') + '</div>'
     + (a.base ? '' : '<div class="row"><button data-login="' + esc(a.dir) + '">Sign in again</button><button data-remove="' + esc(a.dir) + '">Remove</button></div>') + '</div>').join('')
     + s.pending.filter((a) => !a.base).map((a) =>
@@ -154,31 +189,31 @@ function render() {
       + (a.same ? 'same login as ' + esc(a.same.of) + (a.same.email ? ' (' + esc(a.same.email) + ')' : '') + ', so it isn\'t used: sign this folder in to a different claude.ai account, or remove it' : 'not signed in') + '</span><br><span class="muted"><code>' + esc(a.dir) + '</code></span></div>'
       + '<div class="row"><button class="primary" data-login="' + esc(a.dir) + '">Sign in</button>'
       + '<button data-remove="' + esc(a.dir) + '">Remove</button></div></div>').join('')
-    + '<p class="muted">This computer\'s own Claude login (<code>~/.claude</code>) follows the desktop app'
-    + (s.desktopLogin ? ' and is on ' + esc(s.desktopLogin) + ' now' : '') + '. It isn\'t an account here: each account\'s chats run in its own folder (as background chats you also see in that account\'s apps), whichever account the desktop app is on. Every folder uses this computer\'s instructions, settings, plugins and skills.</p>';
+    + '<p class="muted">The default Claude login (<code>~/.claude</code>) follows the desktop app'
+    + (s.desktopLogin ? ' and currently uses ' + esc(s.desktopLogin) : '') + '. The bridge keeps its accounts separate from that login. Background chats appear in the Claude apps for the account you used. All accounts share this computer’s instructions, settings, plugins and skills.</p>';
 
   const urls = s.ips.map((ip) => 'https://' + ip + ':' + s.port);
-  $('pair').innerHTML = (lan ? '' : '<p class="warn">The bridge is only reachable from this computer (see Checks): the phone cannot use this code until CUFF_HOST is 0.0.0.0, or you give the address of a tunnel that reaches it.</p>')
-    + '<label for="pairUrl">Address the phone reaches the bridge at</label>'
+  $('pair').innerHTML = (lan ? '' : '<p class="warn">Your phone can’t connect yet. Set CUFF_HOST to your computer’s home network IP address and restart the bridge, or enter your tunnel address below.</p>')
+    + '<label for="pairUrl">Bridge address for your phone</label>'
     + '<input type="text" id="pairUrl" value="' + esc(pairUrl || urls[0] || '') + '" placeholder="https://192.168.1.20:' + s.port + '">'
     + '<p class="muted">This computer: ' + (urls.map((u) => '<code class="pick" data-url="' + esc(u) + '" style="cursor:pointer">' + esc(u) + '</code>').join(' ') || 'no network address found')
-    + '. Use one the phone can reach (https only), or another route of yours to this port: it must pass https through to the bridge, not answer it itself. The code holds the pin of the bridge\'s https key, and the phone and watch accept that key and no other.</p>'
+    + '. Choose an HTTPS address your phone can reach. If you use a tunnel, it must pass HTTPS through to the bridge so both apps can verify the key in the pairing code.</p>'
     + '<div class="row"><button class="primary" id="showPair">Show pairing code</button></div>'
     + '<div id="pairBox" style="display:none">'
-    + '<p class="muted">Anyone who sees this code can use the bridge: it holds the token. It hides itself after two minutes.</p>'
+    + '<p class="muted">Keep this code private. It contains a token that gives anyone who sees it access to the bridge. The code disappears after two minutes.</p>'
     + '<div id="qr"></div>'
-    + '<p class="muted">No camera? Copy the link, send it to the phone (a note to yourself works) and paste it into Cuff Code there, or open it on the phone.</p>'
+    + '<p class="muted">Can’t scan the code? Transfer the link privately to your phone, then open it or paste it into Cuff Code.</p>'
     + '<p><code id="pairLink"></code></p>'
     + '<div class="row"><button id="copyLink">Copy link</button><button id="hidePair">Hide</button></div></div>'
     + '<details><summary>With adb instead</summary>'
-    + '<p class="muted">With the watch on adb (USB or wireless debugging), this sends it the same pairing link. The watch shows the address and the start of the pin (as under Checks above): tap Pair only if they match.</p>'
+    + '<p class="muted">Connect your watch over USB or wireless debugging and run this command. Tap Pair only if the bridge address and key fingerprint on your watch match the details under Checks.</p>'
     + '<p><code id="adb"></code></p>'
     + '<div class="row"><button id="copy">Copy command</button></div></details>';
   document.querySelectorAll('.pick').forEach((c) => { c.onclick = () => { $('pairUrl').value = c.dataset.url; pairUrl = c.dataset.url; if (shown) showPair(); }; });
   $('pairUrl').onchange = () => { pairUrl = $('pairUrl').value.trim(); if (shown) showPair(); };
   $('showPair').onclick = showPair;
   $('hidePair').onclick = hidePair;
-  $('copyLink').onclick = () => navigator.clipboard.writeText(shown.link).then(() => say('Copied'), () => say('Could not copy: select the link and copy it'));
+  $('copyLink').onclick = () => navigator.clipboard.writeText(shown.link).then(() => say('Copied'), () => say('Select the link and copy it manually.'));
   $('copy').onclick = async () => {
     try { const p = await call('/setup/pairing?url=' + encodeURIComponent($('pairUrl').value.trim())); await navigator.clipboard.writeText(p.adb); say('Copied'); } catch (e) { say(e.message, 8000); }
   };
@@ -189,7 +224,7 @@ function render() {
   // "2,5,9-11") is kept in a hidden field, which is what Save sends. All or none ticked: empty (all CPUs).
   $('settings').innerHTML = s.settings.map((k) => {
     const title = esc(k.label || k.key) + (k.label ? ' <span class="muted"><code>' + esc(k.key) + '</code></span>' : '');
-    const note = '<div class="muted">' + esc(k.help) + (k.env ? ' <span class="warn">Set in the environment, which wins over this file.</span>' : '') + '</div>';
+    const note = '<div class="muted">' + esc(k.help) + (k.env ? ' <span class="warn">An environment variable overrides this setting.</span>' : '') + '</div>';
     if (!k.cpus) {
       return '<label for="k_' + k.key + '">' + title + '</label>'
         + '<input type="text" id="k_' + k.key + '" value="' + esc(k.value) + '" placeholder="' + esc(k.def || 'default') + '">' + note;
@@ -260,13 +295,13 @@ function render() {
 
   document.querySelectorAll('[data-login]').forEach((b) => {
     b.onclick = () => {
-      const email = prompt("The account's email, to fill in on the sign-in page (optional):", '');
+      const email = prompt("Enter an email address to prefill the sign-in form (optional).", '');
       if (email === null) return;
       act('/setup/account/login', { dir: b.dataset.login, email }, 'A sign-in window opened. Finish in the browser, then press Refresh.');
     };
   });
   document.querySelectorAll('[data-remove]').forEach((b) => {
-    b.onclick = () => { if (confirm('Sign this account out and set its folder aside in ~/.cuffcode/removed-accounts?')) act('/setup/account/remove', { dir: b.dataset.remove }, 'Removed'); };
+    b.onclick = () => { if (confirm('Sign this account out and move its folder to ~/.cuffcode/removed-accounts?')) act('/setup/account/remove', { dir: b.dataset.remove }, 'Removed'); };
   });
 }
 
@@ -281,7 +316,19 @@ async function act(path, body, done) {
   } catch (e) { say(e.message, 8000); }
 }
 
-$('refresh').onclick = load;
+async function codexLogin(action, body) {
+  const link = $('codexLogin');
+  link.hidden = true;
+  try {
+    const r = await call('/setup/codex/' + action, body);
+    link.href = r.url;
+    link.hidden = false;
+    $('codexName').value = '';
+  } catch (e) { say(e.message, 8000); }
+  load();
+}
+$('addCodex').onclick = () => codexLogin('add', { name: $('codexName').value.trim() });
+$('refresh').onclick = () => { $('codexLogin').hidden = true; load(); };
 $('add').onclick = () => {
   const name = $('newName').value.trim();
   if (!name) return say('Give the account a name');
@@ -295,7 +342,7 @@ $('save').onclick = () => {
   act('/setup/settings', { settings }, 'Saved. Restart the bridge to use the new settings.');
 };
 $('restart').onclick = async () => {
-  if (!confirm('Restart the bridge? The watch loses it for a few seconds.')) return;
+  if (!confirm('Restart the bridge? Your watch will disconnect for a few seconds.')) return;
   // The restarted bridge has a new setup key, so this page's sign-in ends with it: open the page
   // again from the tray icon (or node bridge/start.js --setup) once the bridge is back.
   try { await call('/setup/restart', {}); say('Restarting… open the setup page again from the tray icon in a few seconds.', 12000); } catch (e) { say(e.message, 8000); }
