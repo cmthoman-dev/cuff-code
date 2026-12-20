@@ -38,13 +38,55 @@ class ParseTest {
     }
 
     @Test fun newChatUsesSignedInProviders() {
-        val home = Home(emptyList(), emptyList(), 0, "quick", codex = true)
+        val home = Home(emptyList(), emptyList(), 0, "quick", codex = true, antigravity = true)
         val claude = Account("a", "Personal", 10)
         val openai = Account(Paths.CODEX, "ChatGPT", 20)
+        val google = Account(Paths.ANTIGRAVITY, "Antigravity", 15)
         assertTrue(home.providers.isEmpty())
         assertEquals(listOf(ChatProvider.ANTHROPIC), home.copy(accounts = listOf(claude)).providers)
         assertEquals(listOf(ChatProvider.OPENAI), home.copy(accounts = listOf(openai)).providers)
-        assertEquals(ChatProvider.entries.toList(), home.copy(accounts = listOf(openai, claude, claude.copy(id = "work"))).providers)
+        assertEquals(listOf(ChatProvider.GOOGLE), home.copy(accounts = listOf(google)).providers)
+        assertEquals(ChatProvider.entries.toList(), home.copy(accounts = listOf(google, openai, claude, claude.copy(id = "work"))).providers)
+        assertEquals(null, joinProviders(emptyList()))
+        assertEquals("Anthropic", joinProviders(listOf(ChatProvider.ANTHROPIC)))
+        assertEquals("Anthropic or OpenAI", joinProviders(listOf(ChatProvider.ANTHROPIC, ChatProvider.OPENAI)))
+        assertEquals("Anthropic, OpenAI or Google", joinProviders(ChatProvider.entries.toList()))
+    }
+
+    @Test fun antigravityIsOptInAndKeepsItsOwnUsageAndLabels() {
+        val payload = json("""{"sessions":[],"quickId":"q"}""")
+        assertTrue(!Parse.home(payload).antigravity)
+        assertTrue(Parse.home(payload.put("antigravity", true)).antigravity)
+        assertEquals("Antigravity", Paths.assistantName(Paths.ANTIGRAVITY))
+        assertEquals("Codex", Paths.assistantName(Paths.CODEX))
+        assertEquals("Claude", Paths.assistantName("D--repo"))
+        assertEquals("Antigravity", dated(Message(false, "hi"), "Antigravity").label)
+        assertEquals(-1, ChatRef().apply { project = Paths.ANTIGRAVITY }.weekly())
+        val prevFive = Rings.fiveHour
+        Rings.fiveHour = 77
+        val ref = ChatRef().apply { project = Paths.ANTIGRAVITY; session = "s" }
+        Rings.took(ref, Usage(14, 38, 42, ref.project))
+        assertEquals(14, ref.weekly())
+        assertEquals(38, ref.context.intValue)
+        assertEquals(42, ref.five.intValue)
+        assertEquals(77, Rings.fiveHour)
+        Rings.byAccount.remove(ref.project)
+        Rings.fiveHour = prevFive
+    }
+
+    @Test fun badgeNamesCoverClaudeGptAndGeminiModels() {
+        assertEquals("C\u00b7OP", badgeName("Opus 5.5 \u00b7 high"))
+        assertEquals("C\u00b7SO", badgeName("Sonnet 4.6 \u00b7 medium"))
+        assertEquals("G\u00b7AS", badgeName("GPT-6.3 Astra \u00b7 high"))
+        assertEquals("G\u00b7PR", badgeName("GPT-5.4 Pro \u00b7 high"))
+        assertEquals("A\u00b7NE", badgeName("Gemini 4 Neon \u00b7 high"))
+        assertEquals("A\u00b7CA", badgeName("Gemini 4 Carbon \u00b7 medium"))
+        assertEquals("A\u00b7HE", badgeName("Gemini Helium \u00b7 xhigh"))
+        assertEquals("A\u00b7HY", badgeName("Gemini 4 Hydrogen \u00b7 high"))
+        assertEquals("A\u00b7ON", badgeName("Orchestrator Neon \u00b7 high"))
+        assertEquals("A\u00b7OC", badgeName("Orchestrator Carbon \u00b7 high"))
+        assertEquals("A\u00b7PR", badgeName("Gemini 2.5 Pro \u00b7 high"))
+        assertEquals("A\u00b7FL", badgeName("Gemini 2.5 Flash \u00b7 low"))
     }
 
     @Test fun codexIsOptInAndDoesNotShowClaudeUsage() {

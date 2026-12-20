@@ -18,7 +18,7 @@
 //
 //   node bridge/mcp-server.js                     run it
 //   node bridge/mcp-server.js --approve [<ref>]   list the sign-ins waiting; make the code for one (one use)
-//   ... --approve <ref> --write [--chatgpt | --codex]                   the same, with the write tools
+//   ... --approve <ref> --write [--chatgpt | --codex | --antigravity | --gemini]  the same, with the write tools
 //   node bridge/mcp-server.js --revoke            sign every client out, at once
 //   node bridge/mcp-server.js --revoke <client>   sign one client out (its id, as --status shows it)
 //   node bridge/mcp-server.js --status            the clients let in, and when each was last used
@@ -79,8 +79,9 @@ const WRITES_PER_HOUR = 30;
 // you sign in on (http://localhost or 127.0.0.1, any port and path: the MCP Inspector). CUFF_MCP_REDIRECT_URIS adds
 // whole https addresses.
 const CHATGPT_CALLBACK = 'https://chatgpt.com/connector_platform_oauth_redirect';
-const relayName = (from) => from === 'codex' ? 'Codex' : from === 'chatgpt' ? 'ChatGPT' : 'Claude Duet';
-const REDIRECT_URIS = [CHATGPT_CALLBACK, 'https://claude.ai/api/mcp/auth_callback', 'https://claude.com/api/mcp/auth_callback', ...setting('CUFF_MCP_REDIRECT_URIS', '').split(',').map((s) => s.trim()).filter((s) => /^https:\/\//.test(s))];
+const ANTIGRAVITY_CALLBACK = 'https://antigravity.google/oauth-callback';
+const relayName = (from) => from === 'codex' ? 'Codex' : from === 'chatgpt' ? 'ChatGPT' : from === 'antigravity' ? 'Antigravity' : from === 'gemini' ? 'Gemini' : 'Claude Duet';
+const REDIRECT_URIS = [CHATGPT_CALLBACK, ANTIGRAVITY_CALLBACK, 'https://claude.ai/api/mcp/auth_callback', 'https://claude.com/api/mcp/auth_callback', ...setting('CUFF_MCP_REDIRECT_URIS', '').split(',').map((s) => s.trim()).filter((s) => /^https:\/\//.test(s))];
 // Who a caller is, for the per-caller limits: the address the connection comes from, which is the caller's own when
 // the server faces the internet directly. Behind a reverse proxy or tunnel every connection comes from the proxy, so
 // CUFF_MCP_CLIENT_IP_HEADER names the header the proxy puts the caller's address in (of X-Forwarded-For, the last
@@ -253,7 +254,7 @@ function newRef() {
 }
 
 // The command line's --approve: lists the sign-in pages open, and makes the code for the one named.
-function approveCommand(ref, write = false, chatgpt = false, codex = false) {
+function approveCommand(ref, write = false, chatgpt = false, codex = false, antigravity = false, gemini = false) {
   const now = Date.now();
   const open = ((readJson(PENDING_FILE, {}).pending) || []).filter((p) => p && p.exp > now && typeof p.ref === 'string');
   const ago = (t) => { const m = Math.max(0, Math.round((now - t) / 60000)); return m < 1 ? 'just now' : m < 120 ? m + ' min ago' : Math.round(m / 60) + ' h ago'; };
@@ -267,7 +268,7 @@ function approveCommand(ref, write = false, chatgpt = false, codex = false) {
   const code = shortCode(10);
   const a = readJson(APPROVALS_FILE, {});
   for (const [k, v] of Object.entries(a)) if (!v || v.exp < now) delete a[k];
-  const from = chatgpt || p.back === CHATGPT_CALLBACK ? 'chatgpt' : codex ? 'codex' : 'duet';
+  const from = chatgpt || p.back === CHATGPT_CALLBACK ? 'chatgpt' : codex ? 'codex' : antigravity || p.back === ANTIGRAVITY_CALLBACK ? 'antigravity' : gemini ? 'gemini' : 'duet';
   a[p.ref] = { hash: sha(code), exp: p.exp, ...(write && { write: true, from }) };
   writePrivate(APPROVALS_FILE, JSON.stringify(a));
   const what = write
@@ -350,7 +351,7 @@ const rw = { readOnlyHint: false, destructiveHint: false, idempotentHint: false,
 const tools = [
   {
     name: 'list_accounts',
-    description: 'The Claude and ChatGPT accounts the Cuff Code bridge is signed in to, with each one\'s weekly usage (percent) and when it resets. "app" marks the account the Claude desktop app is on.',
+    description: 'The Claude, ChatGPT/Codex and Google Antigravity accounts the Cuff Code bridge is signed in to, with each one\'s weekly usage (percent) and when it resets. "app" marks the account the Claude desktop app is on.',
     inputSchema: { type: 'object', properties: {}, additionalProperties: false },
     async run() {
       const home = await bridge('/api/home');
@@ -359,7 +360,7 @@ const tools = [
   },
   {
     name: 'list_sessions',
-    description: 'Recent Claude Code or Codex sessions on this computer (up to 40, newest first), on every account, with whether each is working, waiting on a question or a permission prompt, and which account it runs on. Filter by account (id, name or email).',
+    description: 'Recent Claude Code, Codex or Antigravity sessions on this computer (up to 40, newest first), on every account, with whether each is working, waiting on a question or a permission prompt, and which account it runs on. Filter by account (id, name, email, "OpenAI", or "Google"/"Antigravity"/"Gemini").',
     inputSchema: { type: 'object', properties: { account: { ...ID, description: 'Account id, name or email' } }, additionalProperties: false },
     async run({ account }) {
       const home = await bridge('/api/home');
@@ -372,17 +373,19 @@ const tools = [
       const acct = want ? (home.accounts || []).find((a) => [a.id, a.name, a.email].some((v) => String(v || '').toLowerCase() === want)) : null;
       const names = acct ? [acct.email, acct.name].filter(Boolean).map((v) => v.toLowerCase()) : [want];
       return { sessions: want ? sessions.filter(s => s.accountId
-        ? want === 'openai' || s.accountId.toLowerCase() === want || s.account.toLowerCase() === want || acct?.id === s.accountId
+        ? (want === 'openai' && /^openai\.codex(?:\.|$)/i.test(s.accountId))
+          || ((want === 'google' || want === 'antigravity' || want === 'gemini') && /^google\.antigravity(?:\.|$)/i.test(s.accountId))
+          || s.accountId.toLowerCase() === want || s.account.toLowerCase() === want || acct?.id === s.accountId
         : !acct?.provider && names.includes(s.account.toLowerCase())) : sessions };
     },
   },
   {
     name: 'list_folders',
-    description: 'The folders on this computer that have Claude Code or Codex sessions, with how many each has. Use list_folder_sessions for one folder\'s sessions.',
+    description: 'The folders on this computer that have Claude Code, Codex or Antigravity sessions, with how many each has. Use list_folder_sessions for one folder\'s sessions.',
     inputSchema: { type: 'object', properties: {}, additionalProperties: false },
     async run() {
       const r = await bridge('/api/projects');
-      return { folders: (r.projects || []).map((p) => ({ project: p.id, provider: /^openai\.codex(?:\.|$)/.test(p.id) ? 'codex' : 'claude', name: p.name, sessions: p.sessions, updated: iso(p.updated) })) };
+      return { folders: (r.projects || []).map((p) => ({ project: p.id, provider: /^openai\.codex(?:\.|$)/.test(p.id) ? 'codex' : /^google\.antigravity(?:\.|$)/.test(p.id) ? 'antigravity' : 'claude', name: p.name, sessions: p.sessions, updated: iso(p.updated) })) };
     },
   },
   {
@@ -530,7 +533,7 @@ const startsOn = () => setting('CUFF_MCP_STARTS', '1') === '1';
 const writeTools = [
   {
     name: 'start_session',
-    description: 'Start one agent conversation only when no suitable session exists. Use list_folders project id for a Claude folder or Codex profile. For Codex, optionally pass a listed Claude folder id as folder to work there. Reuse the returned project and session with get_session and send_session_message. Never start a chain of agents.',
+    description: 'Start one agent conversation only when no suitable session exists. Use list_folders project id for a Claude folder, Codex profile or Antigravity profile. For Codex or Antigravity, optionally pass a listed Claude folder id as folder to work there. Reuse the returned project and session with get_session and send_session_message. Never start a chain of agents.',
     inputSchema: { type: 'object', properties: { project: ID, folder: ID, text: TEXT }, required: ['project', 'text'], additionalProperties: false },
     async run({ project, folder, text }, log) {
       if (!startsOn()) throw refused('Relay starts disabled');
@@ -558,7 +561,7 @@ const writeTools = [
   },
   {
     name: 'send_session_message',
-    description: 'Send a message to one Claude Code or Codex session (project and session from list_sessions, list_folder_sessions or get_project\'s threads). It arrives marked "[Relayed by Claude Duet, not typed by the user]": the session takes it as a relay\'s words, never as the user\'s own. Never starts a new session.',
+    description: 'Send a message to one Claude Code, Codex or Antigravity session (project and session from list_sessions, list_folder_sessions or get_project\'s threads). It arrives marked "[Relayed by Claude Duet, not typed by the user]": the session takes it as a relay\'s words, never as the user\'s own. Never starts a new session.',
     inputSchema: { type: 'object', properties: { project: ID, session: ID, text: TEXT }, required: ['project', 'session', 'text'], additionalProperties: false },
     async run({ project, session, text }, log) {
       const t = relayText(text);
@@ -584,7 +587,7 @@ const writeTools = [
   },
   {
     name: 'stop_session',
-    description: 'Interrupt the turn a Claude Code or Codex session is in (project and session as the read tools list them), as Esc would. This leaves the session and its background jobs running. Interrupting Codex cancels queued messages and warns the watch. Only the watch can clear messages waiting for desktop Codex. A session the Claude app runs can only be stopped by the user.',
+    description: 'Interrupt the turn a Claude Code, Codex or Antigravity session is in (project and session as the read tools list them), as Esc would. This leaves the session and its background jobs running. Interrupting Codex cancels queued messages and warns the watch. Only the watch can clear messages waiting for desktop Codex. A session the Claude app runs can only be stopped by the user.',
     inputSchema: { type: 'object', properties: { project: ID, session: ID }, required: ['project', 'session'], additionalProperties: false },
     async run({ project, session }, log) {
       Object.assign(log, await listedSession(project, session));
@@ -638,7 +641,7 @@ async function rpc(msg, who = { client: '', write: false }) {
         protocolVersion: PROTOCOLS.includes(p.protocolVersion) ? p.protocolVersion : PROTOCOLS[1],
         capabilities: { tools: { listChanged: false } },
         serverInfo: { name: 'cuff-code', title: 'Cuff Code', version: VERSION },
-        instructions: 'The Claude Code or Codex sessions and Claude Projects on the computer running the Cuff Code bridge, across signed-in Claude and Codex accounts. Start with list_accounts, list_sessions or recent_updates; get_session and get_project read one chat.'
+        instructions: 'The Claude Code, Codex or Antigravity sessions and Claude Projects on the computer running the Cuff Code bridge, across signed-in Claude, Codex and Antigravity accounts. Start with list_accounts, list_sessions or recent_updates; get_session and get_project read one chat.'
           + (who.write && writesOn() ? (startsOn() ? ' Use list_folders and start_session for new conversations through the bridge. Prefer reusing a session. Do not launch another agent directly.' : '') + ' send_project_message, send_session_message, answer_card and stop_session act on them; what they send arrives marked as relayed by ' + relayName(who.from) + ', not as the user\'s words. At most ' + WRITES_PER_HOUR + ' an hour, all logged and shown on the user\'s watch.' : ' Read-only.'),
       });
     case 'ping': return rpcResult(msg.id, {});
@@ -1104,7 +1107,7 @@ function consentPage(id, ref, client, redirect, problem) {
   const host = new URL(redirect).host;
   return page('Let a client read your Cuff Code chats?',
     '<p style="font-size:1.2em">Sign-in <b style="font-family:monospace;font-size:1.3em">' + esc(ref) + '</b> sends you back to <b>' + esc(host) + '</b></p>'
-    + '<p>A client calling itself <b>' + esc(client.name) + '</b> (a name it chose; nothing checks it) wants to read the Claude Code or Codex sessions and Claude Projects on the computer running your Cuff Code bridge, on every account it is signed in to. Approved as below it can only read; approved with <code>--write</code> too, it can also send them messages, answer their cards and stop their turns, marked as relayed, never as you.</p>'
+    + '<p>A client calling itself <b>' + esc(client.name) + '</b> (a name it chose; nothing checks it) wants to read the Claude Code, Codex or Antigravity sessions and Claude Projects on the computer running your Cuff Code bridge, on every account it is signed in to. Approved as below it can only read; approved with <code>--write</code> too, it can also send them messages, answer their cards and stop their turns, marked as relayed, never as you.</p>'
     + '<p>' + (client.approved ? 'You approved this client before.' : 'This client registered ' + esc(Math.max(0, Math.round((Date.now() - client.created) / 1000))) + ' seconds ago. Your own connector registers just before it opens this page.') + '</p>'
     + '<p><b>Approve only a sign-in you started yourself, just now.</b> If someone sent you this link, deny it.</p>'
     + '<p>To approve, run this on the computer and type the code it prints:</p><pre style="background:#f2f2f2;padding:.6em">node bridge/mcp-server.js --approve ' + esc(ref) + '</pre>'
@@ -1172,7 +1175,7 @@ if (require.main === module) {
   const arg = process.argv[2];
   if (arg === '--approve') {
     const rest = process.argv.slice(3);
-    const r = approveCommand(rest.find((x) => !x.startsWith('--')), rest.includes('--write'), rest.includes('--chatgpt'), rest.includes('--codex'));
+    const r = approveCommand(rest.find((x) => !x.startsWith('--')), rest.includes('--write'), rest.includes('--chatgpt'), rest.includes('--codex'), rest.includes('--antigravity'), rest.includes('--gemini'));
     (r.ok ? console.log : console.error)(r.text);
     if (!r.ok) process.exitCode = 1;
   } else if (arg === '--revoke' && process.argv[3]) {
@@ -1202,7 +1205,7 @@ if (require.main === module) {
     }
     console.log(`Writes are ${writesOn() ? 'on' : 'off'} (CUFF_MCP_WRITES in config.json); the log of them: ${WRITE_LOG}`);
   } else if (arg) {
-    console.error('Usage: node bridge/mcp-server.js [--approve [<reference>] [--write] [--chatgpt | --codex] | --revoke [<client>] | --status]');
+    console.error('Usage: node bridge/mcp-server.js [--approve [<reference>] [--write] [--chatgpt | --codex | --antigravity | --gemini] | --revoke [<client>] | --status]');
     process.exit(1);
   } else serve();
 }

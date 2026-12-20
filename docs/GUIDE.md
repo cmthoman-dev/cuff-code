@@ -107,8 +107,9 @@ The watch lists each provider with a signed-in account, even when only one provi
 
 1. **Anthropic** offers **Chat** for a quick question and **Claude Code** for a coding session in a folder.
 2. **OpenAI** offers **Codex** for a new conversation through the computer's [Codex installation](OPENAI.md).
+3. **Google** offers **Antigravity** for a new Gemini conversation through [Google Antigravity](GEMINI.md).
 
-<img src="guide/screens/new-anthropic-chat.png" width="260" alt="Anthropic account and chat options"> <img src="guide/screens/new-codex-chat.png" width="260" alt="OpenAI account and Codex button">
+<img src="guide/screens/new-anthropic-chat.png" width="260" alt="Anthropic account and chat options"> <img src="guide/screens/new-codex-chat.png" width="260" alt="OpenAI account and Codex button"> <img src="guide/screens/new-antigravity-chat.png" width="260" alt="Google account and Antigravity button">
 
 Check the selected account, email, plan and usage before starting. The watch shows the figures the bridge can read. The outer ring follows the selected account's weekly usage. **Switch account** appears only when that provider has multiple accounts. Tap to cycle through them. The watch remembers each provider's choice separately. Swipe back to choose another provider.
 
@@ -384,7 +385,7 @@ Below that, **Background workers**:
 
 ### Tasks and background jobs
 
-[Codex conversations](OPENAI.md#tasks-and-background-work) use this page too. They show the goal, any shared plan steps, commands and helper agents. Tap **Reply** to send a follow-up. Stopping a watch turn also clears its queue.
+[Codex conversations](OPENAI.md#tasks-and-background-work) and [Google Antigravity conversations](GEMINI.md#watch-and-phone-app) use this page too. Codex shows its goal, shared plan steps, commands and helper agents; Antigravity shows its `update_steps` checklist, daemon commands and spawned subagents. Tap **Reply** to send a follow-up. Stopping a watch turn also clears its queue.
 
 <img src="guide/annotated/chat-tasks.png" width="340" alt="A chat's tasks">
 
@@ -961,7 +962,7 @@ These two sections are explained under [Voice settings](#voice-settings).
 
 <img src="guide/annotated/settings-6.png" width="340" alt="Settings: notifications">
 
-1. Turn on **Reply notifications** to get an alert when Claude or Codex answers a message
+1. Turn on **Reply notifications** to get an alert when Claude, Codex or Antigravity answers a message
    you sent from your watch or asks a question while the chat is closed. Tap the alert to open
    the chat. In conversation mode, you’ll also hear the reply. Alerts are off by default.
 

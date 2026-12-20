@@ -94,7 +94,7 @@ test('the home list\'s Updates rows show what the MCP server logged', async () =
   fs.appendFileSync(b.at('state', 'mcp', 'writes.jsonl'), JSON.stringify(line) + '\n');
   const row = await b.until('the row', async () => ((await b.ask('GET', '/api/home')).json.recent || []).find((r) => r.id === ids.idle && r.where === 'Claude Duet'));
   assert.strictEqual(row.text, 'Claude Duet sent: Logged relay');
-  assert.deepStrictEqual((await b.ask('GET', '/api/home')).json.relays, ['duet', 'chatgpt', 'codex'], 'it says it marks relays, which the MCP server needs');
+  assert.deepStrictEqual((await b.ask('GET', '/api/home')).json.relays, ['duet', 'chatgpt', 'codex', 'antigravity', 'gemini'], 'it says it marks relays, which the MCP server needs');
 });
 
 test('relayRefusal: headers anywhere, in any case, through invisible characters', () => {

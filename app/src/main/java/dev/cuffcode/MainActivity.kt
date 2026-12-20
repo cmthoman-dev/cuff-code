@@ -363,7 +363,7 @@ class MainActivity : ComponentActivity() {
                 Screen.Chat(
                     project,
                     intent.getStringExtra("session"),
-                    intent.getStringExtra("title") ?: "Claude",
+                    intent.getStringExtra("title") ?: Paths.assistantName(project),
                     cloud = intent.getStringExtra("cloud").orEmpty(),
                     helpers = intent.getStringExtra("helpers")?.toIntOrNull() ?: 0,
                     readFrom = intent.getStringExtra("readFrom")?.toLongOrNull() ?: 0,
@@ -490,7 +490,7 @@ fun WatchApp(stack: SnapshotStateList<Screen>, api: Api, settings: Settings, exi
                         // The caps belong to the chat itself: they fade as the page beside it comes in.
                         val shown = 1f - chatRef.position.floatValue.coerceIn(0f, 1f)
                         if (shown > 0.02f) Box(Modifier.fillMaxSize().graphicsLayer { alpha = shown }) {
-                            chatRef.badge.value?.let { (line, open) -> ModelBadge(line, open, if (Paths.isCodex(chatRef.project)) chatRef.five.intValue else Rings.fiveHour) }
+                            chatRef.badge.value?.let { (line, open) -> ModelBadge(line, open, if (Paths.isExternalProvider(chatRef.project)) chatRef.five.intValue else Rings.fiveHour) }
                             chatRef.top.value?.let { (label, open) -> TopCap(label, open) }
                             // A chat reading aloud in conversation mode: the playback overlay a long press opens (under Reply).
                             if (chatRef.reply.value != null && !isBackground) ReadingOverlayHost()
@@ -540,7 +540,7 @@ object Rings {
     /** Shows figures the bridge gave for [ref]'s chat. */
     fun took(ref: ChatRef, u: Usage) {
         if (u.account.isNotEmpty() && u.weekly >= 0) byAccount[u.account] = u.weekly
-        if (Paths.isCodex(ref.project)) {
+        if (Paths.isExternalProvider(ref.project)) {
             byAccount[ref.project] = u.weekly
             ref.five.intValue = u.fiveHour
             ref.context.intValue = u.context
@@ -575,7 +575,7 @@ class ChatRef {
 
     /** The weekly usage the outer ring shows: the chat's account's, else the default (the app's account). */
     fun weekly(): Int = providerWeek ?: when {
-        Paths.isCodex(project) -> Rings.byAccount[project] ?: -1
+        Paths.isExternalProvider(project) -> Rings.byAccount[project] ?: -1
         session.isEmpty() -> Rings.weekly
         else -> Rings.byAccount[account.value] ?: Rings.weekly
     }
@@ -1057,7 +1057,7 @@ private fun HomeList(load: Load<Home>, go: (Screen) -> Unit) {
     ListScreen {
         item { Header("Cuff Code") }
         item {
-            RowChip("New chat", home?.providers?.joinToString(" or ") { it.label }?.ifEmpty { null }, primary = true) { go(Screen.NewChat) }
+            RowChip("New chat", home?.providers?.let(::joinProviders), primary = true) { go(Screen.NewChat) }
         }
         status(load)
         if (home != null) {
@@ -2386,6 +2386,12 @@ fun ProviderScreen(api: Api, settings: Settings, provider: ChatProvider, go: (Sc
                     go(Screen.Chat(account.id, null, account.name))
                 }
             }
+            ChatProvider.GOOGLE -> item {
+                RowChip("Antigravity", primary = true) {
+                    select(account)
+                    go(Screen.Chat(account.id, null, account.name))
+                }
+            }
             ChatProvider.ANTHROPIC -> {
                 item {
                     RowChip("Chat", "Ask Claude anything", primary = true) {
@@ -2489,6 +2495,10 @@ fun AccountScreen(api: Api, screen: Screen.Account) {
                 item { Fact("Provider", "OpenAI Codex") }
                 if (a.plan.isNotEmpty()) item { Fact("Plan", a.plan) }
                 if (a.workspace.isNotEmpty()) item { Fact("Workspace", a.workspace) }
+            } else if (a.antigravity) {
+                item { Fact("Provider", "Google Antigravity") }
+                if (a.plan.isNotEmpty()) item { Fact("Plan", a.plan) }
+                if (a.workspace.isNotEmpty()) item { Fact("Workspace", a.workspace) }
             } else item { Fact("Claude app", if (a.inApp) "Uses this account" else "Uses another account") }
             if (a.weekly >= 0) item { Fact("Week", usageLine(a.weekly, a.resets)) }
             if (a.fiveHour >= 0) item { Fact("5-hour window", usageLine(a.fiveHour, a.fiveResets)) }
@@ -2535,7 +2545,7 @@ fun FoldersScreen(api: Api, go: (Screen) -> Unit, claudeOnly: Boolean = false) {
         item { Header("Folders") }
         status(load)
         load.data?.let { list ->
-            items(list.filterNot { claudeOnly && Paths.isCodex(it.id) }, key = { it.id }) { p ->
+            items(list.filterNot { claudeOnly && Paths.isExternalProvider(it.id) }, key = { it.id }) { p ->
                 RowChip(p.name, if (p.sessions == 1) "1 thread" else "${p.sessions} threads") { go(Screen.Folder(p.id, p.name)) }
             }
         }
@@ -2560,7 +2570,9 @@ fun FolderScreen(api: Api, folder: Screen.Folder, go: (Screen) -> Unit) {
 @Composable
 fun ChatScreen(api: Api, chat: Screen.Chat, go: (Screen) -> Unit) {
     val codex = Paths.isCodex(chat.project)
-    val assistant = if (codex) "Codex" else "Claude"
+    val antigravity = Paths.isAntigravity(chat.project)
+    val external = codex || antigravity
+    val assistant = Paths.assistantName(chat.project)
     var desktop by remember { mutableStateOf(false) }
     var canQueue by remember { mutableStateOf(false) }
     var queued by remember { mutableIntStateOf(0) }
@@ -3105,7 +3117,7 @@ fun ChatScreen(api: Api, chat: Screen.Chat, go: (Screen) -> Unit) {
     DisposableEffect(Unit) { onDispose { Dimmed.release(dimmedBy) } }
     // The dimmed screen's Reply does what the chat's own does in conversation mode (when a reply can go in).
     val dimReply by rememberUpdatedState {
-        if (!readOnly && !sending && !(busy && !cloud && ((codex && !canQueue) || ask.isNotEmpty())) && (cloud || !loading)) {
+        if (!readOnly && !sending && !(busy && !cloud && ((external && !canQueue) || ask.isNotEmpty())) && (cloud || !loading)) {
             voiceTurn = false; unprompted = false; watching = false; follow = false; speaker.stop(); listen(false)
         } else Dimmed.brighten(context)
     }
@@ -3238,13 +3250,13 @@ fun ChatScreen(api: Api, chat: Screen.Chat, go: (Screen) -> Unit) {
                             )
                         }
                         Column(hold) {
-                            if (m.text.isNotEmpty() || m.cards.isEmpty()) Bubble(dated(m))
+                            if (m.text.isNotEmpty() || m.cards.isEmpty()) Bubble(dated(m, assistant))
                             for (card in m.cards) {
                                 // A question still waiting on you shows below, as what needs your answer.
                                 if (newest && ask.isNotEmpty() && card.kind == "question") continue
                                 // The newest message's buttons answer it, when a reply can go in.
                                 val canReply = newest && card.kind == "next" && !readOnly && !sending && (cloud || !busy)
-                                CardView(card, if (canReply) say else null) { id, v -> api.picture(id, v) }
+                                CardView(card, if (canReply) say else null, { id, v -> api.picture(id, v) }, assistant)
                             }
                         }
                     }
@@ -3279,7 +3291,13 @@ fun ChatScreen(api: Api, chat: Screen.Chat, go: (Screen) -> Unit) {
                             // Stopped on a question: it is waiting for you, and the answer goes at the computer or in the Claude app.
                             ask.isNotEmpty() -> Column {
                                 Bubble(Message(false, ask, "Needs your answer"))
-                                Note(if (codex) "Answer at the computer" else AnswerQuestions.ELSEWHERE)
+                                Note(
+                                    when {
+                                        codex -> "Answer at the computer"
+                                        antigravity -> "Answer in Antigravity"
+                                        else -> AnswerQuestions.ELSEWHERE
+                                    },
+                                )
                             }
                             // The bridge stops a chat it runs; one the Claude app runs is stopped there, through a Watch relay thread.
                             busy -> Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.fillMaxWidth()) {
@@ -3332,7 +3350,7 @@ fun ChatScreen(api: Api, chat: Screen.Chat, go: (Screen) -> Unit) {
                 if (!readOnly) {
                     val wait = busy && !cloud && (ask.isNotEmpty() || (codex && permission != null))
                     val label = if (sending) "Sending…" else if (wait) "Needs you" else if (session == null) "Message" else "Reply"
-                    val can = !sending && !wait && (!codex || !busy || canQueue) && (cloud || !loading)
+                    val can = !sending && !wait && (!external || !busy || canQueue) && (cloud || !loading)
                     SideEffect {
                         ringRef.reply.value = EdgeAction(
                             label, can,
@@ -3366,9 +3384,9 @@ fun ChatScreen(api: Api, chat: Screen.Chat, go: (Screen) -> Unit) {
  * A session's message as its chat shows it, like the chat with a coordinator: yours as they are,
  * everyone else's under a line saying when and who ("5m ago · Claude").
  */
-fun dated(m: Message): Message {
+fun dated(m: Message, defaultWho: String = "Claude"): Message {
     if (m.fromUser && m.label.isEmpty()) return m
-    val who = m.label.ifEmpty { "Claude" }
+    val who = m.label.ifEmpty { defaultWho }
     return m.copy(label = if (m.time > 0) "${ago(m.time)} · $who" else who)
 }
 
@@ -3475,7 +3493,8 @@ fun ModelScreen(api: Api, screen: Screen.Model, go: (Screen) -> Unit) {
         ringRef.session = screen.session
     }
     val codex = Paths.isCodex(screen.project)
-    val workers = if (codex) null else rememberWorkerLimits(api, screen.project to screen.session)
+    val antigravity = Paths.isAntigravity(screen.project)
+    val workers = if (codex || antigravity) null else rememberWorkerLimits(api, screen.project to screen.session)
     var info by remember { mutableStateOf<ModelInfo?>(null) }
     var model by remember { mutableStateOf("") }
     var effort by remember { mutableStateOf("") }
@@ -3543,7 +3562,7 @@ fun ModelScreen(api: Api, screen: Screen.Model, go: (Screen) -> Unit) {
         items(now.models, key = { "m:" + it.first }) { (id, name) ->
             RowChip(name, if (id == now.model) "Current" else null, primary = id == model, enabled = !fixed && !applying) {
                 model = id
-                if (codex) effort = now.effortFor(id, effort)
+                if (codex || antigravity || now.effortsByModel.isNotEmpty()) effort = now.effortFor(id, effort)
             }
         }
         if (now.levels(model).isNotEmpty()) item { Header("Effort") }
@@ -3600,7 +3619,13 @@ fun ModelScreen(api: Api, screen: Screen.Model, go: (Screen) -> Unit) {
             }
         }
         // A project's thread keeps Helpers but has no limits: its project sets the rules for helpers.
-        if (workers == null) return@ListScreen
+        if (workers == null) {
+            if (screen.helpers > 0) {
+                item { Header("Helpers") }
+                item { RowChip("Helpers", count(screen.helpers, "helper", "helpers")) { go(Screen.Helpers(screen.project, screen.session, screen.title)) } }
+            }
+            return@ListScreen
+        }
         if (screen.helpers > 0 || !now.thread) item { Header("Background workers") }
         if (screen.helpers > 0) {
             item { RowChip("Helpers", count(screen.helpers, "helper", "helpers")) { go(Screen.Helpers(screen.project, screen.session, screen.title)) } }
@@ -3652,11 +3677,27 @@ internal data class CodexPrompts(private val active: List<CodexPrompt> = emptyLi
     }
 }
 
+internal fun joinProviders(providers: List<ChatProvider>): String? = when (providers.size) {
+    0 -> null
+    1 -> providers[0].label
+    else -> providers.dropLast(1).joinToString(", ") { it.label } + " or " + providers.last().label
+}
+
 internal fun badgeName(line: String): String {
     val name = line.substringBefore(" \u00b7 ").substringBefore(" / ").trim()
     val words = name.lowercase().split(Regex("[^a-z0-9]+"))
     val claude = words.firstOrNull { it in setOf("opus", "sonnet", "haiku", "fable") }
     if (claude != null) return "C\u00b7" + claude.take(2).uppercase()
+    if ("orchestrator" in words) {
+        val tier = words.firstOrNull { it in setOf("neon", "carbon", "helium", "hydrogen") }
+        return if (tier != null) "A\u00b7O" + tier.take(1).uppercase() else "A\u00b7OR"
+    }
+    val gemini = words.firstOrNull { it in setOf("neon", "carbon", "helium", "hydrogen", "flash") }
+    if (gemini != null) return "A\u00b7" + gemini.take(2).uppercase()
+    if ("gemini" in words) {
+        val tier = words.firstOrNull { it != "gemini" && !it.all(Char::isDigit) && it.isNotEmpty() }
+        return "A\u00b7" + (tier ?: "ge").take(2).uppercase()
+    }
     val gpt = words.firstOrNull { it in setOf("astra", "sol", "luna", "mini", "nano", "codex", "pro") }
     if (gpt != null) return "G\u00b7" + gpt.take(2).uppercase()
     return name.replaceFirst(Regex("(?i)^gpt[- ]?"), "G\u00b7").take(7).ifEmpty { "?" }

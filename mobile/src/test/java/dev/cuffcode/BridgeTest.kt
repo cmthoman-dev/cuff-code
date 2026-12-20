@@ -23,6 +23,8 @@ class BridgeTest {
         val wait = org.json.JSONObject().put("project", "openai.codex")
         assertEquals("Codex", Waits.title(wait))
         assertEquals("Codex", Waits.title(wait.put("project", "openai.codex.work")))
+        assertEquals("Antigravity", Waits.title(org.json.JSONObject().put("project", "google.antigravity")))
+        assertEquals("Antigravity", Waits.title(org.json.JSONObject().put("project", "google.antigravity.work")))
         assertEquals("Fix the build", Waits.title(wait.put("title", "Fix the build")))
         assertEquals("Claude", Waits.title(org.json.JSONObject()))
     }

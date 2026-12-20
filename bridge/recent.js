@@ -42,7 +42,7 @@ function permissionRows(waiting, listed, cut = (s) => s) {
 function duetRows(entries, now = Date.now(), titleOf = () => '') {
   const said = (e) => e.tool === 'start_session' ? `started: ${e.text || ''}` : e.tool === 'answer_card' ? `answered "${e.option}"` : e.tool === 'stop_session' ? 'stopped its turn' : `sent: ${e.text || ''}`;
   return entries.filter((e) => e && e.ok && e.time >= now - WINDOW_MS && (e.session || e.project)).map((e) => {
-    const sender = e.from === 'codex' ? 'Codex' : e.from === 'chatgpt' ? 'ChatGPT' : 'Claude Duet';
+    const sender = e.from === 'codex' ? 'Codex' : e.from === 'chatgpt' ? 'ChatGPT' : e.from === 'antigravity' ? 'Antigravity' : e.from === 'gemini' ? 'Gemini' : 'Claude Duet';
     const coordinator = e.tool === 'send_project_message' || e.tool === 'answer_card';
     const id = coordinator ? e.project : e.session;
     return {

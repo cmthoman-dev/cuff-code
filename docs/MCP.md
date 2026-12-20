@@ -1,9 +1,10 @@
-# The MCP server: your chats for Claude, ChatGPT and Codex
+# The MCP server: your chats for Claude, ChatGPT, Codex and Antigravity
 
 `bridge/mcp-server.js` is a remote MCP server ([streamable HTTP](https://modelcontextprotocol.io/specification/2025-06-18/basic/transports#streamable-http),
-MCP 2025-06-18). Approved clients can read Claude Code sessions and Claude Projects across
-**every claude.ai account connected to the bridge**. See [ChatGPT and Codex](OPENAI.md)
-to connect OpenAI clients or enable local Codex threads.
+MCP 2025-06-18). Approved clients can read Claude Code sessions, Claude Projects, Codex threads and Antigravity conversations across
+**every account connected to the bridge**. See [ChatGPT and Codex](OPENAI.md)
+to connect OpenAI clients or enable local Codex threads, and [Google Antigravity and Gemini](GEMINI.md)
+to connect Antigravity or enable local Gemini conversations.
 
 The server is **off by default**. Once you start it, each approved client has **read-only**
 access unless you explicitly grant it [write tools](#write-tools). A client with write access
@@ -19,7 +20,7 @@ computer, and the bridge stays private.
 | Tool | What it gives | Bridge read |
 | --- | --- | --- |
 | `list_accounts` | The accounts the bridge is signed in to, including provider and available weekly usage, plan and workspace | `GET /api/home` |
-| `list_sessions` | Recent sessions (up to 40), each with its account, folder and state (working, asking, blocked on a permission prompt); `account` filters by id, name or email. Use `OpenAI` for all Codex profiles | `GET /api/home`, `/api/details` |
+| `list_sessions` | Recent sessions (up to 40), each with its account, folder and state (working, asking, blocked on a permission prompt); `account` filters by id, name or email. Use `OpenAI` for all Codex profiles, or `Google` / `Antigravity` / `Gemini` for Antigravity | `GET /api/home`, `/api/details` |
 | `list_folders`, `list_folder_sessions` | The folders with sessions, and one folder's sessions | `GET /api/projects`, `/api/sessions` |
 | `get_session` | One session with available model, effort and context, its latest messages (`messages`, 1 to 100, default 20), the question or permission prompt it waits on, its tasks and background jobs | `GET /api/messages`, `/api/details`, `/api/tasks` |
 | `list_projects`, `get_project` | Claude Projects; one project's coordinator chat, its threads' notes and reports, the question cards waiting on you (with their id and options) | `GET /api/home`, `/api/project` |
@@ -34,9 +35,9 @@ watch does).
 
 | Tool | What it does | Bridge request |
 | --- | --- | --- |
-| `start_session(project, text, folder?)` | Starts a marked Claude Code or Codex session when enabled | `POST /api/relay/start` |
+| `start_session(project, text, folder?)` | Starts a marked Claude Code, Codex or Antigravity session when enabled | `POST /api/relay/start` |
 | `send_project_message(project, text)` | Posts to a Claude Project's coordinator chat | `POST /api/cloud/send` |
-| `send_session_message(project, session, text)` | Sends to one Claude Code or local Codex session; never starts one | `POST /api/send` |
+| `send_session_message(project, session, text)` | Sends to one Claude Code, local Codex or Antigravity session; never starts one | `POST /api/send` |
 | `answer_card(project, card_id, option)` | Answers a question card with one of its options, exactly as `get_project` lists it | `POST /api/project/answer` |
 | `stop_session(project, session)` | Interrupts the session's turn, as Esc would | `POST /api/stop` |
 
@@ -56,8 +57,8 @@ By default, **all clients with write access can start new chats**, including cli
 
 ### Write safeguards
 
-- **Marked as relayed.** Each request carries `"from": "duet"`, `"from": "codex"` or `"from": "chatgpt"`, and the bridge sends the text under the line
-  `[Relayed by Claude Duet, not typed by the user]`, `[Relayed by Codex, not typed by the user]` or `[Relayed by ChatGPT, not typed by the user]` instead of the watch's `[Typed by the user on their watch, ...]`
+- **Marked as relayed.** Each request carries `"from": "duet"`, `"from": "codex"`, `"from": "chatgpt"`, `"from": "antigravity"` or `"from": "gemini"`, and the bridge sends the text under the line
+  `[Relayed by Claude Duet, not typed by the user]`, `[Relayed by Codex, not typed by the user]`, `[Relayed by ChatGPT, not typed by the user]`, `[Relayed by Antigravity, not typed by the user]` or `[Relayed by Gemini, not typed by the user]` instead of the watch's `[Typed by the user on their watch, ...]`
   header (a session the bridge runs gets it at the start of its prompt). A rule that trusts the watch's header (see
   [SETUP.md](SETUP.md)) doesn't cover it, so the session takes it as a relay's words, never as your own
   approval. A text holding any of these headers, or a line that reads as one of the watch's asks to a Watch relay thread
@@ -75,7 +76,7 @@ By default, **all clients with write access can start new chats**, including cli
   the account, project and session, the tool, the whole text or the option, and what came of it. The watch's
   Updates page shows each one that went through on the chat it went to ("Claude Duet sent: ...").
 
-The stable ChatGPT callback and approvals with `--chatgpt` use ChatGPT. For local Codex use `--codex` on approval. Other sign-ins use Claude Duet. The bridge must advertise the chosen name in `relays` before the server will write.
+The stable ChatGPT callback and approvals with `--chatgpt` use ChatGPT. For local Codex use `--codex` on approval. The Antigravity callback (`https://antigravity.google/oauth-callback`) and approvals with `--antigravity` use Antigravity; `--gemini` uses Gemini. Other sign-ins use Claude Duet. The bridge must advertise the chosen name in `relays` before the server will write.
 
 ## Sign-in (OAuth 2.1)
 
@@ -112,7 +113,7 @@ another one's code.
 
 **The rules it keeps.**
 
-- Clients may send you back only to `https://chatgpt.com/connector_platform_oauth_redirect`, to Claude's connector callbacks (`https://claude.ai/api/mcp/auth_callback`,
+- Clients may send you back only to `https://chatgpt.com/connector_platform_oauth_redirect`, `https://antigravity.google/oauth-callback`, to Claude's connector callbacks (`https://claude.ai/api/mcp/auth_callback`,
   `https://claude.com/api/mcp/auth_callback`), to a program on the device you sign in on (`http://localhost`,
   `127.0.0.1`, any port), or to an address added by `CUFF_MCP_REDIRECT_URIS`. Registration refuses any other, so the
   server is no open redirect and a code can't be sent to a page someone else can read.

@@ -25,7 +25,7 @@ const net = require('net');
 const { qrSvg } = require('./qr.js');
 const { tasksOf } = require('./tasks.js');
 const { staleBusy, turnMarks, noTurn } = require('./background.js');
-const { WATCH_MARK, WATCH_ACK, CODEX_MARK, CHATGPT_MARK, DUET_MARK, relayRefusal, CARD_NOTE, unmark, chatLine, directLines } = require('./chat-lines.js');
+const { WATCH_MARK, WATCH_ACK, CODEX_MARK, CHATGPT_MARK, DUET_MARK, ANTIGRAVITY_MARK, GEMINI_MARK, relayRefusal, CARD_NOTE, unmark, chatLine, directLines } = require('./chat-lines.js');
 const { DecisionBook, answerText } = require('./decisions.js');
 const { pickRecent, needsOf, permissionRows, duetRows, WINDOW_MS } = require('./recent.js');
 const { askNote, coordinatorNote, foundAt } = require('./questions.js');
@@ -125,6 +125,20 @@ function openCodex(project) {
 async function codexSessions(project, includeClaudeRuns = true) {
   const list = await (project ? openCodex(project) : codex).sessions(includeClaudeRuns);
   return list.filter(s => !hidden(s.id));
+}
+const { create: createAntigravity, isAntigravity } = require('./antigravity.js');
+const { build: installAntigravityPlugin, defaultPluginDir: antigravityPluginDir } = require('./antigravity-plugin.js');
+const antigravity = process.env.CUFF_ANTIGRAVITY === '1' ? createAntigravity({
+  state: STATE_DIR,
+  notify: antigravityNotify,
+}) : null;
+function openAntigravity(project) {
+  if (!antigravity || project !== antigravity.project) throw httpError(404, 'Antigravity is disabled');
+  return antigravity;
+}
+async function antigravitySessions(project) {
+  const list = await (project ? openAntigravity(project) : antigravity).sessions();
+  return list.filter((s) => !hidden(s.id));
 }
 
 const PORT = Number(process.env.CUFF_PORT || 8477);
@@ -2416,6 +2430,9 @@ async function archiveSet(project, session, on) {
   if (on && isCodex(project)) {
     const { title } = await openCodex(project).details(session);
     archived[session] = { project, title, at: Date.now() };
+  } else if (on && isAntigravity(project)) {
+    const { title } = await openAntigravity(project).details(session);
+    archived[session] = { project, title, at: Date.now() };
   } else if (on) {
     const idx = sessionIndex();
     for (const p of idx.projects.values()) if (p.threads.some((r) => r.id === session)) throw httpError(400, 'This is a project thread');
@@ -2442,35 +2459,43 @@ async function listHome(includeClaudeRuns = false) {
   for (const r of desktopRecords()) known.add(r.id); // archived ones too
   const sessions = idx.top.filter((r) => !hidden(r.id)).slice(0, 40).map((r) => sessionItem(r, idx, false))
     .concat(cliSessions(known).filter((s) => !hidden(s.id)));
-  // Share one time budget across Codex lookups so a stalled app-server
+  // Share one time budget across Codex and Antigravity lookups so a stalled backend
   // cannot exhaust the watch's Home timeout. Keep any results already ready.
-  const deadline = codex && new Promise(resolve => setTimeout(() => resolve([]), 4000).unref());
+  const deadline = (codex || antigravity) && new Promise(resolve => setTimeout(() => resolve([]), 4000).unref());
   const withinBudget = work => Promise.race([work, deadline]);
-  const [extra, profiles] = codex ? await Promise.all([withinBudget(codexSessions(undefined, includeClaudeRuns)), withinBudget(codex.rows())]) : [[], []];
-  sessions.push(...extra);
+  const [extra, profiles, agyExtra, agyAccount] = await Promise.all([
+    codex ? withinBudget(codexSessions(undefined, includeClaudeRuns)) : [],
+    codex ? withinBudget(codex.rows()) : [],
+    antigravity ? withinBudget(antigravitySessions().catch(() => [])) : [],
+    antigravity ? withinBudget(antigravity.account().catch(() => null)) : null,
+  ]);
+  sessions.push(...extra, ...agyExtra);
   sessions.sort((a, b) => b.updated - a.updated);
   const projects = [...idx.projects.values()].map(projectSummary)
     .sort((a, b) => (a.id === OTHER) - (b.id === OTHER) || b.updated - a.updated);
   const recent = recentUpdates(idx, sessions);
-  if (codex) await withinBudget(Promise.all(recent.filter(c => isCodex(c.project) && !c.text).map(async c => {
+  if (codex || antigravity) await withinBudget(Promise.all(recent.filter(c => (isCodex(c.project) || isAntigravity(c.project)) && !c.text).map(async c => {
     const hit = snippets.get(c.id);
     if (hit && hit.updated === c.updated && Date.now() - hit.at < 60000) {
       c.text = hit.text;
       return;
     }
-    const note = await openCodex(c.project).reply(c.id, 0).catch(() => null);
+    const note = isCodex(c.project)
+      ? await openCodex(c.project).reply(c.id, 0).catch(() => null)
+      : await openAntigravity(c.project).reply(c.id, 0).catch(() => null);
     if (note) {
       c.text = oneLine(note.text).slice(0, 140);
       snippets.set(c.id, { updated: c.updated, text: c.text, at: Date.now() });
       while (snippets.size > 100) snippets.delete(snippets.keys().next().value);
     }
   })));
-  return { sessions: sessions.slice(0, 40), projects, recent, quick: sessionFiles(QUICK_ID).filter((s) => !hidden(s.id)).length, quickId: QUICK_ID, usage: usageNow(appAccount() || defaultAccount()), accounts: accountList().concat(profiles),
+  const extraAccounts = [...profiles, ...(agyAccount ? [agyAccount] : [])];
+  return { sessions: sessions.slice(0, 40), projects, recent, quick: sessionFiles(QUICK_ID).filter((s) => !hidden(s.id)).length, quickId: QUICK_ID, usage: usageNow(appAccount() || defaultAccount()), accounts: accountList().concat(extraAccounts),
     // Logins that are signed in to an account an earlier one already has: the watch says why it lists fewer.
     sameLogins: [...accountDupes].filter(([, v]) => !v.standby).map(([d, v]) => ({ name: path.basename(d), of: v.of })),
     // The relays this bridge marks as such (`"from"` on a send, relayFrom): the MCP server writes only to a bridge
     // that says so, as an older one would send a relay under the watch's "typed by the user" header.
-    ...(codex && { codex: true }), relays: ['duet', 'chatgpt', 'codex'] };
+    ...(codex && { codex: true }), ...(antigravity && { antigravity: true }), relays: ['duet', 'chatgpt', 'codex', 'antigravity', 'gemini'] };
 }
 
 // What lately replied, finished a turn or needs you: the watch's Updates page (a swipe from any
@@ -2520,7 +2545,7 @@ function recentUpdates(idx, sessions) {
     const cands = [];
     const add = (it, where) => {
       if (it.updated < now - WINDOW_MS) return;
-      const ask = isCodex(it.project) ? openCodex(it.project).question(it.id).ask || '' : askOf(it);
+      const ask = isCodex(it.project) ? openCodex(it.project).question(it.id).ask || '' : isAntigravity(it.project) ? (openAntigravity(it.project).question(it.id).ask || (it.asking ? 'Question waiting' : '')) : askOf(it);
       const perm = waiting.get(it.id);
       const update = isCodex(it.project) && openCodex(it.project).update(it.id);
       const text = perm ? `Allow ${perm.tool}? ${perm.summary}` : ask;
@@ -2529,7 +2554,7 @@ function recentUpdates(idx, sessions) {
         needs: needsOf(ask, !!perm), activity: !!update && update.time >= it.updated, text: text ? oneLine(text).slice(0, 140) : update && update.time >= it.updated ? update.text : undefined, cloud: it.cloud || '', helpers: (it.helpers || 0) + (it.threads || 0),
       });
     };
-    for (const s of sessions) add(s, isCodex(s.project) ? 'Codex' : '');
+    for (const s of sessions) add(s, isCodex(s.project) ? 'Codex' : isAntigravity(s.project) ? 'Antigravity' : '');
     for (const p of idx.projects.values()) {
       for (const r of p.threads) if (!isRelay(r) && r.updated >= now - WINDOW_MS) add(sessionItem(r, idx, true), p.id === OTHER ? '' : p.name);
       const direct = p.id === OTHER ? null : directOf(p.id);
@@ -2551,7 +2576,7 @@ function recentUpdates(idx, sessions) {
     cands.push(...duetRows(duetWrites(), now, (id) => titles.get(id)));
     // What it waits on you for, else what it last said.
     return pickRecent(cands, now).map((c) => {
-      const out = { project: c.project, id: c.id, title: c.title, where: c.where, updated: c.updated, needs: c.needs, text: c.text ?? (isCodex(c.project) ? '' : snippetOf(c.project, c.id, c.updated)) };
+      const out = { project: c.project, id: c.id, title: c.title, where: c.where, updated: c.updated, needs: c.needs, text: c.text ?? ((isCodex(c.project) || isAntigravity(c.project)) ? '' : snippetOf(c.project, c.id, c.updated)) };
       if (c.cloud) out.cloud = c.cloud;
       if (c.helpers) out.helpers = c.helpers;
       if (c.coordinator) out.coordinator = true;
@@ -3013,6 +3038,13 @@ async function news(since) {
       if (note) items.push({ project: c.project, session: c.id, title: c.title, ...note });
     }));
   }
+  if (antigravity) {
+    const chats = await antigravitySessions().catch(() => []);
+    await Promise.all(chats.filter((c) => (!c.busy || c.asking) && c.updated + 999 > since).slice(0, 40).map(async (c) => {
+      const note = await openAntigravity(c.project).reply(c.id, since).catch(() => null);
+      if (note) items.push({ project: c.project, session: c.id, title: c.title, ...note });
+    }));
+  }
   for (const c of all) {
     let from = since;
     if (newsHold.has(c.id)) {
@@ -3076,6 +3108,17 @@ function codexNotify(item) {
   push.seen.add(key);
   if (push.seen.size > 500) push.seen.delete(push.seen.values().next().value);
   push.items.push({ title: 'Codex', ...item, seq: ++push.seq });
+  if (push.items.length > 40) push.items.shift();
+  for (const wake of [...push.waiters]) wake();
+}
+function antigravityNotify(item) {
+  if (hidden(item.session)) return;
+  snippets.delete(item.session);
+  const key = item.session + ':' + item.time;
+  if (push.seen.has(key)) return;
+  push.seen.add(key);
+  if (push.seen.size > 500) push.seen.delete(push.seen.values().next().value);
+  push.items.push({ title: 'Antigravity', ...item, seq: ++push.seq });
   if (push.items.length > 40) push.items.shift();
   for (const wake of [...push.waiters]) wake();
 }
@@ -4292,7 +4335,13 @@ function runExit(run, code, spawnErr) {
 // Stops the turn a chat of the bridge's own is in: asks the CLI to interrupt it (the process and
 // the conversation stay), and ends the process if it hasn't within a few seconds.
 // Only watch and phone requests omit the relay sender.
-function relayMark(from) { return from === 'codex' ? CODEX_MARK : from === 'chatgpt' ? CHATGPT_MARK : DUET_MARK; }
+function relayMark(from) {
+  return from === 'codex' ? CODEX_MARK
+    : from === 'chatgpt' ? CHATGPT_MARK
+    : from === 'antigravity' ? ANTIGRAVITY_MARK
+    : from === 'gemini' ? GEMINI_MARK
+    : DUET_MARK;
+}
 // This limit is shared across senders. Reserve synchronously before a provider can start.
 const relayStarts = [];
 async function startRelay(body) {
@@ -4306,7 +4355,7 @@ async function startRelay(body) {
   if (!from) throw httpError(400, 'Missing relay');
   if (String(configRead().CUFF_MCP_WRITES) !== '1' || (process.env.CUFF_MCP_STARTS || '1') !== '1')
     throw httpError(403, 'Relay starts disabled');
-  const profile = isCodex(project) ? openCodex(project) : null;
+  const profile = isCodex(project) ? openCodex(project) : isAntigravity(project) ? openAntigravity(project) : null;
   if (!profile && folder !== undefined) throw httpError(400, 'Use project for the Claude folder');
   const dir = profile ? folder : project;
   if (dir !== undefined && (typeof dir !== 'string' || !listProjects().some(p => p.id === dir)))
@@ -4324,7 +4373,7 @@ async function startRelay(body) {
 
 function relayFrom(body, text = '') {
   if (body.from === undefined || body.from === '') return '';
-  if (body.from !== 'codex' && body.from !== 'duet' && body.from !== 'chatgpt') throw httpError(400, 'Bad from');
+  if (!['codex', 'duet', 'chatgpt', 'antigravity', 'gemini'].includes(body.from)) throw httpError(400, 'Bad from');
   const why = relayRefusal(text);
   if (why) throw httpError(400, why);
   return body.from;
@@ -5026,7 +5075,7 @@ function readBody(req, max = 64 * 1024) {
 }
 
 function checkIds(project, session) {
-  if (!claudeEnabled && !isCodex(project)) throw httpError(404, 'Claude is disabled');
+  if (!claudeEnabled && !isCodex(project) && !isAntigravity(project)) throw httpError(404, 'Claude is disabled');
   if (!ID_RE.test(project || '') || project.startsWith('.')) throw httpError(400, 'Bad project');
   if (session && !UUID_RE.test(session)) throw httpError(400, 'Bad session');
 }
@@ -5063,6 +5112,7 @@ async function route(req) {
     if (session) checkIds(project, session);
     const target = project || q.get('account');
     if (isCodex(target)) return openCodex(target).usage(session, max * 1000);
+    if (isAntigravity(target)) return openAntigravity(target).usage(session, max * 1000);
     // The ring is of the account the chat belongs to (the usual one where that is not known); with no chat, the app's.
     const acct = session ? sessionAccount(project, session) : accountOf(q.get('account')) || appAccount() || defaultAccount();
     const best = await usageFresh(max * 1000, acct);
@@ -5076,7 +5126,13 @@ async function route(req) {
     detail.checking = !direct && detail.relay && relayChecking(q.get('id'), detail.relayAt);
     return detail;
   }
-  if (key === 'GET /api/helpers') return listHelpers(q);
+  if (key === 'GET /api/helpers') {
+    const project = q.get('project');
+    const session = q.get('session');
+    checkIds(project, session);
+    if (isAntigravity(project)) return openAntigravity(project).helpers(session);
+    return listHelpers(q);
+  }
   if (key === 'POST /api/project/answer') {
     // One option of a coordinator's question card, sent to the coordinator as your words (its card
     // tap is the Claude app's; this is the same send as a message from the watch).
@@ -5121,6 +5177,10 @@ async function route(req) {
         return { id: c.project, name: c.name + ' (Codex)', sessions: own.length, updated: own[0]?.updated || 0 };
       }));
     }
+    if (antigravity) {
+      const chats = await antigravitySessions().catch(() => []);
+      projects.unshift({ id: antigravity.project, name: antigravity.name + ' (Gemini)', sessions: chats.length, updated: chats[0]?.updated || 0 });
+    }
     return { projects };
   }
   if (key === 'POST /api/relay/setup') return relaySetup(String((await readBody(req)).project || ''));
@@ -5130,6 +5190,7 @@ async function route(req) {
     if (!body.session) throw httpError(400, 'Bad session');
     const from = relayFrom(body);
     if (isCodex(body.project)) return openCodex(body.project).stop(body.session, body.queueOnly === true, from);
+    if (isAntigravity(body.project)) return openAntigravity(body.project).stop(body.session, from, body.queueOnly === true);
     return await stopTurn(body.project, body.session, from);
   }
   if (key === 'GET /api/archived') return { sessions: archivedList() };
@@ -5141,7 +5202,7 @@ async function route(req) {
   }
   if (key === 'GET /api/sessions') {
     checkIds(q.get('project'));
-    return { sessions: isCodex(q.get('project')) ? await codexSessions(q.get('project')) : listSessions(q.get('project')) };
+    return { sessions: isCodex(q.get('project')) ? await codexSessions(q.get('project')) : isAntigravity(q.get('project')) ? await antigravitySessions(q.get('project')) : listSessions(q.get('project')) };
   }
   if (key === 'GET /api/messages') {
     const project = q.get('project');
@@ -5151,6 +5212,11 @@ async function route(req) {
     const n = Math.min(Math.max(Number(q.get('n')) || 20, 1), 100);
     if (isCodex(project)) {
       const client = openCodex(project);
+      const agent = q.get('agent');
+      return agent ? client.helper(session, agent, n) : client.history(session, n);
+    }
+    if (isAntigravity(project)) {
+      const client = openAntigravity(project);
       const agent = q.get('agent');
       return agent ? client.helper(session, agent, n) : client.history(session, n);
     }
@@ -5191,6 +5257,7 @@ async function route(req) {
     checkIds(project, session);
     if (!session) throw httpError(400, 'Bad session');
     if (isCodex(project)) return openCodex(project).tasks(session);
+    if (isAntigravity(project)) return openAntigravity(project).tasks(session);
     const found = tasksOf(transcriptFile(project, session));
     // A helper agent's job opens that helper's own chat on the watch, and shows what it ran on.
     for (const j of found.jobs) {
@@ -5262,6 +5329,13 @@ async function route(req) {
         await new Promise(resolve => setTimeout(resolve, 1500));
         continue;
       }
+      if (isAntigravity(project)) {
+        const note = await openAntigravity(project).reply(session, since);
+        if (note) return { done: true, ...note };
+        if (Date.now() > until) return { done: false };
+        await new Promise(resolve => setTimeout(resolve, 1500));
+        continue;
+      }
       // Ended: no run of ours, the transcript's turn closed, and nothing written for a few seconds.
       let quiet = true;
       let asked = null;
@@ -5308,12 +5382,14 @@ async function route(req) {
     checkIds(q.get('project'), q.get('session'));
     if (!q.get('session')) throw httpError(400, 'Bad session');
     if (isCodex(q.get('project'))) return openCodex(q.get('project')).model(q.get('session'));
+    if (isAntigravity(q.get('project'))) return openAntigravity(q.get('project')).model(q.get('session'));
     return modelInfo(q.get('project'), q.get('session'));
   }
   if (key === 'GET /api/details') {
     checkIds(q.get('project'), q.get('session'));
     if (!q.get('session')) throw httpError(400, 'Bad session');
     if (isCodex(q.get('project'))) return openCodex(q.get('project')).details(q.get('session'));
+    if (isAntigravity(q.get('project'))) return openAntigravity(q.get('project')).details(q.get('session'));
     return sessionDetails(q.get('project'), q.get('session'));
   }
   if (key === 'POST /api/rename') {
@@ -5321,6 +5397,7 @@ async function route(req) {
     checkIds(body.project, body.session);
     if (!body.session) throw httpError(400, 'Bad session');
     if (isCodex(body.project)) return openCodex(body.project).rename(body.session, String(body.title || ''));
+    if (isAntigravity(body.project)) return openAntigravity(body.project).rename(body.session, String(body.title || ''));
     return renameSession(body.project, body.session, String(body.title || ''));
   }
   // A chat's own limits on background workers, over the defaults; only for chats the bridge runs.
@@ -5353,6 +5430,7 @@ async function route(req) {
     if (isCodex(body.project) && body.watchMode !== undefined)
       return openCodex(body.project).watchMode(body.session, body.watchMode);
     if (isCodex(body.project)) return openCodex(body.project).setModel(body.session, body.model, body.effort);
+    if (isAntigravity(body.project)) return openAntigravity(body.project).setModel(body.session, body.model, body.effort);
     modelLines.delete(body.session);
     // Opt a chat out of (or back into) background sessions with Remote Control. Out: its session is
     // stopped, and its next message runs the older way.
@@ -5417,6 +5495,11 @@ async function route(req) {
       snippets.delete(session);
       return { session, at };
     }
+    if (isAntigravity(body.project)) {
+      const session = await openAntigravity(body.project).send(body.session, text, from ? relayMark(from) : WATCH_MARK);
+      snippets.delete(session);
+      return { session, at };
+    }
     return { session: await sendChat(body.project, body.session || '', text, String(body.account || ''), from), at };
   }
   throw httpError(404, 'Not found');
@@ -5452,6 +5535,14 @@ const SETUP_KEYS = [
   ['CUFF_CODEX_APPROVALS', '0', '1 enables one-time command approvals and the per-chat workspace edit switch on the watch. Review the command before allowing it. Restart after changing.'],
   ['CUFF_CODEX_BIN', 'codex', 'Path to the Codex executable.'],
   ['CUFF_CODEX_CWD', '', 'Folder for new Codex chats (default: your home folder).'],
+  ['CUFF_ANTIGRAVITY', '0', '1 enables Google Antigravity and Gemini chats. Paired devices and all approved MCP readers can read them. Restart after changing.'],
+  ['CUFF_ANTIGRAVITY_DIR', '', 'Antigravity App data folder containing brain/ transcripts (default: ~/.gemini/antigravity).'],
+  ['CUFF_ANTIGRAVITY_CLI_DIR', '', 'Antigravity CLI data folder containing brain/ transcripts (default: ~/.gemini/antigravity-cli).'],
+  ['CUFF_ANTIGRAVITY_BIN', 'agy', 'Path to the Antigravity CLI (agy) executable (auto-detected on Windows).'],
+  ['CUFF_ANTIGRAVITY_BACKEND', 'auto', 'auto prefers the Antigravity Desktop App when connected (new chats appear in the App sidebar and wake via agentapi send-message) and falls back to agy CLI; set app or cli to force one.'],
+  ['CUFF_ANTIGRAVITY_MODEL', 'gemini-4-neon', 'Default Gemini model for new Antigravity chats.'],
+  ['CUFF_ANTIGRAVITY_EFFORT', 'high', 'Default thinking effort for new Antigravity chats (low, medium, high, xhigh).'],
+  ['CUFF_ANTIGRAVITY_CWD', '', 'Folder for new Antigravity chats (default: your home folder).'],
   ['CUFF_CLAUDE_CONFIG_DIR', '', "Folder for Claude Code logins, settings and chats. Leave blank to use CLAUDE_CONFIG_DIR or the .claude folder in your profile."],
   ['CUFF_DESKTOP_DIR', '', "Claude desktop data folder. Leave blank to detect it automatically."],
   ['CUFF_TTS_DISTRO', 'tontaube', 'WSL distro holding the speech server.'],
@@ -5580,6 +5671,7 @@ async function setupState() {
     settings: SETUP_KEYS.map(([key, def, help, extra]) => ({ key, def, help, label: (extra || {}).label || '', cpus: (extra || {}).cpus || '', value: cfg[key] === undefined ? '' : String(cfg[key]), env: key !== 'node' && process.env[key] !== undefined && cfg[key] === undefined })),
     claudeEnabled,
     codex: codex ? await codex.rows(true) : null,
+    antigravity: antigravity ? { ...(await antigravity.account(true)), pluginInstalled: fs.existsSync(path.join(antigravityPluginDir(), 'hooks.json')) } : null,
     accounts: rows,
     pending,
     desktopLogin: desktopLogin ? desktopLogin.email : '',
@@ -5640,6 +5732,11 @@ async function setupRoute(req, key) {
     return { ok: true };
   }
   if (key.startsWith('POST /setup/codex/') && codex) return codex.manage(key.split('/').pop(), body);
+  if (key === 'POST /setup/antigravity/plugin') {
+    if (!antigravity) throw httpError(404, 'Antigravity is disabled');
+    const installed = installAntigravityPlugin({ state: STATE_DIR, start: path.join(__dirname, 'start.js') });
+    return { ok: true, ...installed };
+  }
   if (!claudeEnabled && key.startsWith('POST /setup/account/')) throw httpError(404, 'Claude is disabled');
   if (key === 'POST /setup/account/add') {
     const name = String(body.name || '');
@@ -6159,6 +6256,22 @@ const requestHandler = async (req, res) => {
       else if (body.op === 'take') payload = await inbox.take(body.offer);
       else if (body.op === 'ack') payload = inbox.acknowledge(body.receipt);
       else throw httpError(400, 'Unknown inbox operation');
+      res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
+      res.end(JSON.stringify(payload));
+      return;
+    }
+    if (at === '/api/antigravity/register' && req.method === 'POST') {
+      if (!antigravity || !setupLocal(req)) throw httpError(404, 'Antigravity unavailable');
+      const body = await readBody(req, 8192);
+      payload = antigravity.register(body);
+      res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
+      res.end(JSON.stringify(payload));
+      return;
+    }
+    if (at === '/api/antigravity/inbox' && req.method === 'POST') {
+      if (!antigravity || !setupLocal(req)) throw httpError(404, 'Antigravity inbox unavailable');
+      const body = await readBody(req, 4096);
+      payload = antigravity.inboxHandle(body);
       res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
       res.end(JSON.stringify(payload));
       return;

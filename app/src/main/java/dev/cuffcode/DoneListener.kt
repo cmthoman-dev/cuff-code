@@ -174,7 +174,7 @@ class DoneListener : WearableListenerService() {
      * the reply. Android only lets a background app do that through a full-screen notification, which
      * opens the app straight away while the screen is off. False if that isn't allowed here.
      */
-    private fun assistant(note: JSONObject) = if (Paths.isCodex(note.optString("project"))) "Codex" else "Claude"
+    private fun assistant(note: JSONObject) = Paths.assistantName(note.optString("project"))
 
     private fun wake(session: String, note: JSONObject): Boolean {
         val manager = getSystemService(NotificationManager::class.java)

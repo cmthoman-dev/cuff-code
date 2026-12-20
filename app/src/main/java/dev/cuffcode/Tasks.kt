@@ -145,7 +145,15 @@ fun ChatTasksPage(
             when {
                 info == null && error != null -> item { Note(error) }
                 info == null -> item { Note("Looking…") }
-                info.tasks.isEmpty() -> item { Note(if (Paths.isCodex(project)) "You’ll see the steps here when Codex shares a plan." else "You’ll see tasks here when Claude creates them.") }
+                info.tasks.isEmpty() -> item {
+                    Note(
+                        when {
+                            Paths.isCodex(project) -> "You’ll see the steps here when Codex shares a plan."
+                            Paths.isAntigravity(project) -> "You’ll see steps here when Antigravity shares a checklist."
+                            else -> "You’ll see tasks here when Claude creates them."
+                        },
+                    )
+                }
                 else -> items(info.tasks.size) { TaskRow(info.tasks[it]) }
             }
         }

@@ -789,6 +789,36 @@ class GuideScreens {
             check(shows("Codex") && !shows("Switch account") && !shows("Claude Code"))
         } finally { codexEnabled = false }
     }
+
+    @Test fun newAntigravityChat() {
+        antigravityEnabled = true
+        try {
+            shot("new-antigravity-chat", Screen.Home, Screen.NewChat, ready = "Google", tap = "Google")
+            check(shows("Antigravity") && shows("App + CLI") && shows("Week 11%") && shows("5h 42%"))
+            check(!shows("Switch account") && !shows("Codex") && !shows("Claude Code"))
+        } finally { antigravityEnabled = false }
+    }
+
+    @Test fun antigravityBar() {
+        check(badgeName("Gemini 4 Neon \u00b7 high") == "A\u00b7NE")
+        check(badgeName("Gemini 4 Carbon \u00b7 medium") == "A\u00b7CA")
+        check(badgeName("Orchestrator Neon \u00b7 high") == "A\u00b7ON")
+        shot("antigravity-bar", Screen.Home, Screen.Chat(Paths.ANTIGRAVITY, "s-agy", "Review changes", helpers = 1), ready = "Next step", scroll = -20)
+    }
+
+    @Test fun antigravityModel() {
+        shot("antigravity-model", Screen.Home, Screen.Model(Paths.ANTIGRAVITY, "s-agy", "Review changes", helpers = 1),
+            ready = "Gemini 4 Neon", settle = 10, scroll = 3)
+        check(shows("Gemini 4 Carbon") && !shows("Read only") && !shows("Background workers"))
+    }
+
+    @Test fun antigravityAccount() {
+        antigravityEnabled = true
+        try {
+            shot("antigravity-account", Screen.Home, Screen.Account(Paths.ANTIGRAVITY, "Antigravity"),
+                ready = "Google Antigravity", scroll = 1)
+        } finally { antigravityEnabled = false }
+    }
     @Test fun newChat() {
         codexEnabled = true
         try {
@@ -1265,6 +1295,7 @@ class GuideScreens {
         /** The home list's working chat is blocked on a permission prompt (the pictures and tests of that set this). */
         @Volatile var twoCodex = false
         @Volatile var codexEnabled = false
+        @Volatile var antigravityEnabled = false
         @Volatile var homePermission = false
 
         /** A chat on the Updates page (the home list's "recent"). */
@@ -1304,7 +1335,7 @@ class GuideScreens {
                     update("s-trail", "Trail map offline mode", 35, text = "Offline mode is in. The map now keeps the tiles for your saved trails."),
                     update("s-icons", "Swap the app icons for the new set", 190, text = "The new set is in, all four sizes."),
                 ),
-                "codex" to codexEnabled, "quick" to 3, "quickId" to "quick", "usage" to usage,
+                "codex" to codexEnabled, "antigravity" to antigravityEnabled, "quick" to 3, "quickId" to "quick", "usage" to usage,
                 "accounts" to arr(
                     obj("id" to "a1", "name" to "Personal", "email" to "you@example.com", "app" to true, "usage" to obj(
                         "weekly" to 42, "resets" to now + 3 * 86_400_000L, "at" to now - 4 * 60_000L,
@@ -1317,6 +1348,9 @@ class GuideScreens {
                     "usage" to obj("weekly" to 28, "fiveHour" to 11, "at" to now)))
                 if (twoCodex) home.getJSONArray("accounts").put(obj("id" to "openai.codex.work",
                     "name" to "ChatGPT - Work", "usage" to obj("weekly" to 73, "at" to now)))
+                if (antigravityEnabled) home.getJSONArray("accounts").put(obj("id" to Paths.ANTIGRAVITY,
+                    "name" to "Antigravity", "plan" to "App + CLI",
+                    "usage" to obj("weekly" to 11, "fiveHour" to 42, "at" to now)))
             }
             // A project whose coordinator has no Watch relay thread yet: its chat shows the Set up relay row.
             "/api/project" -> if ("chan_harbor" in query) obj(
@@ -1419,7 +1453,11 @@ class GuideScreens {
             ) else obj(
                 "messages" to arr(
                     obj("role" to "user", "label" to "", "time" to ago(40), "text" to "Add an offline mode to the trail map.", "cards" to arr()),
-                    obj("role" to "assistant", "label" to if ("s-codex" in query) "Codex" else "", "time" to ago(35), "text" to
+                    obj("role" to "assistant", "label" to when {
+                        "s-codex" in query -> "Codex"
+                        "s-agy" in query -> "Antigravity"
+                        else -> ""
+                    }, "time" to ago(35), "text" to
                         "Offline mode is in. The map now keeps the tiles for your saved trails.\n\n- **Download:** tap the cloud icon on a trail.\n- **Storage:** about 40 MB per trail.\n\nTests pass on the phone and tablet layouts.",
                         "cards" to arr(
                             obj("kind" to "tasks", "text" to "", "ask" to "", "actions" to arr(), "items" to arr(
@@ -1431,13 +1469,28 @@ class GuideScreens {
                                 "actions" to arr("Yes, go ahead", "Not now"), "items" to arr()),
                         )),
                 ),
-                "busy" to false, "error" to "", "cloud" to "", "context" to 46, "ask" to "", "model" to if ("s-codex" in query) "GPT-6.3 Astra \u00b7 high" else "Opus 5.5 · high",
+                "busy" to false, "error" to "", "cloud" to "", "context" to if ("s-agy" in query) 38 else 46, "ask" to "",
+                "model" to when {
+                    "s-codex" in query -> "GPT-6.3 Astra \u00b7 high"
+                    "s-agy" in query -> "Gemini 4 Neon \u00b7 high"
+                    else -> "Opus 5.5 · high"
+                },
+                "usage" to if ("s-agy" in query) obj("account" to Paths.ANTIGRAVITY, "weekly" to 11, "fiveHour" to 42, "context" to 38) else null,
             )
             "/api/model" -> if ("s-codex" in query) obj(
                 "model" to "gpt-a", "name" to "GPT-6.3 Astra", "effort" to "high", "how" to "codex", "watchMode" to "read-only", "watchFolder" to "/work/trails",
                 "models" to arr(obj("id" to "gpt-a", "name" to "GPT-6.3 Astra", "efforts" to arr("high", "max")),
                     obj("id" to "gpt-b", "name" to "GPT-6.2 Sol", "efforts" to arr("low", "medium"))),
                 "efforts" to arr("high", "max"),
+            ) else if ("s-agy" in query) obj(
+                "model" to "gemini-4-neon", "name" to "Gemini 4 Neon", "effort" to "high", "how" to "antigravity",
+                "models" to arr(
+                    obj("id" to "gemini-4-neon", "name" to "Gemini 4 Neon", "efforts" to arr("low", "medium", "high", "xhigh"), "defaultEffort" to "high"),
+                    obj("id" to "gemini-4-carbon", "name" to "Gemini 4 Carbon", "efforts" to arr("low", "medium", "high"), "defaultEffort" to "medium"),
+                    obj("id" to "gemini-helium", "name" to "Gemini Helium", "efforts" to arr("low", "medium", "high", "xhigh"), "defaultEffort" to "high"),
+                    obj("id" to "orchestrator-neon", "name" to "Orchestrator Neon", "efforts" to arr("high"), "defaultEffort" to "high"),
+                ),
+                "efforts" to arr("low", "medium", "high", "xhigh"),
             ) else obj(
                 "model" to "claude-opus-5-5", "name" to "Opus 5.5", "effort" to "high", "how" to "bridge",
                 "models" to arr(obj("id" to "claude-fable-5-2", "name" to "Fable 5.2"), obj("id" to "claude-opus-5-5", "name" to "Opus 5.5"),
@@ -1498,7 +1551,8 @@ class GuideScreens {
             "/api/voicematch" -> voiceMatch
             "/api/setup" -> obj("dictation" to dictationSetUp, "voice" to voiceSetUp)
             "/api/usage" -> if ("s-codex" in query) obj("account" to Paths.CODEX,
-                "weekly" to 28, "context" to 62, "fiveHour" to 11) else obj("weekly" to 42, "at" to now, "context" to 46, "fable" to 12).also { if (fiveHour >= 0) it.put("fiveHour", fiveHour) }
+                "weekly" to 28, "context" to 62, "fiveHour" to 11) else if ("s-agy" in query || Paths.ANTIGRAVITY in query) obj("account" to Paths.ANTIGRAVITY,
+                "weekly" to 11, "context" to 38, "fiveHour" to 42) else obj("weekly" to 42, "at" to now, "context" to 46, "fable" to 12).also { if (fiveHour >= 0) it.put("fiveHour", fiveHour) }
             "/api/settings" -> obj("workers" to obj("max" to 3, "model" to "sonnet", "effort" to "high"), "version" to "2.2.0", "candidate" to "", "channel" to "release", "apps" to obj("watch" to "2.2.0", "phone" to "2.2.0"))
             else -> obj()
         }
