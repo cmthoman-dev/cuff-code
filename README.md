@@ -2,14 +2,14 @@
 
 # Cuff Code
 
-Use Claude Code or OpenAI Codex from your Wear OS watch.
+Use Claude Code, OpenAI Codex, or Google Antigravity from your Wear OS watch.
 
 Start a chat while you're away from your desk, dictate a reply, or check what a background task is doing.
 Your computer runs the session. The Android phone app connects your watch to the bridge on that computer.
 
-[Set up Codex](docs/OPENAI.md) or [get started with Claude Code](docs/SETUP.md#quick-start). You can use both on the same watch.
+[Set up Codex](docs/OPENAI.md), [set up Google Antigravity](docs/GEMINI.md), or [get started with Claude Code](docs/SETUP.md#quick-start). You can use all three on the same watch.
 
-> Cuff Code is an independent project. Neither Anthropic nor OpenAI endorses it. You need an account for each provider you use.
+> Cuff Code is an independent project. None of Anthropic, OpenAI, or Google endorses it. You need an account for each provider you use.
 
 <a href="https://cmthoman-dev.github.io/cuff-code/demo/"><img src="https://cmthoman-dev.github.io/cuff-code/demo/poster.jpg" width="680" alt="Watch the four-minute demo video"></a>
 
@@ -146,7 +146,8 @@ held to the bridge's own key by the pairing code; a phone paired before that has
 - [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md): how the parts fit together
 - [docs/BRIDGE.md](docs/BRIDGE.md): running the bridge, its settings and the plugin's hooks
 - [ChatGPT and Codex](docs/OPENAI.md) for two-way messages with Claude and local Codex chats on the watch and phone
-- [docs/MCP.md](docs/MCP.md): the optional MCP server for Claude, ChatGPT and Codex (read-only, unless you give
+- [Google Antigravity and Gemini](docs/GEMINI.md) for local Antigravity/Gemini chats on the watch and phone and two-way messages across accounts
+- [docs/MCP.md](docs/MCP.md): the optional MCP server for Claude, ChatGPT, Codex and Antigravity (read-only, unless you give
   it the write tools)
 - [docs/MODELS.md](docs/MODELS.md): speech model sources and licences
 - [docs/PRIVACY.md](docs/PRIVACY.md): what is stored and what leaves your devices

@@ -157,7 +157,7 @@ object Waiting {
             )
             val builder = NotificationCompat.Builder(context, CHANNEL)
                 .setSmallIcon(R.drawable.ic_launcher)
-                .setContentTitle(title.ifEmpty { "Claude" })
+                .setContentTitle(title.ifEmpty { "Cuff Code" })
                 .setContentText(state.text)
                 .setOngoing(true)
                 .setSilent(true)

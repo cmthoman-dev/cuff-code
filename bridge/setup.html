@@ -75,7 +75,13 @@
       <button id="addCodex" class="primary">Add ChatGPT account</button>
     </div>
     <p><a id="codexLogin" target="_blank" rel="noopener noreferrer" hidden>Continue sign-in with ChatGPT</a></p>
-    <button id="refresh">Refresh</button>
+    <h3>Google Antigravity</h3>
+    <p class="muted" id="antigravityHelp"></p>
+    <div id="antigravityProfile"></div>
+    <div class="row" id="antigravityActions" hidden style="margin-top:8px">
+      <button id="installAntigravityPlugin" class="primary">Install Antigravity plugin</button>
+    </div>
+    <button id="refresh" style="margin-top:10px">Refresh</button>
   </section>
 
   <section>
@@ -137,9 +143,12 @@ function render() {
   const everywhere = ['0.0.0.0', '::', '0', ''].includes(s.host); // every network interface
   $('claudeAccounts').hidden = s.claudeEnabled === false;
   const signedIn = s.codex?.some(a => a.signedIn);
+  const agy = s.antigravity;
+  const agyReady = !!(agy && (agy.connected || agy.cli));
   $('checks').innerHTML = [
-    ...(!s.codex && s.claudeEnabled === false ? [[false, 'Enable Claude or Codex in Settings, then restart the bridge.']] : []),
+    ...(!s.codex && !agy && s.claudeEnabled === false ? [[false, 'Enable Claude, Codex, or Antigravity in Settings, then restart the bridge.']] : []),
     ...(s.codex ? [[signedIn, signedIn ? 'Codex signed in' : 'Check Codex and sign in below']] : []),
+    ...(agy ? [[agyReady, agy.connected && agy.cli ? 'Antigravity App connected and agy CLI ready' : agy.connected ? 'Antigravity App connected' : agy.cli ? 'Antigravity CLI (agy) ready' : 'Antigravity enabled: install the plugin below and open Antigravity, or install the agy CLI']] : []),
     ...(s.claudeEnabled === false ? [] : [
     [s.accounts.length > 0, s.accounts.length ? 'Claude Code CLI signed in' : 'Claude Code CLI is not signed in: add an account below, or run claude auth login'],
     [s.desktop, s.desktop ? 'Claude desktop app found' : 'Couldn’t find Claude desktop data. Desktop projects and sessions won’t appear.'],
@@ -163,6 +172,22 @@ function render() {
   $('codexHelp').textContent = s.codex
     ? 'Each ChatGPT account gets its own Codex profile. Sign in through the browser, then press Refresh. Your default login stays the same.'
     : 'To share Codex chats with paired devices and all approved MCP readers, set CUFF_CODEX to 1 in Settings and restart.';
+  $('antigravityHelp').textContent = agy
+    ? 'Connects to the local Antigravity Desktop App (via the Cuff Code plugin) and/or the agy CLI.'
+    : 'To share Google Antigravity and Gemini chats with paired devices and approved MCP readers, set CUFF_ANTIGRAVITY to 1 in Settings and restart.';
+  $('antigravityActions').hidden = !agy;
+  if ($('installAntigravityPlugin')) {
+    $('installAntigravityPlugin').textContent = agy && agy.pluginInstalled ? 'Reinstall Antigravity plugin' : 'Install Antigravity plugin';
+  }
+  $('antigravityProfile').innerHTML = agy
+    ? '<div class="acct"><div><strong>' + esc(agy.name || 'Antigravity') + '</strong>'
+      + (agy.email ? ' <span class="muted">' + esc(agy.email) + '</span>' : '') + '<br>'
+      + '<span class="muted">' + esc(agy.plan || 'Antigravity')
+      + (agy.usage && agy.usage.weekly >= 0 ? ' · ' + agy.usage.weekly + '% week' : '')
+      + (agy.usage && agy.usage.fiveHour >= 0 ? ' · ' + agy.usage.fiveHour + '% 5h' : '')
+      + (agy.pluginInstalled ? ' · plugin installed' : ' · plugin not installed')
+      + '</span></div></div>'
+    : '';
   $('codexAdd').hidden = !s.codex;
   $('codexProfiles').innerHTML = (s.codex || []).map(a =>
     '<div class="row"><div><strong>' + esc(a.name) + '</strong><br>' + esc(a.email || a.plan || (a.signedIn ? 'Signed in' : a.unavailable ? 'Check CUFF_CODEX_BIN' : 'Signed out'))
@@ -328,6 +353,7 @@ async function codexLogin(action, body) {
   load();
 }
 $('addCodex').onclick = () => codexLogin('add', { name: $('codexName').value.trim() });
+$('installAntigravityPlugin').onclick = () => act('/setup/antigravity/plugin', {}, 'Antigravity plugin installed. Restart Antigravity to activate hooks.');
 $('refresh').onclick = () => { $('codexLogin').hidden = true; load(); };
 $('add').onclick = () => {
   const name = $('newName').value.trim();

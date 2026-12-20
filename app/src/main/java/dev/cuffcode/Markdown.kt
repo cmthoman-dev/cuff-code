@@ -267,7 +267,7 @@ fun Markdown(text: String, modifier: Modifier = Modifier) {
  * answer; [picture] fetches a picture by id and version.
  */
 @Composable
-fun CardView(card: Card, onReply: ((String) -> Unit)?, picture: (suspend (String, String) -> ImageBitmap)? = null) {
+fun CardView(card: Card, onReply: ((String) -> Unit)?, picture: (suspend (String, String) -> ImageBitmap)? = null, assistant: String = "Claude") {
     val title = when (card.kind) {
         "next" -> if (card.ask.isEmpty()) "Recap" else "Next step"
         "tasks" -> "Tasks · ${card.items.count { it.state == 2 }}/${card.items.size}"
@@ -275,7 +275,7 @@ fun CardView(card: Card, onReply: ((String) -> Unit)?, picture: (suspend (String
         "plan" -> "Plan"
         "file" -> if (card.items.size == 1) "File" else "Files"
         "picture" -> if (card.items.size == 1) "Picture" else "Pictures"
-        "seen" -> if (card.items.size == 1) "Claude looked at a picture" else "Claude looked at pictures"
+        "seen" -> if (card.items.size == 1) "$assistant looked at a picture" else "$assistant looked at pictures"
         else -> return
     }
     val body = MaterialTheme.typography.body2

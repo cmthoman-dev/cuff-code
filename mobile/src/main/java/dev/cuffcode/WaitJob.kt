@@ -23,10 +23,14 @@ import kotlin.concurrent.thread
  * private storage only until the reply is in, or for half an hour.
  */
 object Waits {
-    // A new chat may not have a title yet. Keep the watch from labelling a Codex reply as Claude.
+    // A new chat may not have a title yet. Keep the watch from labelling a Codex or Antigravity reply as Claude.
     internal fun title(wait: JSONObject) = wait.optString("title").ifBlank {
         val project = wait.optString("project")
-        if (project == "openai.codex" || project.startsWith("openai.codex.")) "Codex" else "Claude"
+        when {
+            project == "openai.codex" || project.startsWith("openai.codex.") -> "Codex"
+            project == "google.antigravity" || project.startsWith("google.antigravity.") -> "Antigravity"
+            else -> "Claude"
+        }
     }
 
     private const val MAX_AGE = 30 * 60_000L

@@ -23,11 +23,13 @@ const unmark = (text) => {
 const CHATGPT_MARK = '[Relayed by ChatGPT, not typed by the user]';
 const CODEX_MARK = '[Relayed by Codex, not typed by the user]';
 const DUET_MARK = '[Relayed by Claude Duet, not typed by the user]';
+const ANTIGRAVITY_MARK = '[Relayed by Antigravity, not typed by the user]';
+const GEMINI_MARK = '[Relayed by Gemini, not typed by the user]';
 // Text that must not be relayed that way: a header of the watch's, or of these relays, inside it (to pass as yours,
 // or as a second relay), or a line that reads as one of the bridge's asks to a Watch relay thread.
 function relayRefusal(text) {
   const t = String(text).replace(/[\p{Cf}]/gu, '').replace(/\s+/g, ' ').toLowerCase();
-  if (t.includes('typed by the user on their watch') || t.includes('relayed by the cuff code bridge') || t.includes('relayed by claude duet') || t.includes('relayed by chatgpt') || t.includes('relayed by codex')) return 'The text holds a relay header';
+  if (t.includes('typed by the user on their watch') || t.includes('relayed by the cuff code bridge') || t.includes('relayed by claude duet') || t.includes('relayed by chatgpt') || t.includes('relayed by codex') || t.includes('relayed by antigravity') || t.includes('relayed by gemini')) return 'The text holds a relay header';
   if (/^\s*the watch is asking/im.test(String(text).replace(/[\p{Cf}]/gu, ''))) return 'The text reads as one of the watch\'s asks';
   return '';
 }
@@ -85,4 +87,4 @@ function directLines(e) {
   return l ? [l] : [];
 }
 
-module.exports = { WATCH_MARK, WATCH_ACK, CODEX_MARK, CHATGPT_MARK, DUET_MARK, relayRefusal, CARD_NOTE, unmark, chatLine, directLines };
+module.exports = { WATCH_MARK, WATCH_ACK, CODEX_MARK, CHATGPT_MARK, DUET_MARK, ANTIGRAVITY_MARK, GEMINI_MARK, relayRefusal, CARD_NOTE, unmark, chatLine, directLines };

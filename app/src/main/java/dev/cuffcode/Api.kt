@@ -179,6 +179,7 @@ data class Account(val id: String, val name: String, val weekly: Int, val email:
     val plan: String = "", val workspace: String = "",
 ) {
     val codex get() = Paths.isCodex(id)
+    val antigravity get() = Paths.isAntigravity(id)
 }
 
 /**
@@ -225,13 +226,19 @@ data class Helper(val agent: String, val title: String, val kind: String, val up
 data class Helpers(val sessions: List<Item>, val agents: List<Helper>)
 
 enum class ChatProvider(val label: String) {
-    ANTHROPIC("Anthropic"), OPENAI("OpenAI");
+    ANTHROPIC("Anthropic"), OPENAI("OpenAI"), GOOGLE("Google");
 
-    fun accounts(home: Home) = home.accounts.filter { it.codex == (this == OPENAI) }
+    fun accounts(home: Home) = home.accounts.filter {
+        when (this) {
+            ANTHROPIC -> !it.codex && !it.antigravity
+            OPENAI -> it.codex
+            GOOGLE -> it.antigravity
+        }
+    }
 }
 
 /** [weekly] is the plan's weekly usage as a percentage of its limit, or -1 when not known. */
-data class Home(val sessions: List<Item>, val projects: List<ClaudeProject>, val quick: Int, val quickId: String, val weekly: Int = -1, val accounts: List<Account> = emptyList(), val sameLogins: List<String> = emptyList(), val codex: Boolean = false) {
+data class Home(val sessions: List<Item>, val projects: List<ClaudeProject>, val quick: Int, val quickId: String, val weekly: Int = -1, val accounts: List<Account> = emptyList(), val sameLogins: List<String> = emptyList(), val codex: Boolean = false, val antigravity: Boolean = false) {
     val providers get() = ChatProvider.entries.filter { it.accounts(this).isNotEmpty() }
 }
 
@@ -411,6 +418,14 @@ object Paths {
     const val HOME = "/api/home"
     const val CODEX = "openai.codex"
     fun isCodex(project: String) = project == CODEX || project.startsWith("$CODEX.")
+    const val ANTIGRAVITY = "google.antigravity"
+    fun isAntigravity(project: String) = project == ANTIGRAVITY || project.startsWith("$ANTIGRAVITY.")
+    fun isExternalProvider(project: String) = isCodex(project) || isAntigravity(project)
+    fun assistantName(project: String) = when {
+        isCodex(project) -> "Codex"
+        isAntigravity(project) -> "Antigravity"
+        else -> "Claude"
+    }
     const val PROJECTS = "/api/projects"
     /** Chats archived from the watch or in the Claude app. */
     const val ARCHIVED = "/api/archived"
@@ -531,6 +546,7 @@ object Parse {
         },
         o.optJSONArray("sameLogins")?.objects().orEmpty().map { it.optString("name") + " is on the same account as " + it.optString("of") },
         o.optBoolean("codex"),
+        o.optBoolean("antigravity"),
     )
 
     private fun entry(o: JSONObject): FeedEntry {
@@ -730,7 +746,7 @@ class Api(private val settings: Settings, private val context: Context) {
     /** The rings' figures as a path the bridge keeps current: weekly usage no older than [maxAge] seconds. */
     fun usagePath(project: String, session: String, maxAge: Int): String {
         var path = "/api/usage?max=${maxOf(maxAge, 60)}"
-        if (session.isNotEmpty() || Paths.isCodex(project)) path += "&project=${Paths.enc(project)}&session=${Paths.enc(session)}"
+        if (session.isNotEmpty() || Paths.isExternalProvider(project)) path += "&project=${Paths.enc(project)}&session=${Paths.enc(session)}"
         return path
     }
 
@@ -917,7 +933,7 @@ class Api(private val settings: Settings, private val context: Context) {
         val body = JSONObject().put("project", project).put("text", text)
         if (queue && Paths.isCodex(project)) body.put("queue", true)
         if (session != null) body.put("session", session)
-        else if (!Paths.isCodex(project) && newAccount.isNotEmpty()) body.put("account", newAccount)
+        else if (!Paths.isExternalProvider(project) && newAccount.isNotEmpty()) body.put("account", newAccount)
         val reply = request("/api/send", body)
         val result = readReply { Sent(reply.getString("session"), reply.optLong("at")) }
         sentAt = result.at
