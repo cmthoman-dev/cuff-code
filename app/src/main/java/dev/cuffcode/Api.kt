@@ -647,16 +647,20 @@ class Api(private val settings: Settings, private val context: Context) {
      * seconds while Claude works, over Bluetooth, and most answers are the one already here.
      * The same object comes back when nothing changed.
      */
-    private suspend fun kept(path: String): JSONObject {
+    private suspend fun kept(path: String, revalidate: Boolean = false): JSONObject {
         val had = memory[path]
+        // A recently visited chat may still be covered as a background path. Check its
+        // version on entry even then, without transferring unchanged messages again.
+        val checkVersion = revalidate && had != null
         // Kept current by the bridge's pushes (see [Live]): nothing to ask.
-        if (Live.covers(path)) {
+        if (!checkVersion && Live.covers(path)) {
             Live.failed[path]?.let { throw Exception(it) }
             if (had != null) return had
         }
         // With the rest of what the screen shows, in one exchange, where the bridge is being told that.
-        Live.fetch(path)?.let { return it }
+        if (!checkVersion) Live.fetch(path)?.let { return it }
         val json = request(path + (if ('?' in path) "&" else "?") + "v=" + Paths.enc(had?.optString("v").orEmpty()), null)
+        if (checkVersion) memory[path]?.let { if (it !== had) return it }
         if (had != null && json.optBoolean("same")) return had
         Live.put(path, json)
         return json
@@ -753,7 +757,8 @@ class Api(private val settings: Settings, private val context: Context) {
     private fun usageOf(o: JSONObject) = Usage(o.optInt("weekly", -1), o.optInt("context", -1), o.optInt("fiveHour", -1), o.optString("account"), o.optInt("fable", -1))
 
     /** The rings' figures as the bridge keeps them current while a screen shows them. */
-    suspend fun usageLive(project: String, session: String, maxAge: Int): Usage = usageOf(kept(usagePath(project, session, maxAge)))
+    suspend fun usageLive(project: String, session: String, maxAge: Int): Usage =
+        usageOf(kept(usagePath(project, session, maxAge))).also { rememberUsage(project, session, it) }
 
     suspend fun home(): Home = Parse.home(get(Paths.HOME))
 
@@ -772,16 +777,34 @@ class Api(private val settings: Settings, private val context: Context) {
      * first if it has to), and the context use of [session] when one is given.
      */
     suspend fun usage(project: String, session: String, maxAge: Int): Usage {
-        return usageOf(request(usagePath(project, session, maxAge), null))
+        return usageOf(request(usagePath(project, session, maxAge), null)).also { rememberUsage(project, session, it) }
+    }
+
+    // Model and usage reads can be newer than the last messages. Update the parsed chat
+    // for Back, leaving the bridge's versioned JSON intact for the next live patch.
+    private fun rememberUsage(project: String, session: String, usage: Usage) {
+        if (session.isEmpty()) return
+        threads.computeIfPresent(threadPath(project, session, "")) { _, (source, chat) ->
+            source to chat.copy(usage = usage, context = if (usage.context >= 0) usage.context else chat.context)
+        }
+    }
+
+    private fun rememberModel(project: String, session: String, info: ModelInfo) {
+        val label = info.name.ifBlank { info.model }
+        if (label.isBlank()) return
+        val line = listOf(label, info.effort.ifBlank { info.reportedEffort }).filter { it.isNotBlank() }.joinToString(" · ")
+        threads.computeIfPresent(threadPath(project, session, "")) { _, (source, chat) ->
+            source to chat.copy(model = line)
+        }
     }
 
     fun savedHome(): JSONObject? = store.getString("home", null)?.let { runCatching { JSONObject(it) }.getOrNull() }
 
     /** The last messages of a session, or of one of its helper agents when [agent] is set. */
-    suspend fun thread(project: String, session: String, agent: String = "", fresh: Boolean = false): Thread {
+    suspend fun thread(project: String, session: String, agent: String = "", fresh: Boolean = false, revalidate: Boolean = false): Thread {
         val path = threadPath(project, session, agent)
         // Ask for the full reply and its version so later live patches have a base.
-        val o = if (fresh) request("$path&v=", null).also { Live.put(path, it) } else kept(path)
+        val o = if (fresh) request("$path&v=", null).also { Live.put(path, it) } else kept(path, revalidate)
         threads[path]?.let { (from, thread) -> if (from === o) return thread } // nothing changed since
         return withContext(Dispatchers.Default) { threadOf(o) }.also {
             if (threads.size > 12) threads.keys.firstOrNull { k -> k != path }?.let { k -> threads.remove(k) }
@@ -792,8 +815,10 @@ class Api(private val settings: Settings, private val context: Context) {
     /** The chat as it was last fetched (this run of the app), to show at once while it is fetched again. */
     fun cachedThread(project: String, session: String, agent: String = ""): Thread? {
         val path = threadPath(project, session, agent)
-        threads[path]?.let { return it.second }
-        return memory[path]?.let { runCatching { threadOf(it) }.getOrNull() }
+        val parsed = threads[path]
+        val latest = memory[path]
+        if (latest == null || parsed?.first === latest) return parsed?.second
+        return runCatching { threadOf(latest) }.getOrNull() ?: parsed?.second
     }
 
     private fun threadPath(project: String, session: String, agent: String): String {
@@ -903,6 +928,7 @@ class Api(private val settings: Settings, private val context: Context) {
 
     suspend fun model(project: String, session: String): ModelInfo =
         Parse.model(request("/api/model?project=${Paths.enc(project)}&session=${Paths.enc(session)}", null))
+            .also { rememberModel(project, session, it) }
 
     /** Changes a session's model and effort (an empty one is left as it is). */
     /** A session's details: name, folder, where it runs, account, model, when it started and was last active. */
@@ -924,6 +950,7 @@ class Api(private val settings: Settings, private val context: Context) {
 
     suspend fun setModel(project: String, session: String, model: String, effort: String): ModelInfo =
         Parse.model(request("/api/model", JSONObject().put("project", project).put("session", session).put("model", model).put("effort", effort)))
+            .also { rememberModel(project, session, it) }
 
     suspend fun watchMode(project: String, session: String, mode: String): ModelInfo =
         Parse.model(request("/api/model", JSONObject().put("project", project).put("session", session).put("watchMode", mode)))

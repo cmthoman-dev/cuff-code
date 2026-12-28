@@ -181,6 +181,27 @@ class ParseTest {
         assertEquals("", m.effort)
     }
 
+    @Test fun codexAccountUsageDoesNotEraseTheChatsContext() {
+        val ref = ChatRef().apply { project = Paths.CODEX; session = "s" }
+        ref.context.intValue = 46
+        try {
+            // /messages puts context beside usage. Only /usage includes it in the figures.
+            Rings.took(ref, Usage(28, -1, 11, ref.project))
+            assertEquals(46, ref.context.intValue)
+            assertEquals(11, ref.five.intValue)
+            Rings.took(ref, Usage(28, 0, 11, ref.project))
+            assertEquals(0, ref.context.intValue)
+            Rings.took(ref, Thread(emptyList(), false, "", context = 57, usage = Usage(29, -1, 12, ref.project)))
+            assertEquals(57, ref.context.intValue)
+            assertEquals(12, ref.five.intValue)
+            val helper = ChatRef().apply { project = Paths.CODEX; session = "s"; readOnly = true }
+            Rings.took(helper, Usage(28, 62, 11, ref.project))
+            assertEquals(-1, helper.context.intValue)
+        } finally {
+            Rings.byAccount.remove(ref.project)
+        }
+    }
+
     @Test fun codexModelsOfferOnlyTheirOwnEfforts() {
         val m = Parse.model(json("""{"model":"a","effort":"high","efforts":["high"],"models":[
             {"id":"a","name":"A","efforts":["high"]},

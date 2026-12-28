@@ -184,7 +184,10 @@ sealed interface Screen {
         val readFrom: Long = 0,
         /** The page it opens on: 0 the chat, 1 the page beside it (tasks and background jobs). */
         val page: Int = 0,
-    ) : Screen
+    ) : Screen {
+        // A newly started chat gets its id on first send. Keep it on the back stack too.
+        val activeSession = mutableStateOf(session)
+    }
     /** A session's details (tap a chat's title), with Rename. */
     data class Details(val project: String, val session: String, val title: String) : Screen
     /** A session's model and effort, and changing them. */
@@ -432,8 +435,8 @@ fun WatchApp(stack: SnapshotStateList<Screen>, api: Api, settings: Settings, exi
             // A helper agent's chat opened from its parent chat (its tasks page) leaves the parent on
             // that page, so Back lands there again. (From Helpers, the screen below is Helpers.)
             val top = stack.lastOrNull()
-            if (next is Screen.Chat && next.agent.isNotEmpty() && top is Screen.Chat && top.agent.isEmpty() && top.project == next.project && top.session == next.session) {
-                stack[stack.lastIndex] = top.copy(page = 1)
+            if (next is Screen.Chat && next.agent.isNotEmpty() && top is Screen.Chat && top.agent.isEmpty() && top.project == next.project && top.activeSession.value == next.session) {
+                stack[stack.lastIndex] = top.copy(session = next.session, page = 1)
             }
             stack.add(next)
         }
@@ -539,18 +542,23 @@ object Rings {
 
     /** Shows figures the bridge gave for [ref]'s chat. */
     fun took(ref: ChatRef, u: Usage) {
+        // /messages carries context alongside usage. Only /usage reliably includes it here.
+        if (!ref.readOnly && ref.session.isNotEmpty() && u.context >= 0) ref.context.intValue = u.context
         if (u.account.isNotEmpty() && u.weekly >= 0) byAccount[u.account] = u.weekly
         if (Paths.isExternalProvider(ref.project)) {
             byAccount[ref.project] = u.weekly
             ref.five.intValue = u.fiveHour
-            ref.context.intValue = u.context
             return
         }
         if (ref.session.isEmpty()) {
             if (u.weekly >= 0) weekly = u.weekly
         } else ref.account.value = u.account
         fiveHour = u.fiveHour
-        if (!ref.readOnly && ref.session.isNotEmpty() && u.context >= 0) ref.context.intValue = u.context
+    }
+
+    fun took(ref: ChatRef, thread: Thread) {
+        thread.usage?.let { took(ref, it) }
+        if (thread.context >= 0) ref.context.intValue = thread.context
     }
 
     /** The space a chat leaves at each side of its text. */
@@ -1679,7 +1687,7 @@ fun BoxScope.EdgeCap(top: Boolean, depth: Dp, color: Color, content: @Composable
 @Composable
 fun BoxScope.ModelBadge(line: String, onClick: (() -> Unit)?, five: Int = Rings.fiveHour) {
     val levels = listOf("low", "medium", "high", "xhigh", "max", "ultra", "persistent")
-    val level = levels.indexOf(line.substringAfter(" · ", "")) + 1
+    val level = levels.indexOf(line.substringAfter(" · ", line.substringAfter(" / ", ""))) + 1
     val on = MaterialTheme.colors.primary
     val off = MaterialTheme.colors.onSurface.copy(alpha = 0.25f)
     EdgeCap(top = true, depth = EDGE_DEPTH, color = EDGE_BAND) {
@@ -2581,14 +2589,14 @@ fun ChatScreen(api: Api, chat: Screen.Chat, go: (Screen) -> Unit) {
     // A thread's Remote Control id: from where it was opened, else as the bridge reports it.
     var cloudId by remember { mutableStateOf(chat.cloud) }
     val cloud = cloudId.isNotEmpty()
-    var session by remember { mutableStateOf(chat.session) }
+    var session by chat.activeSession
     // Back from another screen (its details, its model, a helper): the chat as last fetched shows at
     // once while it is fetched again, in place of an empty screen.
-    val kept = remember { chat.session?.let { api.cachedThread(chat.project, it, chat.agent) } }
+    val kept = remember { session?.let { api.cachedThread(chat.project, it, chat.agent) } }
     // Pictures that couldn't be had last time are asked for again, once, each time the chat opens.
     LaunchedEffect(Unit) { api.retryPictures() }
     var messages by remember { mutableStateOf(kept?.messages ?: emptyList()) }
-    var loading by remember { mutableStateOf(chat.session != null && kept == null) }
+    var loading by remember { mutableStateOf(session != null && kept == null) }
     val owner = context as? LifecycleOwner
     var busy by remember { mutableStateOf(false) }
     var ask by remember { mutableStateOf("") }
@@ -2602,7 +2610,7 @@ fun ChatScreen(api: Api, chat: Screen.Chat, go: (Screen) -> Unit) {
     var permission by remember { mutableStateOf(kept?.permission) }
     var permitted by remember { mutableStateOf<Pair<String, PermissionPrompts.Answer>?>(null) }
     var permitting by remember { mutableStateOf(false) }
-    var model by remember { mutableStateOf("") }
+    var model by remember { mutableStateOf(kept?.model.orEmpty()) }
     var sending by remember { mutableStateOf(false) }
     var waiting by remember { mutableStateOf(false) }
     var pending by remember { mutableStateOf<String?>(null) }
@@ -2664,13 +2672,12 @@ fun ChatScreen(api: Api, chat: Screen.Chat, go: (Screen) -> Unit) {
         val i = all.indexOfLast { it.fromUser && it.text.contains(mine) }
         return if (i >= 0) all.drop(i + 1) else all.filter { it.time >= turnAt - 30_000 }
     }
-    SideEffect {
+    // This chat is on screen: restore its rings once and clear any reply notification.
+    DisposableEffect(ringRef, session) {
         ringRef.project = chat.project
         ringRef.session = session.orEmpty()
         ringRef.readOnly = readOnly
-    }
-    // This chat is on screen: a reply here needs no notification, and one that brought you here is done with.
-    DisposableEffect(session) {
+        kept?.let { Rings.took(ringRef, it) }
         val shown = session.orEmpty()
         Showing.session = shown
         session?.let { DoneListener.clear(context, it) }
@@ -2691,6 +2698,7 @@ fun ChatScreen(api: Api, chat: Screen.Chat, go: (Screen) -> Unit) {
         val id = session ?: return@LaunchedEffect
         val waitUntil = if (sends > 0 && cloud) System.currentTimeMillis() + 90_000 else 0L
         var refresh = codex && sends > 0
+        var opening = sends == 0
         var started = false
         val begun = System.currentTimeMillis()
         var fails = 0
@@ -2704,7 +2712,8 @@ fun ChatScreen(api: Api, chat: Screen.Chat, go: (Screen) -> Unit) {
             var failed = false
             try {
                 val beforeSend = sends
-                val thread = api.thread(chat.project, id, chat.agent, fresh = refresh)
+                val thread = api.thread(chat.project, id, chat.agent, fresh = refresh, revalidate = opening)
+                opening = false
                 // A refresh started before a resend can still carry the previous queue failure.
                 if (codex && (sending || sends != beforeSend)) {
                     while (sending) delay(100)
@@ -2812,10 +2821,8 @@ fun ChatScreen(api: Api, chat: Screen.Chat, go: (Screen) -> Unit) {
                 queued = thread.queued
                 asked = thread.pending
                 permission = thread.permission
-                model = thread.model
-                ringRef.context.intValue = thread.context
-                // The rings follow the chat: its replies bring the figures, so nothing more is asked for them.
-                thread.usage?.let { Rings.took(ringRef, it) }
+                if (thread.model.isNotBlank()) model = thread.model
+                Rings.took(ringRef, thread)
                 if (cloudId.isEmpty() && thread.cloud.isNotEmpty()) cloudId = thread.cloud
                 if (thread.busy) started = true
             } catch (e: CancellationException) {
