@@ -768,6 +768,37 @@ class GuideScreens {
         shot("codex-bar", Screen.Home, Screen.Chat(Paths.CODEX, "s-codex", "Review changes"), ready = "Next step", scroll = -20)
     }
 
+    @Test fun swipingBackFromModelShowsTheCachedBadgeThenRefreshesIt() {
+        val id = "s-codex-back"
+        // A chat that was first opened as New chat acquired its id on first send.
+        val screen = Screen.Chat(Paths.CODEX, null, "Review changes").apply { activeSession.value = id }
+        val stack = mutableStateListOf<Screen>(Screen.Home, screen, Screen.Model(Paths.CODEX, id, screen.title))
+        val settings = Settings(context)
+        val api = Api(settings, context)
+        val original = "GPT-6.3 Astra · high"
+        kotlinx.coroutines.runBlocking { check(api.thread(Paths.CODEX, id).model == original) }
+        compose.mainClock.autoAdvance = false
+        answers = java.util.concurrent.CountDownLatch(1)
+        compose.setContent { WatchApp(stack, api, settings) {} }
+        repeat(3) { step() }
+        letAnswersLand()
+        until("the model screen did not open") { shows("GPT-6.3 Astra") }
+        until("the Model screen's newer context was lost") { api.cachedThread(Paths.CODEX, id)?.context == 62 }
+        answers = java.util.concurrent.CountDownLatch(1)
+        try {
+            changedModel = true
+            swipeLeft(back = true)
+            until("the chat did not reopen") { stack.last() == screen && shows("Next step") }
+            check(described(original)) { "the badge was lost while waiting for the bridge" }
+            letAnswersLand()
+            until("the badge did not refresh") { described("GPT-6.2 Sol · medium") }
+            check(api.cachedThread(Paths.CODEX, id)?.context == 46)
+        } finally {
+            answers.countDown()
+            changedModel = false
+        }
+    }
+
     @Test fun codexModel() {
         shot("codex-model", Screen.Home, Screen.Model(Paths.CODEX, "s-codex", "Review changes"),
             ready = "Read only", settle = 10, scroll = 3)
@@ -1296,6 +1327,7 @@ class GuideScreens {
         @Volatile var twoCodex = false
         @Volatile var codexEnabled = false
         @Volatile var antigravityEnabled = false
+        @Volatile var changedModel = false
         @Volatile var homePermission = false
 
         /** A chat on the Updates page (the home list's "recent"). */
@@ -1476,7 +1508,12 @@ class GuideScreens {
                     else -> "Opus 5.5 · high"
                 },
                 "usage" to if ("s-agy" in query) obj("account" to Paths.ANTIGRAVITY, "weekly" to 11, "fiveHour" to 42, "context" to 38) else null,
-            )
+            ).also {
+                if ("s-codex-back" in query) {
+                    it.put("usage", obj("account" to Paths.CODEX, "weekly" to 28, "fiveHour" to 11))
+                    if (changedModel) it.put("model", "GPT-6.2 Sol · medium")
+                }
+            }
             "/api/model" -> if ("s-codex" in query) obj(
                 "model" to "gpt-a", "name" to "GPT-6.3 Astra", "effort" to "high", "how" to "codex", "watchMode" to "read-only", "watchFolder" to "/work/trails",
                 "models" to arr(obj("id" to "gpt-a", "name" to "GPT-6.3 Astra", "efforts" to arr("high", "max")),

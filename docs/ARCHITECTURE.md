@@ -115,8 +115,10 @@ servers listen only on the computer itself (`127.0.0.1`).
 
 4. **The chat updates as work progresses.** The watch tells the bridge which screen is open.
    The bridge reads the relevant session files and [sends changes](BRIDGE.md#what-it-serves)
-   over `/api/sync`, through your phone or directly over Wi-Fi. The watch doesn’t poll on a
-   timer. If reply notifications are on, the phone waits for the turn to finish through
+   over `/api/sync`, through your phone or directly over Wi-Fi. When you reopen a chat, the
+   watch shows cached messages, model, effort and context while it checks the chat’s version.
+   If live updates are unavailable, the watch polls while the chat is working.
+   If reply notifications are on, the phone waits for the turn to finish through
    `/api/wait` and `/api/push`.
 5. **Swipe left for [tasks and background jobs](BRIDGE.md#tasks-and-background-jobs).**
    While this page is open, the bridge updates it through `/api/tasks`. It builds the task list
