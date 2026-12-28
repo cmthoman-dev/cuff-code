@@ -240,7 +240,14 @@ enum class ChatProvider(val label: String) {
 /** [weekly] is the plan's weekly usage as a percentage of its limit, or -1 when not known. */
 data class Home(val sessions: List<Item>, val projects: List<ClaudeProject>, val quick: Int, val quickId: String, val weekly: Int = -1, val accounts: List<Account> = emptyList(), val sameLogins: List<String> = emptyList(), val codex: Boolean = false, val antigravity: Boolean = false) {
     val providers get() = ChatProvider.entries.filter { it.accounts(this).isNotEmpty() }
+
+    /** A missing selected account has no figure. Never present another account's usage as its own. */
+    fun weeklyFor(account: String): Int = if (account.isEmpty()) weekly else accounts.find { it.id == account }?.weekly ?: -1
 }
+
+// The bridge supplies up to 40 sessions and 10 recent updates. These limits only affect display.
+val HOME_LIMITS = listOf(5, 10, 15, 20, 30, 40)
+val UPDATE_LIMITS = listOf(3, 5, 8, 10)
 
 /** The choices for [Settings.voicePause]. */
 val VOICE_PAUSES = listOf(1, 2, 3, 5)
@@ -281,7 +288,10 @@ class Settings(context: Context) {
 
     fun pair(link: BridgeUrl.Link) {
         val edit = prefs.edit()
-        if (url != link.url || pin != link.pin) ChatProvider.entries.forEach { edit.remove("newChat." + it.name) }
+        if (url != link.url || pin != link.pin) {
+            ChatProvider.entries.forEach { edit.remove("newChat." + it.name) }
+            edit.remove("weeklyAccount")
+        }
         edit.putString("url", link.url).putString("pin", link.pin).apply()
         secrets.put("token", link.token)
     }
@@ -374,6 +384,16 @@ class Settings(context: Context) {
     var weeklyRing: Boolean
         get() = prefs.getBoolean("weeklyRing", true)
         set(value) = prefs.edit().putBoolean("weeklyRing", value).apply()
+    var weeklyAccount: String
+        get() = prefs.getString("weeklyAccount", null).orEmpty()
+        set(value) = prefs.edit().putString("weeklyAccount", value).apply()
+
+    var homeLimit: Int
+        get() = prefs.getInt("homeLimit", 40).takeIf { it in HOME_LIMITS } ?: 40
+        set(value) = prefs.edit().putInt("homeLimit", value).apply()
+    var updatesLimit: Int
+        get() = prefs.getInt("updatesLimit", Updates.MAX_ROWS).takeIf { it in UPDATE_LIMITS } ?: Updates.MAX_ROWS
+        set(value) = prefs.edit().putInt("updatesLimit", value).apply()
 
     var contextRing: Boolean
         get() = prefs.getBoolean("contextRing", true)
@@ -636,7 +656,7 @@ class Api(private val settings: Settings, private val context: Context) {
         if (path == Paths.HOME && json !== homeSaved) {
             homeSaved = json
             store.edit().putString("home", json.toString()).putLong("homeAt", System.currentTimeMillis()).apply()
-            runCatching { Parse.home(json).let { h -> Rings.weekly = h.weekly; h.accounts.forEach { if (it.weekly >= 0) Rings.byAccount[it.id] = it.weekly } } }
+            runCatching { Rings.took(Parse.home(json)) }
         }
         return json
     }
@@ -748,17 +768,18 @@ class Api(private val settings: Settings, private val context: Context) {
     private fun tasksPath(project: String, session: String) = "/api/tasks?project=${Paths.enc(project)}&session=${Paths.enc(session)}"
 
     /** The rings' figures as a path the bridge keeps current: weekly usage no older than [maxAge] seconds. */
-    fun usagePath(project: String, session: String, maxAge: Int): String {
+    fun usagePath(project: String, session: String, maxAge: Int, account: String = ""): String {
         var path = "/api/usage?max=${maxOf(maxAge, 60)}"
         if (session.isNotEmpty() || Paths.isExternalProvider(project)) path += "&project=${Paths.enc(project)}&session=${Paths.enc(session)}"
+        else if (account.isNotEmpty()) path += "&account=${Paths.enc(account)}"
         return path
     }
 
     private fun usageOf(o: JSONObject) = Usage(o.optInt("weekly", -1), o.optInt("context", -1), o.optInt("fiveHour", -1), o.optString("account"), o.optInt("fable", -1))
 
     /** The rings' figures as the bridge keeps them current while a screen shows them. */
-    suspend fun usageLive(project: String, session: String, maxAge: Int): Usage =
-        usageOf(kept(usagePath(project, session, maxAge))).also { rememberUsage(project, session, it) }
+    suspend fun usageLive(project: String, session: String, maxAge: Int, account: String = ""): Usage =
+        usageOf(kept(usagePath(project, session, maxAge, account))).also { rememberUsage(project, session, it) }
 
     suspend fun home(): Home = Parse.home(get(Paths.HOME))
 

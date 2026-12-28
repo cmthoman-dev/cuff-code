@@ -175,8 +175,9 @@ fun ChatUpdatesPage(load: Load<List<Update>>, current: String?, listState: Scali
     val context = LocalContext.current
     val switch = LocalSwitch.current
     val seen = Seen.version
-    val rows = remember(load.data, current, seen) {
-        load.data?.let { Updates.rows(it, setOfNotNull(current), { id -> Seen.at(context, id) }) }
+    val limit = remember(context) { Settings(context).updatesLimit }
+    val rows = remember(load.data, current, seen, limit) {
+        load.data?.let { Updates.rows(it, setOfNotNull(current), { id -> Seen.at(context, id) }, limit) }
     }
     val side = Rings.textPadding.calculateLeftPadding(LayoutDirection.Ltr)
     ScalingLazyColumn(

@@ -714,7 +714,7 @@ class GuideScreens {
         compose.setContent { WatchApp(stack, Api(settings, context), settings) {} }
         until("Settings did not show") { shows("Weekly usage ring") }
         // (Swipes, as the pictures do: the test library's scroll waits for an idle screen, and this one never is.)
-        swipes(25)
+        swipes(28)
         until("the row did not show") { shows("System default") }
         compose.onNode(hasText("Screen timeout") and androidx.compose.ui.test.hasClickAction()).performClick()
         until("its answers did not open") { stack.last() is Screen.Choice }
@@ -797,6 +797,39 @@ class GuideScreens {
             answers.countDown()
             changedModel = false
         }
+    }
+
+    @Test fun weeklyAccountPicker() {
+        codexEnabled = true
+        antigravityEnabled = true
+        try {
+            shot("weekly-account", Screen.Home, Screen.Display, Screen.WeeklyRing, ready = "Personal", scroll = 4, tap = "ChatGPT")
+            check(Settings(context).weeklyAccount == Paths.CODEX)
+            check(ChatRef().weekly() == 28)
+            check(ChatRef().apply { project = PROJECT; session = "s"; account.value = "a2" }.weekly() == 18)
+            check(ChatRef().apply { project = Paths.ANTIGRAVITY; session = "s" }.weekly() == 11)
+        } finally {
+            codexEnabled = false
+            antigravityEnabled = false
+            Rings.weeklyAccount = ""
+        }
+    }
+
+    @Test fun historySettings() = shot("history-settings", Screen.Home, Screen.Display,
+        ready = "Weekly usage ring", scroll = 9, nudge = 0.2f)
+
+    @Test fun homeLimitPicker() {
+        shot("home-limit", Screen.Home, Screen.Display, ready = "Weekly usage ring", scroll = 9, tap = "Home sessions")
+        compose.onNode(hasText("10 chats") and androidx.compose.ui.test.hasClickAction()).performClick()
+        until("Home limit was not saved") { Settings(context).homeLimit == 10 }
+        check(Settings(context).updatesLimit == 8)
+    }
+
+    @Test fun updatesLimitPicker() {
+        shot("updates-limit", Screen.Home, Screen.Display, ready = "Weekly usage ring", scroll = 10, tap = "Updates")
+        compose.onNode(hasText("3 chats") and androidx.compose.ui.test.hasClickAction()).performClick()
+        until("Updates limit was not saved") { Settings(context).updatesLimit == 3 }
+        check(Settings(context).homeLimit == 40)
     }
 
     @Test fun codexModel() {
@@ -1208,17 +1241,17 @@ class GuideScreens {
     @Test fun voices() = shot("voices", Screen.Home, Screen.Display, Screen.Voices, ready = "Natural", scroll = 1, nudge = 0.2f)
     @Test fun settings1() = shot("settings-1", Screen.Home, Screen.Display, ready = "Weekly usage ring", scroll = 3)
     @Test fun settings2() = shot("settings-2", Screen.Home, Screen.Display, ready = "Weekly usage ring", scroll = 7, nudge = 0.12f)
-    @Test fun settings3() = shot("settings-3", Screen.Home, Screen.Display, ready = "Weekly usage ring", scroll = 11, nudge = 0.105f)
-    @Test fun settings4() = shot("settings-4", Screen.Home, Screen.Display, ready = "Weekly usage ring", scroll = 16, nudge = 0.105f)
-    @Test fun settings5() = shot("settings-5", Screen.Home, Screen.Display, ready = "Weekly usage ring", scroll = 20, nudge = 0.105f)
-    @Test fun settingsScreenTimeout() = shot("settings-screen-timeout", Screen.Home, Screen.Display, ready = "Weekly usage ring", scroll = 25, nudge = 0.162f)
-    @Test fun settings6() = shot("settings-6", Screen.Home, Screen.Display, ready = "Weekly usage ring", scroll = 27, nudge = 0.127f)
-    @Test fun settings7() = shot("settings-7", Screen.Home, Screen.Display, ready = "Weekly usage ring", scroll = 31)
-    @Test fun settings8() = shot("settings-8", Screen.Home, Screen.Display, ready = "Weekly usage ring", scroll = 35)
-    @Test fun settings9() = shot("settings-9", Screen.Home, Screen.Display, ready = "Weekly usage ring", scroll = 40)
-    @Test fun settings10() = shot("settings-10", Screen.Home, Screen.Display, ready = "Weekly usage ring", scroll = 44)
-    @Test fun settings11() = shot("settings-11", Screen.Home, Screen.Display, ready = "Weekly usage ring", scroll = 46)
-    @Test fun settings12() = shot("settings-12", Screen.Home, Screen.Display, ready = "Weekly usage ring", scroll = 52)
+    @Test fun settings3() = shot("settings-3", Screen.Home, Screen.Display, ready = "Weekly usage ring", scroll = 14, nudge = 0.105f)
+    @Test fun settings4() = shot("settings-4", Screen.Home, Screen.Display, ready = "Weekly usage ring", scroll = 19, nudge = 0.105f)
+    @Test fun settings5() = shot("settings-5", Screen.Home, Screen.Display, ready = "Weekly usage ring", scroll = 23, nudge = 0.105f)
+    @Test fun settingsScreenTimeout() = shot("settings-screen-timeout", Screen.Home, Screen.Display, ready = "Weekly usage ring", scroll = 28, nudge = 0.162f)
+    @Test fun settings6() = shot("settings-6", Screen.Home, Screen.Display, ready = "Weekly usage ring", scroll = 30, nudge = 0.127f)
+    @Test fun settings7() = shot("settings-7", Screen.Home, Screen.Display, ready = "Weekly usage ring", scroll = 34)
+    @Test fun settings8() = shot("settings-8", Screen.Home, Screen.Display, ready = "Weekly usage ring", scroll = 38)
+    @Test fun settings9() = shot("settings-9", Screen.Home, Screen.Display, ready = "Weekly usage ring", scroll = 43)
+    @Test fun settings10() = shot("settings-10", Screen.Home, Screen.Display, ready = "Weekly usage ring", scroll = 47)
+    @Test fun settings11() = shot("settings-11", Screen.Home, Screen.Display, ready = "Weekly usage ring", scroll = 49)
+    @Test fun settings12() = shot("settings-12", Screen.Home, Screen.Display, ready = "Weekly usage ring", scroll = 55)
 
     /** The theme picker, and a chat in each colour scheme (the default first): the rings, bubbles, badge and buttons all follow it. */
     @Test fun themes() = shot("themes", Screen.Home, Screen.Display, Screen.Themes, ready = "Amber", scroll = 1)
