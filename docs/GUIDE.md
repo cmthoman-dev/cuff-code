@@ -62,7 +62,8 @@ the apps work together, see [Architecture](ARCHITECTURE.md).
    and whether any threads are active. If Cuff Code can’t identify a thread’s project, you’ll
    find it under *Other project threads*. That list has no coordinator chat.
 3. The **Weekly usage ring** fills clockwise from the top, with a dot every 5%. On Home,
-   it shows usage for the [account](#accounts) signed in to Claude desktop. In a chat,
+   it follows the [account](#accounts) signed in to Claude desktop by default. You can choose
+   another account for Home and the tile in [Display](#display). In a chat,
    it shows usage for that chat’s account. The ring changes colour at 75% and 90%.
    Most [themes](#theme) use amber and red. Amber uses rose and red, Rose uses gold and
    orange-red, and Clay uses gold and crimson.
@@ -70,7 +71,8 @@ the apps work together, see [Architecture](ARCHITECTURE.md).
 <img src="guide/annotated/home-lower.png" width="340" alt="Home screen, further down">
 
 1. **Your sessions** lists desktop and terminal sessions by title, along with their helpers
-   and last activity. Press and hold a session to archive it.
+   and last activity. The newest 40 appear by default. Choose a shorter list in
+   [Display](#display) to reach Settings faster. Press and hold a session to archive it.
 2. Tap any session to read the conversation or reply.
 3. **Quick chats** are conversations without a project folder. Scroll down for **Folders**
    and **Settings**.
@@ -189,6 +191,9 @@ Tap **Reply** and speak or type as usual. With **Steer with watch replies** enab
 4. **Context ring** (dashed, inside the weekly ring): how full this chat's context window is. The
    weekly ring outside it is the weekly usage of this chat's own account, when the bridge is
    signed in to more than one.
+
+When you return to a chat, the watch shows the last known model, effort and context while
+it checks for changes. The dashed ring appears once the bridge reports context usage.
 
 The helper agents and sessions a chat started are in its [Model and effort](#model-and-effort)
 menu, under **Background workers**; what is running in the background right now is a swipe to the
@@ -436,8 +441,9 @@ replied or finished a turn, or that need you, with the newest news first, and st
 itself while it is open. Tap a chat to switch to it **in place of this one**: Back then goes to
 where you were before this chat, not through every chat you looked at. The crown scrolls the page.
 
-1. **Updates**: the page's title. It lists up to eight chats, from the last day, and leaves out the
-   chat you are in. Your own chats, a project's threads and a project's coordinator all show.
+1. **Updates** lists up to eight chats from the last day by default. You can adjust the limit
+   in [Display](#display). It leaves out the chat you are in. Your own chats, a project's threads
+   and a project's coordinator all show.
    A coordinator with question cards waiting on you counts as needing you.
 2. **A chat that needs you**, with a red dot and a bold title: it stopped on a question, a plan to
    approve, or a permission prompt. These come first, whatever the time.
@@ -917,7 +923,8 @@ Each row shows the current setting. Tap it to [see your options](#changing-a-set
 <img src="guide/annotated/settings-1.png" width="340" alt="Settings: Display">
 
 1. **Theme**: the colour scheme, named in the row ([Theme](#theme)).
-2. **Weekly usage ring**: on or off, in the app and on the tile.
+2. **Weekly usage ring** lets you choose which account to follow outside chats and on the tile.
+   **Automatic** follows the Claude desktop account. **Off** hides the weekly ring everywhere.
 3. **Context ring**: on or off, in chats.
 
 <img src="guide/annotated/settings-2.png" width="340" alt="Settings: text width and ring updates">
@@ -926,6 +933,22 @@ Each row shows the current setting. Tap it to [see your options](#changing-a-set
 2. **Ring updates**: how often the watch asks for the rings' figures by itself, every 5, 15, 30 or
    60 minutes. While you chat, the replies bring the figures with them, so the rings follow along
    and nothing more is asked; this setting is for the rest, such as a chat sitting idle.
+
+<img src="guide/annotated/weekly-account.png" width="340" alt="Weekly ring set to ChatGPT"> <img src="guide/annotated/history-settings.png" width="340" alt="Separate limits for Home sessions and Updates">
+
+The weekly ring picker shows each signed-in account and its weekly usage when available.
+If the selected account is unavailable, the ring stays hidden until its usage returns.
+Choosing an account here leaves your new chat preferences alone. An open chat or the new
+chat account picker still shows its own account’s usage.
+
+- **Home sessions** shows up to 5, 10, 15, 20, 30 or 40 chats under **Your sessions**.
+  Projects and folders stay available.
+- **Updates** shows up to 3, 5, 8 or 10 chats on the swipe page, including the one on Home.
+  Chats that need your attention come first. A chat’s own page omits that chat, so you may
+  see fewer than 10 entries.
+
+These choices change only the lists on your watch. They leave chat history and reply
+notifications alone.
 
 ### Theme
 
@@ -1048,7 +1071,7 @@ Add or remove accounts on the computer, on the bridge's setup page
 
 1. **Email**: the login this account is signed in with.
 2. **Claude app**: whether the Claude app uses this account (*Uses this account*) or another one.
-   (The weekly ring shows the Claude app's account when no chat is open.)
+   [Display](#display) controls which account the weekly ring follows outside chats.
 
 Scroll down for the usage windows:
 

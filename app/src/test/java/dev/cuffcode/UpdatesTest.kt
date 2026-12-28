@@ -41,6 +41,12 @@ class UpdatesTest {
         assertEquals("s0", rows.first().update.id)
     }
 
+    @Test fun theChosenLimitAppliesAfterFilteringAndPrioritising() {
+        val all = List(10) { u("s$it", it.toLong()) } + u("ask", 30, "permission")
+        assertEquals(listOf("ask", "s1", "s2"), ids(Updates.rows(all, setOf("s0"), unseen, 3)))
+        assertEquals(10, Updates.rows(all, setOf("s0"), unseen, 10).size)
+    }
+
     @Test fun aChatThatNeedsYouIsNotCalledUnread() {
         val row = Updates.rows(listOf(u("ask", 5, "question")), emptySet(), unseen).single()
         assertFalse(row.unread)

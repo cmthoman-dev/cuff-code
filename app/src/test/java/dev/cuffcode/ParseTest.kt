@@ -181,6 +181,49 @@ class ParseTest {
         assertEquals("", m.effort)
     }
 
+    @Test fun displaySettingsKeepChatListsAndAccountsIndependent() {
+        val context = androidx.test.core.app.ApplicationProvider.getApplicationContext<android.content.Context>()
+        val settings = Settings(context)
+        assertEquals(40, settings.homeLimit)
+        assertEquals(8, settings.updatesLimit)
+        assertEquals("", settings.weeklyAccount)
+        settings.homeLimit = 5
+        settings.updatesLimit = 10
+        settings.weeklyAccount = Paths.CODEX
+        val saved = Settings(context)
+        assertEquals(5, saved.homeLimit)
+        assertEquals(10, saved.updatesLimit)
+        assertEquals(Paths.CODEX, saved.weeklyAccount)
+        assertEquals("", saved.selectedAccount(ChatProvider.OPENAI))
+        val api = Api(saved, context)
+        assertEquals("/api/usage?max=300&account=${Paths.CODEX}", api.usagePath("", "", 300, saved.weeklyAccount))
+        assertEquals("/api/usage?max=300&project=p&session=s", api.usagePath("p", "s", 300, saved.weeklyAccount))
+        val home = Home(emptyList(), emptyList(), 0, "", 42, listOf(
+            Account(Paths.CODEX, "ChatGPT", 28), Account("a", "Work", 0), Account(Paths.ANTIGRAVITY, "Google", 11),
+        ))
+        assertEquals(42, home.weeklyFor(""))
+        assertEquals(28, home.weeklyFor(saved.weeklyAccount))
+        assertEquals(0, home.weeklyFor("a"))
+        assertEquals(11, home.weeklyFor(Paths.ANTIGRAVITY))
+        assertEquals(-1, home.weeklyFor("missing"))
+        val ref = ChatRef()
+        try {
+            Rings.took(home)
+            Rings.weeklyAccount = saved.weeklyAccount
+            assertEquals(28, ref.weekly())
+            Rings.took(ref, Usage(35, -1, account = Paths.CODEX), ref.preferredAccount())
+            assertEquals(35, ref.weekly())
+            assertEquals(42, Rings.weekly)
+            Rings.took(home.copy(accounts = emptyList()))
+            Rings.took(ref, Usage(42, -1, account = "a"), ref.preferredAccount())
+            assertEquals(-1, ref.weekly())
+        } finally {
+            Rings.weeklyAccount = ""
+            Rings.weekly = -1
+            Rings.byAccount.clear()
+        }
+    }
+
     @Test fun codexAccountUsageDoesNotEraseTheChatsContext() {
         val ref = ChatRef().apply { project = Paths.CODEX; session = "s" }
         ref.context.intValue = 46

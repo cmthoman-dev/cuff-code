@@ -143,6 +143,7 @@ sealed interface Screen {
     class PairConfirm(val link: BridgeUrl.Link, val accept: () -> Unit) : Screen
     /** Settings: the rings, chat text width, voices, archived chats and the bridge. */
     data object Display : Screen
+    data object WeeklyRing : Screen
     /** The colour schemes to pick from (a row of Settings). */
     data object Themes : Screen
     /** The open-source licences of the libraries in the app (the last row of Settings). */
@@ -259,7 +260,7 @@ class MainActivity : ComponentActivity() {
         kotlin.concurrent.thread { runCatching { settings.token } }
         val api = Api(settings, applicationContext)
         this.api = api
-        api.savedHome()?.let { runCatching { Rings.weekly = Parse.home(it).weekly } }
+        api.savedHome()?.let { runCatching { Rings.took(Parse.home(it)) } }
         Voice.on = settings.speak
         Voice.computer = settings.computerVoice
         // A notice left by a run of the app that was ended has nothing behind it.
@@ -267,6 +268,7 @@ class MainActivity : ComponentActivity() {
         if (Voice.on) Voice.speaker(this).warm()
         CuffThemes.current = CuffThemes.byId(settings.theme)
         Rings.showWeekly = settings.weeklyRing
+        Rings.weeklyAccount = settings.weeklyAccount
         Rings.showContext = settings.contextRing
         Rings.textWidth = settings.textWidth
         Rings.passiveSec = settings.ringUpdates
@@ -350,6 +352,7 @@ class MainActivity : ComponentActivity() {
         if (settings.pairedWith(link)) return false
         val ask = Screen.PairConfirm(link) {
             settings.pair(link)
+            Rings.weeklyAccount = settings.weeklyAccount
             stack.clear()
             stack.add(Screen.Home)
         }
@@ -526,6 +529,16 @@ fun WatchApp(stack: SnapshotStateList<Screen>, api: Api, settings: Settings, exi
  */
 object Rings {
     var weekly by mutableIntStateOf(-1)
+    var weeklyAccount by mutableStateOf("")
+    var accounts by mutableStateOf(emptyList<Account>())
+        private set
+
+    fun took(home: Home) {
+        weekly = home.weekly
+        accounts = home.accounts
+        byAccount.keys.retainAll(home.accounts.map { it.id }.toSet())
+        for (a in home.accounts) byAccount[a.id] = a.weekly
+    }
     /** Weekly usage per account (by its organization id), as last heard: a chat's ring is its account's. */
     val byAccount = mutableStateMapOf<String, Int>()
     /** The five-hour window's use, -1 where the plan has none: a bar under the model badge. */
@@ -541,7 +554,12 @@ object Rings {
     @Volatile var updatedAt = 0L
 
     /** Shows figures the bridge gave for [ref]'s chat. */
-    fun took(ref: ChatRef, u: Usage) {
+    fun took(ref: ChatRef, u: Usage, requested: String = "") {
+        if (requested.isNotEmpty()) {
+            // An older bridge can fall back to its primary account if this one signed out.
+            if (u.account == requested) byAccount[requested] = u.weekly
+            return
+        }
         // /messages carries context alongside usage. Only /usage reliably includes it here.
         if (!ref.readOnly && ref.session.isNotEmpty() && u.context >= 0) ref.context.intValue = u.context
         if (u.account.isNotEmpty() && u.weekly >= 0) byAccount[u.account] = u.weekly
@@ -581,9 +599,12 @@ class ChatRef {
     val five = mutableIntStateOf(-1)
     var providerWeek by mutableStateOf<Int?>(null)
 
-    /** The weekly usage the outer ring shows: the chat's account's, else the default (the app's account). */
+    /** Only general screens use the preferred account. Chats and the provider picker have their own. */
+    fun preferredAccount() = if (session.isEmpty() && project.isEmpty() && providerWeek == null) Rings.weeklyAccount else ""
+
     fun weekly(): Int = providerWeek ?: when {
         Paths.isExternalProvider(project) -> Rings.byAccount[project] ?: -1
+        preferredAccount().isNotEmpty() -> Rings.byAccount[Rings.weeklyAccount] ?: -1
         session.isEmpty() -> Rings.weekly
         else -> Rings.byAccount[account.value] ?: Rings.weekly
     }
@@ -616,16 +637,19 @@ val LocalChatRef = compositionLocalOf { ChatRef() }
 fun RingUpdates(api: Api, ref: ChatRef) {
     val owner = LocalContext.current as? LifecycleOwner
     val passive = Rings.passiveSec
-    LaunchedEffect(passive, ref.project, ref.session) {
+    val account = ref.preferredAccount()
+    val project = ref.project
+    val session = ref.session
+    LaunchedEffect(passive, project, session, account) {
         if (passive <= 0) return@LaunchedEffect
-        val path = api.usagePath(ref.project, ref.session, passive)
+        val path = api.usagePath(project, session, passive, account)
         while (true) {
             // Nothing is fetched while the app is not in front. In front, the bridge says when the
             // figures moved; where it can't, they are asked for every [passive] seconds as before.
             owner.awaitFront()
             Live.changed(path, passive * 1000L)
             try {
-                Rings.took(ref, api.usageLive(ref.project, ref.session, passive))
+                Rings.took(ref, api.usageLive(project, session, passive, account), account)
                 Rings.updatedAt = System.currentTimeMillis()
             } catch (e: CancellationException) {
                 throw e
@@ -695,6 +719,7 @@ fun Render(screen: Screen, api: Api, settings: Settings, homePager: PagerState, 
         Screen.Setup -> SetupScreen(settings, go, back)
         is Screen.PairConfirm -> PairConfirmScreen(screen, back)
         Screen.Display -> DisplayScreen(settings, api, go)
+        Screen.WeeklyRing -> WeeklyRingScreen(settings, api)
         Screen.Themes -> ThemesScreen(settings)
         Screen.Licences -> LicencesScreen()
         Screen.Voices -> VoicesScreen(api)
@@ -1062,6 +1087,8 @@ fun HomeScreen(api: Api, pager: PagerState, go: (Screen) -> Unit) {
 @Composable
 private fun HomeList(load: Load<Home>, go: (Screen) -> Unit) {
     val home = load.data
+    val context = LocalContext.current
+    val limit = remember(context) { Settings(context).homeLimit }
     ListScreen {
         item { Header("Cuff Code") }
         item {
@@ -1074,7 +1101,7 @@ private fun HomeList(load: Load<Home>, go: (Screen) -> Unit) {
                 projectRows(home.projects, go)
             }
             item { Header("Your sessions") }
-            sessionRows(home.sessions, archive = true, go = go)
+            sessionRows(home.sessions.take(limit), archive = true, go = go)
             item { RowChip("Quick chats", count(home.quick, "chat", "chats")) { go(Screen.Folder(home.quickId, "Quick chat")) } }
         }
         item { RowChip("Folders", "New thread in a repo") { go(Screen.Folders) } }
@@ -1274,6 +1301,43 @@ object SettingsPlace {
     fun top() { index = 1; offset = 0 }
 }
 
+/** Choose which weekly figure appears outside chats and on the tile. */
+@Composable
+fun WeeklyRingScreen(settings: Settings, api: Api) {
+    val context = LocalContext.current
+    val load = rememberLoad(api, Paths.HOME, Parse::home)
+    fun choose(id: String?) {
+        settings.weeklyRing = id != null
+        if (id != null) settings.weeklyAccount = id
+        Rings.showWeekly = settings.weeklyRing
+        Rings.weeklyAccount = settings.weeklyAccount
+        TileService.getUpdater(context).requestUpdate(SessionsTileService::class.java)
+    }
+    val selected = if (Rings.showWeekly) Rings.weeklyAccount else null
+    ListScreen {
+        item { Header("Weekly usage ring") }
+        item { RowChip("Automatic", "Claude app account", primary = selected == "") { choose("") } }
+        status(load)
+        load.data?.let { home ->
+            items(home.accounts, key = { it.id }) { a ->
+                val provider = when {
+                    a.codex -> "OpenAI"
+                    a.antigravity -> "Google"
+                    else -> "Claude"
+                }
+                val about = if (a.weekly >= 0) "$provider · ${a.weekly}%" else "$provider · No figure"
+                RowChip(a.name.ifBlank { a.email.ifBlank { provider } }, if (selected == a.id) "✓ $about" else about,
+                    primary = selected == a.id) { choose(a.id) }
+            }
+            if (!selected.isNullOrEmpty() && home.accounts.none { it.id == selected }) {
+                item { Note("Selected account unavailable. The ring is hidden until it returns.") }
+            }
+        }
+        item { RowChip("Off", "No ring", primary = selected == null) { choose(null) } }
+        item { Note("This applies to Home and the tile. Chats show their own account.") }
+    }
+}
+
 /** Settings. A row names what is in use; a tap opens its answers on a screen of their own ([Screen.Choice]). */
 @Composable
 fun DisplayScreen(settings: Settings, api: Api, go: (Screen) -> Unit) {
@@ -1321,14 +1385,12 @@ fun DisplayScreen(settings: Settings, api: Api, go: (Screen) -> Unit) {
             RowChip("Theme", CuffThemes.current.name) { go(Screen.Themes) }
         }
         item {
-            RowChip("Weekly usage ring", if (Rings.showWeekly) "On, app and tile" else "Off") {
-                go(Screen.Choice("Weekly usage ring", listOf("On" to "App and tile", "Off" to "No ring"), if (Rings.showWeekly) 0 else 1) { i ->
-                    settings.weeklyRing = i == 0
-                    Rings.showWeekly = settings.weeklyRing
-                    TileService.getUpdater(context).requestUpdate(SessionsTileService::class.java)
-                    null
-                })
+            val label = when {
+                !Rings.showWeekly -> "Off"
+                Rings.weeklyAccount.isEmpty() -> "Automatic"
+                else -> Rings.accounts.find { it.id == Rings.weeklyAccount }?.let { it.name.ifBlank { it.email } } ?: "Account unavailable"
             }
+            RowChip("Weekly usage ring", label) { go(Screen.WeeklyRing) }
         }
         item {
             RowChip("Context ring", if (Rings.showContext) "On, in chats" else "Off") {
@@ -1355,6 +1417,24 @@ fun DisplayScreen(settings: Settings, api: Api, go: (Screen) -> Unit) {
                 go(Screen.Choice("Ring updates", RING_UPDATES.map { "Every ${span(it)}" to "" }, RING_UPDATES.indexOf(every)) { i ->
                     settings.ringUpdates = RING_UPDATES[i]
                     Rings.passiveSec = settings.ringUpdates
+                    null
+                })
+            }
+        }
+        item {
+            val limit = settings.homeLimit
+            RowChip("Home sessions", "Up to $limit chats") {
+                go(Screen.Choice("Home sessions", HOME_LIMITS.map { "$it chats" to "" }, HOME_LIMITS.indexOf(limit)) { i ->
+                    settings.homeLimit = HOME_LIMITS[i]
+                    null
+                })
+            }
+        }
+        item {
+            val limit = settings.updatesLimit
+            RowChip("Updates", "Up to $limit chats") {
+                go(Screen.Choice("Updates", UPDATE_LIMITS.map { "$it chats" to "" }, UPDATE_LIMITS.indexOf(limit)) { i ->
+                    settings.updatesLimit = UPDATE_LIMITS[i]
                     null
                 })
             }
@@ -2120,7 +2200,15 @@ fun ProjectScreen(api: Api, project: Screen.Project, go: (Screen) -> Unit) {
     // to switch to one (a swipe from right to left, as in a session's chat; see [ChatPages]).
     val pager = rememberPagerState { 2 }
     val ringRef = LocalChatRef.current
-    SideEffect { ringRef.pages = 2 }
+    val projectAccount = detail?.project?.account.orEmpty()
+    val projectWeek = Rings.accounts.singleOrNull {
+        projectAccount.isNotEmpty() && !it.codex && !it.antigravity && it.name == projectAccount
+    }?.weekly ?: Rings.weekly
+    SideEffect {
+        ringRef.pages = 2
+        ringRef.project = project.id
+        ringRef.providerWeek = projectWeek
+    }
     LaunchedEffect(pager) { snapshotFlow { pager.currentPage + pager.currentPageOffsetFraction }.collect { ringRef.position.floatValue = it } }
     BackHandler(enabled = pager.currentPage > 0) { scope.launch { pager.animateScrollToPage(0) } }
     val updatesListState = rememberScalingLazyListState()
@@ -2468,7 +2556,7 @@ fun AccountsScreen(api: Api, go: (Screen) -> Unit) {
                 ).joinToString(" · ").ifEmpty { a.email }
                 RowChip(a.name.ifEmpty { a.email }, summary, primary = a.inApp) { go(Screen.Account(a.id, a.name.ifEmpty { a.email })) }
             }
-            item { Note("The ring shows usage for the current chat. Outside a chat, it shows the highlighted Claude account. Add accounts in bridge setup on your computer.") }
+            item { Note("Choose the default account in Settings under Weekly usage ring. Add accounts in bridge setup on your computer.") }
         }
     }
 }

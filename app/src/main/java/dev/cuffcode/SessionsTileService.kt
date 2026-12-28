@@ -52,7 +52,8 @@ class SessionsTileService : TileService() {
                     if (settings.configured) kotlinx.coroutines.withContext(Dispatchers.IO) { Live.snapshot(applicationContext, api.homeSavedAt()) }
                     val fresh = if (settings.configured) withTimeoutOrNull(20_000) { runCatching { api.home() }.getOrNull() } else null
                     val home = fresh ?: api.savedHome()?.let { runCatching { Parse.home(it) }.getOrNull() }
-                    val layout = layout(this@SessionsTileService, requestParams.deviceConfiguration, home, settings.configured, fresh != null, settings.weeklyRing, CuffThemes.byId(settings.theme))
+                    val weekly = if (settings.weeklyRing) home?.weeklyFor(settings.weeklyAccount) ?: -1 else -1
+                    val layout = layout(this@SessionsTileService, requestParams.deviceConfiguration, home, settings.configured, fresh != null, weekly, CuffThemes.byId(settings.theme))
                     completer.set(
                         TileBuilders.Tile.Builder()
                             .setResourcesVersion(RESOURCES)
@@ -76,7 +77,7 @@ class SessionsTileService : TileService() {
 
     private data class Entry(val title: String, val detail: String, val updated: Long, val extras: Map<String, String>)
 
-    private fun layout(context: Context, device: DeviceParameters, home: Home?, configured: Boolean, live: Boolean, ring: Boolean, scheme: CuffScheme): LayoutElementBuilders.LayoutElement {
+    private fun layout(context: Context, device: DeviceParameters, home: Home?, configured: Boolean, live: Boolean, weekly: Int, scheme: CuffScheme): LayoutElementBuilders.LayoutElement {
         val entries = home?.let { h ->
             val sessions = h.sessions.map {
                 val extras = mapOf(
@@ -151,7 +152,6 @@ class SessionsTileService : TileService() {
         // Weekly usage as a thin ring around the edge: a dim full circle, and the used share over
         // it starting from 12 o'clock. Drawn under the layout so it never takes a tap. The app's
         // Display options can turn it off.
-        val weekly = if (ring) home?.weekly ?: -1 else -1
         if (weekly < 0) return body
         val ring = { sweep: Float, color: Int ->
             LayoutElementBuilders.Arc.Builder()
